@@ -456,6 +456,22 @@ fn any_reaches_out(dir: &Path, depth: u32, deep: bool, cancel: &AtomicBool) -> b
                 .any(|d| any_reaches_out(d, depth + 1, deep, cancel))
 }
 
+/// Um atalho em qualquer nível levaria o git para outro lugar. O que não abre, ou é fundo demais, conta como sim.
+fn has_link(dir: &Path) -> bool {
+    if dir.as_os_str().len() > 1000 {
+        return true;
+    }
+    match fs::read_dir(dir) {
+        Err(e) => e.kind() != io::ErrorKind::NotFound,
+        Ok(mut all) => all.any(|e| {
+            let kind = e.and_then(|e| Ok((e.file_type()?, e.path())));
+            kind.map_or(true, |(t, path)| {
+                t.is_symlink() || t.is_dir() && has_link(&path)
+            })
+        }),
+    }
+}
+
 /// A pasta de dados do repositório, se houver um aqui. `Err` = ele pode levar a outro computador: o git abriria o caminho
 /// sozinho, e o Windows entregaria a identidade da pessoa a quem o escreveu. O que não dá para saber conta como erro.
 fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
@@ -507,21 +523,8 @@ fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
             }
         }
     }
-    // Um atalho em `HEAD`, `objects` ou `info/exclude` levaria o git para qualquer lugar.
-    for d in [&dir, &common, &common.join("info"), &common.join("objects")] {
-        let linked = |e: io::Result<fs::DirEntry>| {
-            e.and_then(|e| e.file_type())
-                .map_or(true, |t| t.is_symlink())
-        };
-        match fs::read_dir(d) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Ok(mut all) => {
-                if all.any(linked) {
-                    return Err(());
-                }
-            }
-            Err(_) => return Err(()),
-        }
+    if has_link(&dir) || has_link(&common) {
+        return Err(());
     }
     // Objetos emprestados de outro repositório, que pode emprestar de um terceiro.
     if !text(common.join("objects/info/alternates"))?.is_empty() {

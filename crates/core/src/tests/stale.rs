@@ -315,6 +315,12 @@ fn repository_pointing_to_another_computer_is_not_read() {
     assert!(lab.found().is_empty());
     fs::remove_file(alternates).unwrap();
     assert_eq!(lab.found().len(), 1);
+    // Um atalho bem fundo, onde o git procura os objetos.
+    let link = lab.at("code/app/.git/objects/pack/x");
+    junction(&link, &lab.at("code"));
+    assert!(lab.found().is_empty());
+    fs::remove_dir(&link).unwrap();
+    assert_eq!(lab.found().len(), 1);
     // O git também abre o repositório de uma subpasta. Este é válido: sem a nossa checagem, passaria.
     lab.put("code/app/vendor/a/x", "");
     lab.git("code/app/vendor/a", &["init", "-q"]);
