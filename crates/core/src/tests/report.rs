@@ -145,6 +145,28 @@ fn docker_does_not_claim_windows_space() {
     assert_eq!(r.steps[0].freed, 0);
 }
 
+/// Um contêiner parado depois da simulação não foi mostrado: o comando o levaria junto.
+#[test]
+fn docker_containers_must_be_the_ones_shown() {
+    let lab = Lab::new();
+    let pruned = lab.at("home/pruned");
+    let docker = |containers: &str| {
+        let script = format!(
+            "@if \"%1\"==\"context\" (echo npipe:////./pipe/x) else if \"%1\"==\"ps\" ({containers}) else if \"%2\"==\"prune\" (echo x>\"{}\") else (echo {{}})\r\n",
+            pruned.display()
+        );
+        lab.put("bin/docker.cmd", &script);
+    };
+    docker("echo old");
+    let plan = lab.plan("docker-prune", Group::Containers);
+    assert!(plan.steps[0].lines.iter().any(|l| l.what == "old"));
+    docker("echo old& echo database");
+    let r = lab.clean(plan);
+    assert!(r.steps[0].error.is_some() && !pruned.exists());
+    let r = lab.clean(lab.plan("docker-prune", Group::Containers));
+    assert!(r.steps[0].error.is_none() && pruned.exists());
+}
+
 #[test]
 fn open_program_is_not_in_the_estimate() {
     let mut lab = Lab::new();

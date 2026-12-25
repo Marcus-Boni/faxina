@@ -43,7 +43,7 @@ pub(crate) fn remember(entries: &[Entry]) {
     let mut asked = ASKED.lock().unwrap();
     for e in entries {
         let bin = match e.item.action {
-            Action::Command { .. } => (0, 0),
+            Action::Command { .. } => e.stamp(),
             Action::RecycleBin => catalog::trash(),
             _ => continue,
         };
@@ -55,7 +55,7 @@ pub(crate) fn remember(entries: &[Entry]) {
     }
 }
 
-/// `bin` é a Lixeira de agora; para um comando, `(0, 0)`.
+/// `bin` é a Lixeira de agora; para um comando, `Entry::stamp`.
 pub(crate) fn was_shown(asked: &[(Action, Trash)], action: &Action, bin: Trash) -> bool {
     asked.iter().any(|a| a.0 == *action && a.1 == bin)
 }
@@ -139,14 +139,10 @@ fn step(env: &Env, cfg: &Config, item: &Item, cancel: &Cancel, freed: &dyn Fn(u6
         }
         Action::Command { exe, args }
             if fresh.item.action == item.action
-                && was_shown(&ASKED.lock().unwrap(), &item.action, (0, 0)) =>
+                && was_shown(&ASKED.lock().unwrap(), &item.action, fresh.stamp()) =>
         {
             let open = programs();
-            let users: Vec<_> = fresh
-                .what
-                .iter()
-                .flat_map(|p| fresh.users(p, &open))
-                .collect();
+            let users = fresh.command_users(&open);
             if !users.is_empty() {
                 r.error = Some(in_use(&users));
                 return r;
@@ -170,6 +166,13 @@ fn step(env: &Env, cfg: &Config, item: &Item, cancel: &Cancel, freed: &dyn Fn(u6
             let before = used(cancel);
             match tools::run(env, exe, args, fresh.set.as_ref(), tools::CLEAN, cancel) {
                 Ok(_) => {}
+                Err(e @ (Fail::Timeout | Fail::Cancelled)) => {
+                    let Text { pt, en } = e.text();
+                    r.error = Some(Text {
+                        pt: format!("{pt} Parte da limpeza pode já ter sido feita.").into(),
+                        en: format!("{en} Part of the cleanup may already be done.").into(),
+                    });
+                }
                 Err(e) => r.error = Some(e.text()),
             }
             r.freed = before.saturating_sub(used(&AtomicBool::new(false)));

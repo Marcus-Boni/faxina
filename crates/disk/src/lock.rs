@@ -12,10 +12,11 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Wdk::System::SystemServices::FILE_PROCESS_IDS_USING_FILE_INFORMATION;
 use windows_sys::Wdk::System::Threading::{
-    NtQueryInformationProcess, ProcessCommandLineInformation,
+    NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES};
+use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::RestartManager::*;
@@ -233,6 +234,8 @@ pub struct Program {
     pid: u32,
     image: String,
     line: String,
+    /// A pasta em que ele está; vazio quando o Windows não deixa ler.
+    cwd: String,
 }
 
 /// Todos os programas abertos que o Windows deixa consultar.
@@ -240,22 +243,23 @@ pub fn programs() -> Vec<Program> {
     let all = processes().unwrap_or_default().into_iter();
     all.filter_map(|p| {
         // SAFETY: só números; o handle devolvido é nosso.
-        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, p.pid) };
-        if h.is_null() {
-            return None;
-        }
-        // SAFETY: handle novo, só nosso.
-        let h = unsafe { OwnedHandle::from_raw_handle(h) };
+        let open = |access| unsafe {
+            let h = OpenProcess(access, 0, p.pid);
+            (!h.is_null()).then(|| OwnedHandle::from_raw_handle(h))
+        };
+        let look = PROCESS_QUERY_LIMITED_INFORMATION;
+        let h = open(look | PROCESS_VM_READ).or_else(|| open(look))?;
         Some(Program {
             pid: p.pid,
             image: plain(&image(h.as_handle()).unwrap_or_default()),
             line: plain(&command_line(h.as_handle()).unwrap_or_default()),
+            cwd: plain(&current_dir(h.as_handle()).unwrap_or_default()),
         })
     })
     .collect()
 }
 
-/// Quem roda de dentro desta pasta, ou a cita na linha de comando. O node e o python leem um script e o fecham:
+/// Quem roda ou está dentro desta pasta, ou a cita na linha de comando. O node e o python leem um script e o fecham:
 /// nenhum arquivo fica preso, mas o próximo `require` quebra se a pasta sumir.
 pub fn running_in(programs: &[Program], dir: &Path) -> Vec<String> {
     let mut names = vec![plain(&dir.to_string_lossy())];
@@ -270,7 +274,7 @@ pub fn running_in(programs: &[Program], dir: &Path) -> Vec<String> {
     };
     let hits = programs
         .iter()
-        .filter(|p| cites(&p.image) || cites(&p.line));
+        .filter(|p| cites(&p.image) || cites(&p.line) || cites(&p.cwd));
     let hits: Vec<u32> = hits.map(|p| p.pid).take(10).collect();
     if hits.is_empty() {
         return vec![];
@@ -322,6 +326,57 @@ fn command_line(h: BorrowedHandle) -> Option<String> {
             .then(|| std::slice::from_raw_parts(s.Buffer, s.Length as usize / 2))?;
         Some(String::from_utf16_lossy(text))
     }
+}
+
+/// A pasta atual de um processo mora na memória dele: PEB, parâmetros, texto. Só 64 bits, como o próprio Faxina.
+fn current_dir(h: BorrowedHandle) -> Option<String> {
+    const PARAMETERS: usize = 0x20;
+    const CURRENT_DIRECTORY: usize = 0x38;
+    let read = |at: usize, to: &mut [u8]| {
+        let mut got = 0;
+        // SAFETY: escreve no máximo `to.len()` bytes em `to`; endereço ruim no outro processo só devolve erro.
+        let ok = unsafe {
+            ReadProcessMemory(
+                h.as_raw_handle(),
+                at as _,
+                to.as_mut_ptr().cast(),
+                to.len(),
+                &mut got,
+            )
+        };
+        (ok != 0 && got == to.len()).then_some(())
+    };
+    let pointer = |at: usize| {
+        let mut b = [0; 8];
+        read(at, &mut b)?;
+        Some(u64::from_le_bytes(b) as usize)
+    };
+    let mut info = PROCESS_BASIC_INFORMATION::default();
+    // SAFETY: a estrutura é a que esta classe devolve, com o tamanho dela.
+    let st = unsafe {
+        NtQueryInformationProcess(
+            h.as_raw_handle(),
+            ProcessBasicInformation,
+            (&raw mut info).cast(),
+            size_of_val(&info) as u32,
+            &mut 0,
+        )
+    };
+    if st < 0 {
+        return None;
+    }
+    let at = pointer(info.PebBaseAddress as usize + PARAMETERS)? + CURRENT_DIRECTORY;
+    let mut len = [0; 2];
+    read(at, &mut len)?;
+    let mut text = vec![0; u16::from_le_bytes(len) as usize];
+    read(pointer(at + 8)?, &mut text)?;
+    let text: Vec<u16> = text
+        .as_chunks()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    Some(String::from_utf16_lossy(&text))
 }
 
 /// Quando o processo começou (FILETIME); `None` se já acabou ou é protegido.
@@ -414,6 +469,7 @@ mod tests {
             pid: std::process::id(),
             image: String::new(),
             line: plain(line),
+            cwd: String::new(),
         }];
         let hit = |p: &str| !running_in(&me, Path::new(p)).is_empty();
         assert!(hit(r"C:\t\_npx\abc") && hit(r"\\?\C:\T\_npx") && hit(r"C:\t\_npx\abc\x.js"));
@@ -429,6 +485,35 @@ mod tests {
         assert!(
             p.line
                 .contains(&*plain(&exe.file_stem().unwrap().to_string_lossy()))
+        );
+    }
+    /// `node server.js` aberto na pasta não a cita em lugar nenhum.
+    #[test]
+    fn a_program_inside_the_folder_counts() {
+        let dir = std::env::temp_dir().join(format!("faxina-test-cwd-{}", std::process::id()));
+        let inside = dir.join("apps").join("api");
+        std::fs::create_dir_all(&inside).unwrap();
+        let mut child = std::process::Command::new("cmd")
+            .arg("/k")
+            .current_dir(&inside)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut by = vec![];
+        for _ in 0..50 {
+            by = running_in(&programs(), &dir);
+            if !by.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            by.iter().any(|b| b.contains(&format!("({})", child.id()))),
+            "{by:?}"
         );
     }
     #[test]

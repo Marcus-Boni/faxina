@@ -1,7 +1,7 @@
 //! O catálogo: cada coisa que pode ser limpa, onde fica e o que a pessoa perde.
 use crate::entry::{Entry, Meter};
 use crate::env::Env;
-use crate::guard::{Guard, is_leftover};
+use crate::guard::Guard;
 use crate::measure::{self, DAY, exists, idle, inside, subdirs};
 use crate::model::*;
 use crate::{ai, apps, docker, packages, projects, roots};
@@ -136,15 +136,19 @@ fn system(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
         Text::new("Hibernação do Windows", "Windows hibernation"),
         Group::System,
         Text::new(
-            "O computador liga um pouco mais devagar e não hiberna.",
-            "The PC starts a little slower and can't hibernate.",
+            "O computador deixa de hibernar. A inicialização rápida continua.",
+            "The PC can no longer hibernate. Fast startup keeps working.",
         ),
         Text::new(
-            "Para desligar, abra o Terminal como administrador e rode: powercfg /hibernate off",
-            "To turn it off, open Terminal as administrator and run: powercfg /hibernate off",
+            "Para reduzir o arquivo quase à metade, abra o Terminal como administrador e rode: powercfg /h /type reduced. Se já estiver reduzido, nada muda.",
+            "To shrink the file to about half, open Terminal as administrator and run: powercfg /h /type reduced. If it is already reduced, nothing changes.",
         ),
         &[PathBuf::from(format!(r"{drive}\hiberfil.sys"))],
-    ));
+    )
+    .map(|e| {
+        let half = Size::UpTo(e.item.logical / 2);
+        e.meter(Meter::Fixed(half))
+    }));
     out
 }
 
@@ -203,7 +207,13 @@ pub(crate) fn temp(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
     // Alguns programas dividem arquivos daqui com o cache deles: `true` pergunta o que volta de verdade.
     let (work, junk): (Vec<_>, Vec<_>) = idle(all, DAY, true, cancel)
         .into_iter()
-        .partition(|(p, _)| !is_leftover(&name_of(p)) && holds_work(p));
+        .partition(|(p, _)| holds_work(p));
+    // Uma pasta C:\Temp feita à mão também costuma guardar coisas da pessoa: ali ela escolhe.
+    let own = |p: &Path| p.canonicalize().ok();
+    let windows_made = own(&env.temp)
+        .zip(own(&env.local))
+        .is_some_and(|(temp, local)| temp.starts_with(local));
+    let risk = if windows_made { Risk::Safe } else { Risk::Loss };
     let make = |id: &str, name, risk, consequence, found: Vec<(PathBuf, Measure)>| {
         let e = Entry::new(id, name, Group::System, risk, consequence);
         e.idle(found, DAY).meter(Meter::Links)
@@ -212,7 +222,7 @@ pub(crate) fn temp(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
         make(
             "user-temp",
             Text::new("Arquivos temporários", "Temporary files"),
-            Risk::Safe,
+            risk,
             Text::new(
                 "Só o que está parado há mais de um dia. Se você guardou algo seu na pasta temporária, tire antes.",
                 "Only what sat unused for over a day. If you keep something of yours in the temporary folder, move it first.",

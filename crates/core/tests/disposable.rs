@@ -114,7 +114,10 @@ fn cleanup() {
         );
         assert!(!(i.preselect && i.risk == Risk::Loss), "{}", i.id);
     }
-    let chosen: Vec<Item> = items.into_iter().filter(|i| i.preselect).collect();
+    let chosen: Vec<Item> = items
+        .into_iter()
+        .filter(|i| i.preselect || i.id.starts_with("node_modules:"))
+        .collect();
     let plan = simulate(&cfg, &chosen, &cancel);
     let shown: Vec<String> = plan
         .steps

@@ -56,15 +56,40 @@ pub(crate) fn prune(env: &Env, cancel: &AtomicBool) -> Option<Entry> {
     .command(exe.clone(), args(["system", "prune", "--force"]), []);
     e.item.logical = size.bytes();
     e.item.blocked = blocked;
+    if e.item.blocked.is_none() {
+        // O que foi gravado dentro de um contêiner some com ele: a pessoa vê quais são antes de confirmar.
+        match ask(args([
+            "ps",
+            "--all",
+            "--no-trunc",
+            "--filter",
+            "status=created",
+            "--filter",
+            "status=exited",
+            "--filter",
+            "status=dead",
+            "--format",
+            "{{.Names}} ({{.Image}}) {{.ID}}",
+        ])) {
+            Ok(said) => {
+                let said = String::from_utf8_lossy(&said);
+                e.gone = said
+                    .lines()
+                    .map(|l| l.trim().to_owned())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                e.gone.sort();
+            }
+            Err(why) => e.item.blocked = Some(why.text()),
+        }
+    }
     Some(e)
 }
 
 fn local(host: &str) -> bool {
     let host = host.trim();
+    // Nem `tcp://localhost`: pode ser um túnel até um servidor.
     host.starts_with("npipe:////./pipe/")
-        || ["localhost", "127.0.0.1", "[::1]"]
-            .iter()
-            .any(|h| host.starts_with(&format!("tcp://{h}:")))
 }
 
 /// Uma linha JSON por tipo: `"Reclaimable":"11.63MB (70%)"`. Volumes ficam de fora: o comando não toca neles.

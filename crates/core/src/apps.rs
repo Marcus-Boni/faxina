@@ -72,7 +72,7 @@ pub(crate) fn editors(env: &Env) -> Vec<Entry> {
                 format!("editor-biome:{app}"),
                 named(label, "cópias repetidas do Biome", "repeated Biome copies"),
                 Group::Editors,
-                Risk::Safe,
+                Risk::Rebuild,
                 Text::new(
                     "Cópias repetidas de um formatador de código. O editor baixa ou copia de novo se precisar.",
                     "Repeated copies of a code formatter. The editor restores one if needed.",

@@ -3,8 +3,9 @@ use crate::env::Env;
 use crate::guard::is_leftover;
 use crate::measure::{Measured, exists, sized, subdirs};
 use crate::model::*;
-use faxina_disk::lock::{Program, running_in};
+use faxina_disk::lock::{Program, running_in, who_holds};
 use faxina_disk::tree::Measure;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -34,6 +35,8 @@ pub(crate) struct Entry {
     pub set: Option<(&'static str, PathBuf)>,
     /// Pastas medidas antes e depois do comando, quando ele mexe em mais do que `what`.
     pub watch: Vec<PathBuf>,
+    /// O que o comando apaga e não está em pasta nenhuma: os contêineres parados do Docker.
+    pub gone: Vec<String>,
     /// Programas que precisam estar fechados.
     pub closed: Vec<String>,
     /// Quem está rodando de dentro do item agora.
@@ -75,6 +78,7 @@ impl Entry {
             meter: Meter::All,
             set: None,
             watch: vec![],
+            gone: vec![],
             closed: vec![],
             busy: vec![],
             min_age: None,
@@ -164,10 +168,41 @@ impl Entry {
 
     /// Quem está usando este caminho do item.
     pub fn users(&self, path: &Path, open: &[Program]) -> Vec<String> {
-        running_in(open, self.workplace.as_deref().unwrap_or(path))
+        let place = self.workplace.as_deref().unwrap_or(path);
+        let mut by = running_in(open, place);
+        // Um serviço roda em outra conta e não conta onde está; a pasta sabe quem a tem aberta.
+        if by.is_empty() && self.workplace.is_some() {
+            by = who_holds(&[place.into()]);
+        }
+        by
+    }
+    /// Quem está usando o que o comando pode mexer, não só o que ele promete.
+    pub fn command_users(&self, open: &[Program]) -> Vec<String> {
+        let mut by: Vec<_> = self
+            .what
+            .iter()
+            .chain(&self.watch)
+            .flat_map(|p| self.users(p, open))
+            .collect();
+        by.sort();
+        by.dedup();
+        by
+    }
+    /// Muda quando muda o que um comando sem pasta apagaria.
+    pub fn stamp(&self) -> (u64, i64) {
+        let mut h = DefaultHasher::new();
+        self.gone.hash(&mut h);
+        (h.finish(), self.gone.len() as i64)
     }
     /// Tira do plano o que está rodando agora. Um comando limpa tudo ou nada.
     pub fn spare_running(&mut self, open: &[Program]) {
+        if matches!(self.item.action, Action::Command { .. }) {
+            self.busy = self.command_users(open);
+            if !self.busy.is_empty() {
+                self.item.blocked = Some(in_use(&self.busy));
+            }
+            return;
+        }
         let users: Vec<_> = self.what.iter().map(|p| self.users(p, open)).collect();
         self.busy = users.concat();
         self.busy.sort();

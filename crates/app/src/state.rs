@@ -12,7 +12,7 @@ use rune::prefs::Prefs;
 use rune::tok::motion;
 use rune::{AppHandle, ColorScheme, LiveRegion, Tx, WindowPlacement};
 use rune_kit::Kit;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
@@ -76,6 +76,8 @@ pub struct State {
     /// Descarta avisos de uma análise ou varredura que já foi trocada por outra.
     generation: u64,
     pub flow: Flow,
+    /// Quantas linhas de cada passo a simulação mostra, quando a pessoa pede mais.
+    pub unfolded: BTreeMap<usize, usize>,
     pub confirm: bool,
     working: Cancel,
     pub close_when_done: bool,
@@ -120,6 +122,7 @@ impl State {
             progress: (0, 0),
             generation: 0,
             flow: Flow::Pick,
+            unfolded: BTreeMap::new(),
             confirm: false,
             working: Cancel::default(),
             close_when_done: false,
@@ -181,9 +184,10 @@ impl State {
             self.checked.insert(id.to_owned());
         }
     }
-    /// O que "marcar tudo" alcança: quem perde dados só entra marcado um a um.
+    /// O que "marcar tudo" alcança: quem perde dados, modelos de IA e dados de sites só entram marcados um a um.
     pub fn in_bulk(i: &Item) -> bool {
-        Self::selectable(i) && i.risk != Risk::Loss
+        let by_hand = ["hf-", "browser-sw:"].iter().any(|p| i.id.starts_with(p));
+        Self::selectable(i) && i.risk != Risk::Loss && !by_hand
     }
     pub fn toggle_group(&mut self, g: Group) {
         let ids: Vec<String> = self
@@ -306,6 +310,7 @@ impl State {
                 h.update(move |s, tx| {
                     if matches!(s.flow, Flow::Simulating) && !cancel.load(Relaxed) {
                         s.flow = Flow::Review(plan);
+                        s.unfolded.clear();
                         tx.announce(
                             s.lang.t(
                                 "Simulação pronta. Nada foi apagado.",

@@ -54,7 +54,8 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
             )
         }));
     let body = col().children(plan.steps.iter().enumerate().map(|(i, p)| {
-        let more = p.lines.len().saturating_sub(8);
+        let shown = s.unfolded.get(&i).copied().unwrap_or(8);
+        let more = p.lines.len().saturating_sub(shown);
         col()
             .key(format!("s-{i}"))
             .w_full()
@@ -91,7 +92,7 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
                     .child(
                         col()
                             .w_full()
-                            .children(p.lines.iter().take(8).enumerate().map(|(j, x)| {
+                            .children(p.lines.iter().take(shown).enumerate().map(|(j, x)| {
                                 row()
                                     .key(format!("l-{j}"))
                                     .w_full()
@@ -111,10 +112,21 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
                                     }))
                             })),
                     )
+                    // De 200 em 200: a pasta temporária pode ter milhares, e tudo que sai pode ser visto.
                     .children((more > 0).then(|| {
-                        text(format!("+ {}", l.items(more)))
-                            .font(theme::small())
-                            .color(k.c.text_muted)
+                        row().child(
+                            Button::new(format!(
+                                "{} ({})",
+                                l.t("Mostrar mais", "Show more"),
+                                l.items(more)
+                            ))
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| {
+                                s.unfolded.insert(i, shown + 200);
+                            })
+                            .build(k)
+                            .key("more"),
+                        )
                     })),
             )
     }));

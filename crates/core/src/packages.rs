@@ -7,6 +7,7 @@ use crate::measure::{inside, subdirs};
 use crate::model::*;
 use crate::pieces::{self, cache, pieces};
 use crate::tools::{self, args};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -42,6 +43,7 @@ fn node(env: &Env) -> Vec<Entry> {
         None => npm_cache.delete([npm.join("_cacache")]),
     };
     npm_cache.set = Some(("NPM_CONFIG_CACHE", npm.clone()));
+    let usual_bun = home.join(r".bun\install\cache");
     let bun = env
         .dir("BUN_INSTALL", home.join(".bun"))
         .join(r"install\cache");
@@ -74,7 +76,7 @@ fn node(env: &Env) -> Vec<Entry> {
         ),
         // `bun pm cache rm` exige um package.json na pasta atual e faz só isto.
         safe("bun", "Cache do Bun", "Bun cache")
-            .delete(pieces(&env.dir("BUN_INSTALL_CACHE_DIR", bun.clone()), &bun, pieces::bun))
+            .delete(pieces(&env.dir("BUN_INSTALL_CACHE_DIR", bun), &usual_bun, pieces::bun))
             .meter(Meter::Links),
         rebuild(
             "puppeteer",
@@ -248,11 +250,20 @@ fn others(env: &Env) -> Vec<Entry> {
 }
 
 /// Cada pnpm instalado usa o próprio armazém; olhar só o primeiro do PATH deixaria o maior para trás.
-/// Nenhum pedaço do caminho é atalho.
+/// Nenhum pedaço do caminho é atalho, nem nada direto dentro dele.
 pub(crate) fn is_itself(path: &Path) -> bool {
     let plain = format!(r"\\?\{}", path.display());
+    let link = |dir: &Path| {
+        fs::read_dir(dir).map_or(true, |mut all| {
+            all.any(|e| {
+                e.and_then(|e| e.file_type())
+                    .map_or(true, |t| t.is_symlink())
+            })
+        })
+    };
     path.canonicalize()
         .is_ok_and(|real| real.as_os_str().eq_ignore_ascii_case(plain))
+        && !link(path)
 }
 
 pub(crate) fn pnpm(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {

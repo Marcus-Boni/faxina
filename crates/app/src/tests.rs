@@ -62,6 +62,9 @@ fn select_all_never_picks_what_loses_data() {
     let mut s = state();
     scenes::results(&mut s);
     s.checked.clear();
+    let mut model = s.items.iter().find(|i| i.id == "temp").unwrap().clone();
+    model.id = "hf-model:x".into();
+    s.items.push(model);
     for g in [faxina_core::Group::System, faxina_core::Group::Ai] {
         s.toggle_group(g);
     }
@@ -69,6 +72,7 @@ fn select_all_never_picks_what_loses_data() {
         s.checked.contains("temp")
             && !s.checked.contains("lixeira")
             && !s.checked.contains("claude")
+            && !s.checked.contains("hf-model:x")
     );
 }
 
@@ -109,6 +113,36 @@ fn deleting_needs_the_confirmation_and_escape_backs_out() {
     rt.key(KeyEvent::from(Key::Escape));
     rt.frame(1.0 / 60.0);
     assert!(!rt.state.confirm && matches!(rt.state.flow, Flow::Review(_)));
+}
+
+/// Ninguém confirma um caminho que não pôde ver.
+#[test]
+fn every_path_can_be_seen_before_confirming() {
+    let many = |s: &mut State| {
+        scenes::review(s);
+        if let Flow::Review(p) = &mut s.flow {
+            p.steps.truncate(1);
+            let line = p.steps[0].lines[0].clone();
+            p.steps[0].lines = (0..250)
+                .map(|n| faxina_core::PlanLine {
+                    what: format!(r"C:\Temp\item-{n}"),
+                    ..line.clone()
+                })
+                .collect();
+        }
+    };
+    let mut rt = show(many, (1080.0, 740.0), true);
+    let mut clicks = 0;
+    while rt.find("more").is_some() {
+        rt.wheel(640.0, 400.0, -1e6);
+        rt.settle_all();
+        rt.click("more");
+        rt.settle_all();
+        clicks += 1;
+        assert!(clicks < 5);
+    }
+    assert_eq!(clicks, 2);
+    assert!(rt.state.unfolded[&0] >= 250);
 }
 
 #[test]

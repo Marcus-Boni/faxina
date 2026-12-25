@@ -167,32 +167,31 @@ fn docker_on_this_computer_and_its_real_error() {
         plan.steps[0].item.blocked.clone()
     };
     let ok = r#"echo {"Type":"Images","Reclaimable":"1GB"}"#;
+    let here = "npipe:////./pipe/docker_engine";
+    assert_eq!(docker(here, ok), None);
     for host in [
-        "npipe:////./pipe/docker_engine",
         "tcp://localhost:2375",
-        "tcp://127.0.0.1:2375",
-    ] {
-        assert_eq!(docker(host, ok), None, "{host}");
-    }
-    for host in [
         "tcp://server:2375",
         "tcp://localhost.evil.com:2375",
         "ssh://me@box",
     ] {
         assert!(docker(host, ok).is_some(), "{host}");
     }
-    let said = docker(
-        "tcp://localhost:2375",
-        "echo access denied 1>&2 & exit /b 1",
-    );
+    let said = docker(here, "echo access denied 1>&2 & exit /b 1");
     assert!(said.unwrap().pt.contains("access denied"));
 }
 
 #[test]
 fn a_shortcut_is_not_itself() {
     let lab = Lab::new();
-    let real = lab.put("real/files/x", "").parent().unwrap().to_path_buf();
+    lab.put("real/files/00/x", "");
     junction(&lab.at("link"), &lab.at("real"));
-    assert!(crate::packages::is_itself(&real));
-    assert!(!crate::packages::is_itself(&lab.at("link/files")));
+    // A pasta temporária pode vir com nome abreviado (RUNNER~1).
+    let root = lab.at("").canonicalize().unwrap();
+    let root = PathBuf::from(root.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let itself = |p: &str| crate::packages::is_itself(&root.join(p));
+    assert!(itself(r"real\files"));
+    assert!(!itself(r"link\files"));
+    junction(&lab.at("real/files/01"), &lab.at("link"));
+    assert!(!itself(r"real\files"));
 }

@@ -240,7 +240,11 @@ impl Target {
         rename(self.handle.as_handle(), &self.real.with_file_name(&name))?;
         // O NTFS já recusou se houvesse arquivo aberto. Programa rodando não conta como aberto.
         if let Err(e) = self.nothing_loaded(cancel) {
-            let _ = self.restore();
+            if self.restore().is_err() {
+                // Nada foi apagado, mas a pessoa precisa saber onde a pasta ficou.
+                let at = self.path.with_file_name(name);
+                return Err(io::Error::other(format!("→ {}", at.display())));
+            }
             return Err(e);
         }
         self.aside = Some(self.path.with_file_name(name));

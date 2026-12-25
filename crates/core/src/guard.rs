@@ -7,6 +7,21 @@ use faxina_disk::remove::{self, Error, FileKey, Target, What};
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Pasta que um programa de nuvem espelha: apagar aqui apagaria lá.
+pub(crate) fn is_cloud(name: &str) -> bool {
+    let known = [
+        "onedrive",
+        "dropbox",
+        "google drive",
+        "googledrive",
+        "my drive",
+        "meu drive",
+        "icloud",
+    ];
+    let name = name.to_lowercase();
+    known.iter().any(|k| name.starts_with(k))
+}
+
 /// Caminhos reais, já resolvidos.
 pub(crate) struct Guard {
     always: Vec<PathBuf>,
@@ -35,7 +50,7 @@ impl Guard {
             .collect();
         let cloud = |p: &PathBuf| {
             p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("OneDrive"))
+                .is_some_and(|n| is_cloud(&n.to_string_lossy()))
         };
         always.extend(subdirs(home).into_iter().filter(cloud));
         let secrets = [".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker"];

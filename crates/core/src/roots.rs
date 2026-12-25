@@ -56,7 +56,7 @@ pub(crate) fn detect(env: &Env, drives: Vec<PathBuf>) -> Vec<PathBuf> {
     for dir in bases.flat_map(|b| subdirs(&b)) {
         let name = low(Path::new(dir.file_name().unwrap_or_default()));
         let skip = name.starts_with(['.', '$'])
-            || name.starts_with("onedrive")
+            || crate::guard::is_cloud(&name)
             || NOT.contains(&&*name)
             || env.personal.contains(&dir)
             || out.contains(&dir);

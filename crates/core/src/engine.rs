@@ -319,14 +319,20 @@ fn step(e: Entry, prunes_pnpm: bool) -> PlanStep {
             };
             paths.iter().zip(&e.parts).map(line).collect()
         }
-        Action::Command { exe, args } => vec![PlanLine {
+        Action::Command { exe, args } => [PlanLine {
             what: {
                 let set = e.set.as_ref();
                 let set = set.map_or(String::new(), |(k, v)| format!("{k}={} ", v.display()));
                 format!("{set}\"{}\" {}", exe.display(), args.join(" "))
             },
             bytes: (e.item.size != Size::Unknown).then(|| e.item.size.bytes()),
-        }],
+        }]
+        .into_iter()
+        .chain(e.gone.iter().map(|what| PlanLine {
+            what: what.clone(),
+            bytes: None,
+        }))
+        .collect(),
         Action::RecycleBin => vec![PlanLine {
             what: "$Recycle.Bin".into(),
             bytes: Some(e.item.size.bytes()),
@@ -352,6 +358,9 @@ fn step(e: Entry, prunes_pnpm: bool) -> PlanStep {
             "A maior parte só volta se você limpar também os pacotes sem uso do pnpm.",
             "Most of it only returns if you also clean unused pnpm packages.",
         ))
+    } else if !e.watch.is_empty() {
+        // O comando mexe em mais do que conta.
+        e.item.note.clone()
     } else {
         None
     };

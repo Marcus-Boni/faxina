@@ -8,6 +8,7 @@ use crate::tools;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -441,44 +442,73 @@ fn sees(names: &[String], root: &Path, dir: &Path) -> bool {
     names.iter().any(|n| n.starts_with(&inside))
 }
 
-/// O repositório aponta para outro computador? O git abriria o caminho sozinho, e o Windows entregaria a identidade da
-/// pessoa a quem o escreveu. Com `include` não dá para saber, então conta como sim.
-fn reaches_out(root: &Path) -> bool {
-    // Como o git lê: sem aspas, com linhas emendadas e barra dos dois jeitos.
+/// O git também abre os repositórios que encontra nas subpastas. Fundo demais ou cancelado conta como sim.
+fn any_reaches_out(dir: &Path, depth: u32, cancel: &AtomicBool) -> bool {
+    depth > 100
+        || cancel.load(Relaxed)
+        || git_dir(dir).is_err()
+        || subdirs(dir)
+            .iter()
+            .filter(|d| {
+                !d.file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(".git"))
+            })
+            .any(|d| any_reaches_out(d, depth + 1, cancel))
+}
+
+/// A pasta de dados do repositório, se houver um aqui. `Err` = ele pode levar a outro computador: o git abriria o caminho
+/// sozinho, e o Windows entregaria a identidade da pessoa a quem o escreveu. O que não dá para saber conta como erro.
+fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
+    // Como o git lê: sem aspas, com linhas emendadas e barra dos dois jeitos. Arquivo que não existe vale vazio.
     let text = |p: PathBuf| {
-        let raw = fs::read(p).unwrap_or_default();
-        let joined = String::from_utf8_lossy(&raw).replace("\\\r\n", "");
-        joined
-            .replace("\\\n", "")
-            .replace('"', "")
-            .replace('\\', "/")
-            .to_lowercase()
+        match fs::symlink_metadata(&p) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+            Ok(m) if m.is_file() => {}
+            _ => return Err(()), // atalho, pasta ou sem permissão
+        }
+        let raw = fs::read(p).map_err(drop)?;
+        if raw.iter().any(|b| *b < 32 && !b"\t\r\n".contains(b)) {
+            return Err(());
+        }
+        let text = String::from_utf8_lossy(&raw).replace("\\\r\n", "");
+        let text = text.replace("\\\n", "").replace('"', "");
+        Ok(text.replace('\\', "/"))
     };
-    let remote = |v: &str| v.trim_start().starts_with("//");
+    let local = |v: &str| {
+        let v = v.trim();
+        if v.starts_with("//") {
+            Err(())
+        } else {
+            Ok(v.to_owned())
+        }
+    };
     let mut dir = root.join(".git");
     match fs::symlink_metadata(&dir) {
-        Ok(m) if m.is_symlink() => return true,
-        Ok(m) if m.is_file() => {
-            let said = text(dir);
-            let to = said.trim().trim_start_matches("gitdir:").trim();
-            if remote(to) {
-                return true;
-            }
-            dir = root.join(to);
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Ok(m) if m.is_dir() => {}
+        _ => {
+            let said = text(dir)?;
+            dir = root.join(local(said.trim().strip_prefix("gitdir:").ok_or(())?)?);
         }
-        Ok(_) => {}
-        Err(_) => return false,
     }
-    let common = text(dir.join("commondir"));
-    if remote(&common) {
-        return true;
+    let common = dir.join(local(&text(dir.join("commondir"))?)?);
+    for d in [&common, &dir] {
+        for name in ["config", "config.worktree"] {
+            let config = text(d.join(name))?;
+            // Um `include` pode trazer qualquer coisa.
+            if config.to_lowercase().contains("[include") {
+                return Err(());
+            }
+            for value in config.lines().flat_map(|l| l.split('=').skip(1)) {
+                local(value)?;
+            }
+        }
     }
-    [dir.join(common.trim()), dir].iter().any(|d| {
-        let config = text(d.join("config")) + "\n" + &text(d.join("config.worktree"));
-        config.contains("[include")
-            || config.lines().any(|l| l.split('=').skip(1).any(remote))
-            || text(d.join("objects/info/alternates")).lines().any(remote)
-    })
+    // Objetos emprestados de outro repositório, que pode emprestar de um terceiro.
+    if !text(common.join("objects/info/alternates"))?.is_empty() {
+        return Err(());
+    }
+    Ok(Some(dir))
 }
 
 /// Pergunta ao git o que não é descartável: o que foi commitado e o que ninguém mandou ignorar. Tira do projeto as
@@ -491,16 +521,26 @@ fn visible(
 ) -> Option<Vec<String>> {
     let git = env.which("git")?;
     let root = unit.root.clone();
-    if reaches_out(&root) {
+    // Sem estes, o git ignora o `.git` daqui e procura outro nas pastas de cima, ou trata a própria pasta como um.
+    let here = git_dir(&root).ok()??;
+    if any_reaches_out(&root, 0, cancel) || !here.join("HEAD").is_file() {
         return None;
     }
+    let ceiling = ("GIT_CEILING_DIRECTORIES", root.parent()?.to_path_buf());
     let run = |rest: &[&str]| {
         // A configuração de um repositório alheio pode mandar o git rodar programas. Sem fsmonitor, e só com comandos
         // de baixo nível: o `log` conferiria assinaturas com o programa que ela disser.
-        let mut a = tools::args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"]);
+        let mut a = tools::args([
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "safe.bareRepository=explicit",
+            "-C",
+        ]);
         a.push(root.to_str()?.into());
         a.extend(rest.iter().map(|s| s.to_string()));
-        tools::run(env, &git, &a, None, tools::QUERY, cancel).ok()
+        tools::run(env, &git, &a, Some(&ceiling), tools::QUERY, cancel).ok()
     };
     let listed = run(&["ls-files", "-co", "--exclude-standard", "-z"])?;
     // Repositório sem nenhum commit falha aqui: valem só os arquivos.

@@ -76,6 +76,19 @@ fn temp_must_be_named_temp_and_live_away_from_the_profile() {
     assert!(none(&lab));
 }
 
+/// C:\\Temp é pasta de gente: pode sair, mas só se a pessoa marcar.
+#[test]
+fn temp_outside_the_profile_is_never_preselected() {
+    let mut lab = Lab::new();
+    for (dir, risk) in [("local/Temp", Risk::Safe), ("disk/Temp", Risk::Loss)] {
+        lab.put(&format!("{dir}/contract.docx"), "x");
+        age(&lab.at(dir), 9);
+        lab.env.temp = lab.at(dir);
+        let plan = lab.plan("user-temp", Group::System);
+        assert!(plan.steps[0].item.risk == risk, "{dir}");
+    }
+}
+
 /// Arquivos divididos com um cache (bunx, pnpm dlx) não devolvem espaço.
 #[test]
 fn shared_files_in_temp_are_not_promised() {
