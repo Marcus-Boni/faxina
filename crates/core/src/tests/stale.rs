@@ -296,7 +296,6 @@ fn repository_pointing_to_another_computer_is_not_read() {
         "[core] excludesfile = :(optional)//host.invalid/x",
         r"[core] excludesfile = \??\UNC\host.invalid\x",
         "[core] excludesfile = shortcut/x",
-        "[core] worktree = ../../shortcut",
         "[url \"//host.invalid/x/\"]\n insteadOf = zz:",
         "[include]\n path = x",
     ] {
@@ -339,13 +338,18 @@ fn repository_pointing_to_another_computer_is_not_read() {
         age(&lab.at("code/app"), 100);
         assert_eq!(lab.found().len(), offered, "{said}");
     }
-    // Submódulo: a configuração aponta de volta para a pasta dele.
+    // Submódulo: a configuração aponta de volta para a pasta dele. Se aponta para outra, vale a nossa, que tem um
+    // arquivo recente.
     fs::write(&git, "gitdir: ../../away/data\n").unwrap();
     let config = away.join("data/config");
-    for (tree, offered) in [("../../code/app", 1), ("../../code", 0)] {
+    for tree in ["../../code/app", "../../empty"] {
+        fs::create_dir_all(lab.at("empty")).unwrap();
         fs::write(&config, format!("{clean}\n[core]\n\tworktree = {tree}\n")).unwrap();
         age(&lab.at("code/app"), 100);
-        assert_eq!(lab.found().len(), offered, "{tree}");
+        assert_eq!(lab.found().len(), 1, "{tree}");
+        let new = lab.put("code/app/new.js", "x");
+        assert!(lab.found().is_empty(), "{tree}");
+        fs::remove_file(new).unwrap();
     }
     fs::write(&config, &clean).unwrap();
     fs::remove_file(&git).unwrap();

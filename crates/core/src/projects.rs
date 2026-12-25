@@ -10,7 +10,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -456,19 +456,6 @@ fn any_reaches_out(dir: &Path, depth: u32, deep: bool, cancel: &AtomicBool) -> b
                 .any(|d| any_reaches_out(d, depth + 1, deep, cancel))
 }
 
-/// Resolve os `..` só no texto, sem abrir nada.
-fn flat(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        if c == Component::ParentDir {
-            out.pop();
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 /// Há um atalho no caminho, fora do trecho que a própria pessoa usa para chegar ao projeto?
 fn through_link(root: &Path, path: &Path) -> bool {
     let mut at = PathBuf::new();
@@ -562,15 +549,6 @@ fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
             // A linha toda: `[url "//..."]` troca o endereço de outro.
             for line in config.lines() {
                 local(line)?;
-                // O de um submódulo aponta de volta para ele. Para outro lugar, o git leria outra pasta.
-                if let Some((key, value)) = line.split_once('=') {
-                    let key = key.rsplit(']').next().unwrap_or(key).trim();
-                    if key.eq_ignore_ascii_case("worktree")
-                        && flat(&dir.join(value.trim())) != flat(root)
-                    {
-                        return Err(());
-                    }
-                }
             }
         }
     }
@@ -613,9 +591,10 @@ fn visible(
             "core.ignorecase=true",
             "-c",
             "core.quotePath=false",
-            "-C",
         ]);
-        a.push(root.to_str()?.into());
+        // Sem isto, `core.worktree` mandaria o git ler outra pasta.
+        a.push(format!("--work-tree={}", root.to_str()?));
+        a.extend(["-C".into(), root.to_str()?.into()]);
         a.extend(rest.iter().map(|s| s.to_string()));
         tools::run(env, &git, &a, Some(&ceiling), tools::QUERY, cancel).ok()
     };
