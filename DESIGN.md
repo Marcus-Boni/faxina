@@ -18,6 +18,8 @@ A **barra do disco**, na largura do conteúdo e em escala real: usado, a liberar
 | texto secundário | `#a3a3a3` | `#525252` |
 | azul (texto e barra) | `#3b82f6` | `#2563eb` |
 | botão principal | `#2563eb`, texto branco | `#2563eb`, texto branco |
+| barra: em uso | `#6b6b6b` | `#a3a3a3` |
+| barra: livre | `#303030` | `#e2e2e2` |
 | perigo | `#ef4444` | `#dc2626` |
 | atenção | `#f59e0b` | `#b45309` |
 
@@ -27,7 +29,7 @@ Cor nunca é o único sinal: risco e erro sempre têm texto ou ícone. Contraste
 Uma família sem serifa. Escala fixa: 12, 13, 14, 16, 20, 28. Tamanhos em GB usam algarismos de largura fixa, alinhados à direita. Monoespaçada só para caminhos e comandos.
 
 ## Forma
-Raio 10 em superfícies, 8 em controles. Borda **ou** sombra, nunca as duas. Listas são linhas com divisória, não grade de cartões. Sem cartão dentro de cartão.
+Raio 8. Borda **ou** sombra, nunca as duas. Listas são linhas com divisória, não grade de cartões. Sem cartão dentro de cartão.
 
 ## Movimento
 | O quê | Como |
