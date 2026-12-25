@@ -1,0 +1,48 @@
+use super::{heading, scroller};
+use crate::lang::Lang;
+use crate::state::State;
+use crate::theme;
+use rune::{ColorScheme, El, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Divider, IconButton, IconButtonVariant, Kit, SegmentedControl};
+
+const DAYS: [u32; 4] = [15, 30, 60, 90];
+
+pub fn view(s: &State, k: &Kit) -> El {
+    let l = s.lang;
+    let setting = |key: &'static str, name: &'static str, what: Option<&'static str>, control: El| {
+        col().key(key).w_full().child(row().w_full().py(16.0).gap(24.0).center_y()
+            .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(name).font(theme::strong()).color(k.c.text_base)).children(what.map(|w| text(w).font(theme::small()).color(k.c.text_muted).wrap())))
+            .child(control)).child(Divider::horizontal().build(k))
+    };
+    let scheme = SegmentedControl::new(&[l.t("Sistema", "System"), l.t("Claro", "Light"), l.t("Escuro", "Dark")], Some(match s.scheme { ColorScheme::Light => 1, ColorScheme::Dark => 2, _ => 0 }))
+        .label(l.t("Tema", "Theme")).fit().on_pick(|s: &mut State, i, tx| s.set_scheme([ColorScheme::System, ColorScheme::Light, ColorScheme::Dark][i], tx)).build(k).key("scheme");
+    let lang = SegmentedControl::new(&["Português", "English"], Some((l == Lang::En) as usize)).label(l.t("Idioma", "Language")).fit()
+        .on_pick(|s: &mut State, i, _tx| s.set_lang([Lang::Pt, Lang::En][i])).build(k).key("lang");
+    let days = SegmentedControl::new(&DAYS.map(|d| format!("{d} {}", l.t("dias", "days"))), DAYS.iter().position(|&d| d == s.stale_days)).label(l.t("Projeto parado", "Idle project")).fit()
+        .on_pick(|s: &mut State, i, tx| s.set_days(DAYS[i], tx)).build(k).key("days");
+    let roots = col().key("roots").w_full().py(16.0).gap(10.0)
+        .child(row().w_full().gap(24.0).center_y()
+            .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(l.t("Pastas de projetos", "Project folders")).font(theme::strong()).color(k.c.text_base))
+                .child(text(l.t("Onde procurar node_modules e target de projetos parados.", "Where to look for node_modules and target in idle projects.")).font(theme::small()).color(k.c.text_muted).wrap()))
+            .child(Button::new(l.t("Adicionar pasta", "Add folder")).variant(ButtonVariant::Outline).control_size(ControlSize::Large).on_press(|_s: &mut State, tx: &mut Tx| {
+                tx.open_folder(rune::FileDialogOptions::default(), |s: &mut State, picked, tx| if let Ok(Some(p)) = picked {
+                    let mut v = s.roots().to_vec();
+                    if !v.contains(&p) { v.push(p); s.set_roots(v, tx); }
+                });
+            }).build(k).key("add")))
+        .children(s.roots().iter().enumerate().map(|(i, p)| {
+            let shown = super::clean::shown(p);
+            row().key(format!("root-{i}")).w_full().h(32.0).gap(10.0).center_y()
+                .child(text(shown.clone()).font(theme::mono()).color(k.c.text_muted).truncate_middle().grow(1.0).min_w(0.0))
+                .child(IconButton::new(k.glyph.close).variant(IconButtonVariant::GhostMuted).label(format!("{}: {shown}", l.t("Tirar da lista", "Remove from list")))
+                    .on_press(move |s: &mut State, tx: &mut Tx| { let mut v = s.roots().to_vec(); if i < v.len() { v.remove(i); s.set_roots(v, tx); } }).build(k).key("rm"))
+        }));
+    super::page("settings").child(scroller(k, "settings-list", col().w_full().max_w(776.0).pb(28.0)
+        .child(heading(k, l.t("Ajustes", "Settings")).pb(8.0))
+        .child(setting("theme", l.t("Tema", "Theme"), None, scheme))
+        .child(setting("language", l.t("Idioma", "Language"), None, lang))
+        .child(setting("days", l.t("Projeto parado", "Idle project"), Some(l.t("Tempo sem alteração para sugerir apagar as dependências de um projeto.", "Time without changes before suggesting to delete a project's dependencies.")), days))
+        .child(roots)
+        .child(Divider::horizontal().build(k))
+        .child(text(format!("Faxina {} · MIT", env!("CARGO_PKG_VERSION"))).font(theme::small()).color(k.c.text_muted).pt(16.0))))
+}

@@ -8,3 +8,7 @@ license.workspace = true
 faxina-core.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
+
+# Ícone do executável no Explorer.
+[build-dependencies]
+winresource = "0.1.34"

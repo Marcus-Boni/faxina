@@ -1,0 +1,147 @@
+//! Simulação, confirmação, limpeza e relatório.
+use super::{Disk, disk, footer, heading, para, risk, scroller};
+use crate::icons;
+use crate::lang::Lang;
+use crate::state::{Run, State};
+use crate::theme;
+use faxina_core::{Plan, Report, Risk, StepResult};
+use rune::tok::motion;
+use rune::{El, Transition, Tx, col, icon, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Kit, Spinner, glyphs};
+
+fn page(k: &Kit, key: &'static str, head: El, body: El, foot: El) -> El {
+    super::page(key)
+        .child(head.w_full().px(28.0).pb(20.0))
+        .child(scroller(k, "body", body.w_full().pb(24.0)))
+        .child(foot)
+}
+
+pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
+    let l = s.lang;
+    let total = l.size(plan.estimate);
+    let v = s.volumes.first();
+    let head = col().gap(18.0)
+        .child(col().w_full().gap(4.0)
+            .child(heading(k, l.t("Nada foi apagado ainda", "Nothing has been deleted yet")))
+            .child(para(k, if l == Lang::Pt { format!("Confira o que será feito, na ordem. Ganho estimado: até {total}.") } else { format!("Check what will happen, in order. Estimated gain: up to {total}.") })))
+        .children(v.map(|v| disk(s, k, &Disk { letter: v.letter, total: v.total, free: v.free, gain: s.gain_on(v.letter) })));
+    let body = col().children(plan.steps.iter().enumerate().map(|(i, p)| {
+        let more = p.lines.len().saturating_sub(8);
+        col().key(format!("s-{i}")).w_full()
+            .child(Divider::horizontal().build(k))
+            .child(col().w_full().py(14.0).gap(8.0)
+                .child(row().w_full().gap(12.0).center_y()
+                    .child(text(l.text(&p.item.name).to_owned()).font(theme::strong()).color(k.c.text_base).truncate())
+                    .children((p.item.risk != Risk::Safe).then(|| risk(s, k, p.item.risk)))
+                    .child(spacer())
+                    .child(text(l.size(p.item.size.bytes())).font(theme::num(theme::strong())).color(k.c.text_base)))
+                .children(p.warning.as_ref().map(|w| Callout::warning().title(l.text(w).to_owned()).build(k)))
+                .child(col().w_full().children(p.lines.iter().take(8).enumerate().map(|(j, x)| row().key(format!("l-{j}")).w_full().gap(12.0)
+                    .child(text(x.what.clone()).font(theme::mono()).color(k.c.text_muted).truncate_middle().grow(1.0).min_w(0.0))
+                    .children(x.bytes.filter(|_| p.lines.len() > 1).map(|b| text(l.size(b)).font(theme::num(theme::small())).color(k.c.text_muted))))))
+                .children((more > 0).then(|| text(format!("+ {}", l.items(more))).font(theme::small()).color(k.c.text_muted))))
+    }));
+    let foot = footer(k).child(spacer())
+        .child(Button::new(l.t("Voltar", "Back")).variant(ButtonVariant::Ghost).control_size(ControlSize::ExtraLarge).on_press(|s: &mut State| s.back()).build(k).key("back"))
+        .child(Button::new(format!("{} {total}", l.t("Apagar", "Delete"))).skin(theme::primary(k)).control_size(ControlSize::ExtraLarge).icon(&icons::TRASH)
+            .disabled(plan.steps.is_empty()).on_press(|s: &mut State| s.confirm = true).build(k).key("delete"));
+    confirm(s, plan, k, layer);
+    page(k, "review", head, body, foot)
+}
+
+fn confirm(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) {
+    let l = s.lang;
+    let total = l.size(plan.estimate);
+    let lost: Vec<_> = plan.steps.iter().filter(|p| p.item.risk == Risk::Loss).collect();
+    let foot = row().w_full().gap(8.0).child(spacer())
+        .child(Button::new(l.t("Cancelar", "Cancel")).variant(ButtonVariant::Outline).control_size(ControlSize::ExtraLarge).on_press(|s: &mut State| s.confirm = false).build(k).key("cancel").autofocus())
+        .child(Button::new(l.t("Apagar de vez", "Delete for good")).skin(theme::danger(k)).control_size(ControlSize::ExtraLarge).on_press(|s: &mut State| s.clean()).build(k).key("ok"));
+    let mut d = Dialog::alert("confirm", if l == Lang::Pt { format!("Apagar {total}?") } else { format!("Delete {total}?") })
+        .description(l.t("Os arquivos não vão para a Lixeira e não dá para desfazer.", "Files do not go to the Recycle Bin and this cannot be undone."))
+        .width(440.0).fit().open(s.confirm).focus_return("delete").close_button(false).on_close(|s: &mut State| s.confirm = false).footer(foot);
+    if !lost.is_empty() {
+        d = d.child(col().w_full().px(16.0).pb(16.0).gap(8.0).child(text(l.t("Isto não volta:", "This will not come back:")).font(theme::strong()).color(k.c.text_base))
+            .children(lost.into_iter().enumerate().map(|(i, p)| col().key(format!("lost-{i}")).w_full()
+                .child(text(l.text(&p.item.name).to_owned()).font(theme::body()).color(k.c.danger.fg).wrap())
+                .child(text(l.text(&p.item.consequence).to_owned()).font(theme::small()).color(k.c.text_muted).wrap()))));
+    }
+    d.build(k, layer);
+}
+
+pub fn cleaning(s: &State, r: &Run, k: &Kit) -> El {
+    let l = s.lang;
+    let freed = r.freed + r.current_freed;
+    let head = col().gap(18.0)
+        .child(col().w_full().gap(4.0)
+            .child(heading(k, if r.stopping { l.t("Parando com segurança…", "Stopping safely…") } else { l.t("Limpando", "Cleaning") }))
+            .child(para(k, format!("{} {}", l.size(freed), l.t("liberados até agora", "freed so far"))).font(theme::num(theme::body()))))
+        .children(s.volumes.first().map(|v| disk(s, k, &Disk { letter: v.letter, total: v.total, free: r.free_before + freed, gain: r.estimate.saturating_sub(freed) })));
+    let body = col().children(r.steps.iter().enumerate().map(|(i, (name, est))| {
+        let done = r.results[i].as_ref();
+        let mark = match done {
+            Some(x) => state_icon(l, k, x),
+            None if i == r.current => Spinner::new().essential(true).color(k.c.bg_accent).build(k),
+            None => icon(&glyphs::MINUS, 14.0).color(k.c.text_faint).label(l.t("Na fila", "Queued")),
+        };
+        let bytes = done.map_or(if i == r.current { r.current_freed } else { *est }, |x| x.freed);
+        let ink = if done.is_some() || i == r.current { k.c.text_base } else { k.c.text_muted };
+        col().key(format!("s-{i}")).w_full().child(Divider::horizontal().build(k))
+            .child(row().h(48.0).w_full().gap(14.0).center_y()
+                .child(row().w(18.0).center().child(mark.key(if done.is_some() { "fim" } else if i == r.current { "agora" } else { "espera" })
+                    .transition(Transition::opacity().combined(Transition::scale(0.7))).motion(motion::POP)))
+                .child(text(l.text(name).to_owned()).font(theme::body()).color(ink).truncate().grow(1.0).min_w(0.0))
+                .child(text(l.size(bytes)).font(theme::num(theme::body())).color(ink)))
+    }));
+    let foot = footer(k).child(spacer()).child(Button::new(l.t("Parar", "Stop")).variant(ButtonVariant::Outline).control_size(ControlSize::ExtraLarge)
+        .disabled(r.stopping).on_press(|s: &mut State| s.stop()).build(k).key("stop"));
+    page(k, "cleaning", head, body, foot)
+}
+
+fn state_icon(l: Lang, k: &Kit, r: &StepResult) -> El {
+    let (glyph, color, label) = if r.error.is_some() { (&glyphs::CIRCLE_X, k.c.danger.fg, l.t("Não deu certo", "Failed")) }
+        else if r.skipped_total > 0 { (&glyphs::WARNING, k.c.warning.fg, l.t("Limpo, com arquivos que ficaram", "Cleaned, some files were kept")) }
+        else { (&glyphs::CIRCLE_CHECK, k.c.success.fg, l.t("Limpo", "Cleaned")) };
+    icon(glyph, 16.0).color(color).label(label)
+}
+
+pub fn done(s: &State, r: &Report, k: &Kit) -> El {
+    let l = s.lang;
+    // O número que vale é o do disco, medido antes e depois; outros programas também escrevem nele.
+    let back = r.free_after.saturating_sub(r.free_before);
+    let title = if r.cancelled { l.t("Limpeza interrompida", "Cleanup stopped").to_owned() } else if l == Lang::Pt { format!("{} de volta", l.size(back)) } else { format!("{} back", l.size(back)) };
+    let sub = if l == Lang::Pt { format!("O disco tinha {} livres e agora tem {}.", l.size(r.free_before), l.size(r.free_after)) } else { format!("The disk had {} free and now has {}.", l.size(r.free_before), l.size(r.free_after)) };
+    let head = col().gap(18.0)
+        .child(col().w_full().gap(4.0).child(heading(k, title)).child(para(k, sub)))
+        .children(s.volumes.first().map(|v| disk(s, k, &Disk { letter: v.letter, total: v.total, free: v.free, gain: 0 })));
+    let body = col().children(r.steps.iter().enumerate().map(|(i, x)| result(s, k, i, x)));
+    let foot = footer(k).child(spacer()).child(Button::new(l.t("Analisar de novo", "Analyze again")).skin(theme::primary(k)).control_size(ControlSize::ExtraLarge)
+        .icon(&icons::REFRESH).on_press(|s: &mut State, tx: &mut Tx| s.analyze(tx)).build(k).key("again"));
+    page(k, "done", head, body, foot)
+}
+
+fn result(s: &State, k: &Kit, i: usize, x: &StepResult) -> El {
+    let l = s.lang;
+    let small = |t: String| text(t).font(theme::small()).color(k.c.text_muted).wrap().w_full();
+    let kept = (x.skipped_total > 0).then(|| {
+        let n = l.count(x.skipped_total);
+        small(match (l, x.skipped_total) {
+            (Lang::Pt, 1) => "1 arquivo ficou:".into(), (Lang::Pt, _) => format!("{n} arquivos ficaram. Alguns deles:"),
+            (_, 1) => "1 file was kept:".into(), _ => format!("{n} files were kept. Some of them:"),
+        })
+    });
+    col().key(format!("r-{i}")).w_full().child(Divider::horizontal().build(k))
+        .child(col().w_full().py(12.0).gap(6.0)
+            .child(row().w_full().gap(14.0).center_y()
+                .child(row().w(18.0).center().child(state_icon(l, k, x)))
+                .child(text(l.text(&x.name).to_owned()).font(theme::strong()).color(k.c.text_base).truncate().grow(1.0).min_w(0.0))
+                .child(text(l.size(x.freed)).font(theme::num(theme::strong())).color(k.c.text_base)))
+            .child(col().w_full().pl(32.0).gap(4.0)
+                .children(x.error.as_ref().map(|e| text(l.text(e).to_owned()).font(theme::small()).color(k.c.danger.fg).wrap().w_full()))
+                .children(kept)
+                .children(x.skipped.iter().take(5).enumerate().map(|(j, p)| {
+                    let held = if p.held_by.is_empty() { String::new() } else { format!(" {} {}", l.t("Quem está usando:", "In use by:"), p.held_by.join("; ")) };
+                    col().key(format!("k-{j}")).w_full()
+                        .child(text(super::clean::shown(&p.path)).font(theme::mono()).color(k.c.text_base).truncate_middle().w_full())
+                        .child(small(format!("{}{held}", l.text(&p.reason))))
+                }))))
+}
