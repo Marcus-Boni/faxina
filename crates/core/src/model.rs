@@ -8,15 +8,38 @@ pub type Cancel = Arc<AtomicBool>;
 
 /// Texto nos dois idiomas do app.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Text { pub pt: Cow<'static, str>, pub en: Cow<'static, str> }
+pub struct Text {
+    pub pt: Cow<'static, str>,
+    pub en: Cow<'static, str>,
+}
 impl Text {
-    pub const fn new(pt: &'static str, en: &'static str) -> Self { Self { pt: Cow::Borrowed(pt), en: Cow::Borrowed(en) } }
+    pub const fn new(pt: &'static str, en: &'static str) -> Self {
+        Self {
+            pt: Cow::Borrowed(pt),
+            en: Cow::Borrowed(en),
+        }
+    }
     /// Nome próprio, igual nos dois idiomas.
-    pub fn same(s: impl Into<String>) -> Self { let s: String = s.into(); Self { pt: s.clone().into(), en: s.into() } }
+    pub fn same(s: impl Into<String>) -> Self {
+        let s: String = s.into();
+        Self {
+            pt: s.clone().into(),
+            en: s.into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum Group { System, Packages, Projects, Editors, Browsers, Containers, Ai, Mobile }
+pub enum Group {
+    System,
+    Packages,
+    Projects,
+    Editors,
+    Browsers,
+    Containers,
+    Ai,
+    Mobile,
+}
 
 /// Quanto dói apagar. Só `Safe` pode vir marcado.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -32,9 +55,14 @@ pub enum Risk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Apagar por dentro do Faxina, com todas as travas.
-    Delete { paths: Vec<PathBuf> },
+    Delete {
+        paths: Vec<PathBuf>,
+    },
     /// Rodar o comando oficial da ferramenta.
-    Command { exe: PathBuf, args: Vec<String> },
+    Command {
+        exe: PathBuf,
+        args: Vec<String>,
+    },
     RecycleBin,
     /// O Faxina não mexe; só ensina o caminho.
     Guide(Text),
@@ -50,7 +78,12 @@ pub enum Size {
     Unknown,
 }
 impl Size {
-    pub fn bytes(self) -> u64 { match self { Size::Exact(b) | Size::UpTo(b) => b, _ => 0 } }
+    pub fn bytes(self) -> u64 {
+        match self {
+            Size::Exact(b) | Size::UpTo(b) => b,
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -88,7 +121,10 @@ pub struct Config {
 pub enum AnalyzeEvent {
     /// Item novo ou atualizado (mesmo `id` substitui o anterior).
     Item(Box<Item>),
-    Progress { done: u32, total: u32 },
+    Progress {
+        done: u32,
+        total: u32,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -98,17 +134,32 @@ pub struct PlanLine {
     pub bytes: Option<u64>,
 }
 #[derive(Clone, Debug)]
-pub struct PlanStep { pub item: Item, pub lines: Vec<PlanLine>, pub warning: Option<Text> }
+pub struct PlanStep {
+    pub item: Item,
+    pub lines: Vec<PlanLine>,
+    pub warning: Option<Text>,
+}
 /// O resultado da simulação. `clean` só aceita isto: nada é apagado sem ter sido mostrado.
 #[derive(Clone, Debug)]
-pub struct Plan { pub steps: Vec<PlanStep>, pub estimate: u64 }
+pub struct Plan {
+    pub steps: Vec<PlanStep>,
+    pub estimate: u64,
+}
 
 #[derive(Clone, Debug)]
 pub enum CleanEvent {
-    Started { index: usize },
+    Started {
+        index: usize,
+    },
     /// Bytes liberados até agora no passo.
-    Freed { index: usize, bytes: u64 },
-    Finished { index: usize, result: Box<StepResult> },
+    Freed {
+        index: usize,
+        bytes: u64,
+    },
+    Finished {
+        index: usize,
+        result: Box<StepResult>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -130,7 +181,18 @@ pub struct StepResult {
     pub error: Option<Text>,
 }
 #[derive(Clone, Debug, Default)]
-pub struct Report { pub free_before: u64, pub free_after: u64, pub steps: Vec<StepResult>, pub cancelled: bool }
+pub struct Report {
+    pub free_before: u64,
+    pub free_after: u64,
+    pub steps: Vec<StepResult>,
+    pub cancelled: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Volume { pub letter: char, pub label: String, pub total: u64, pub free: u64, pub ntfs: bool }
+pub struct Volume {
+    pub letter: char,
+    pub label: String,
+    pub total: u64,
+    pub free: u64,
+    pub ntfs: bool,
+}

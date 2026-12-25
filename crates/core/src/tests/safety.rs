@@ -1,0 +1,558 @@
+use super::*;
+
+#[test]
+fn cleans_what_it_showed_and_nothing_else() {
+    let lab = Lab::new();
+    let dir = lab.stale_project("code/app");
+    let precious = lab.put("home/precious/thesis.txt", "x");
+    let plan = lab.simulate(&[lab.found()[0].item.clone()]);
+    assert_eq!(
+        plan.steps[0].lines[0].what,
+        dir.join("node_modules").display().to_string()
+    );
+    assert!(plan.estimate > 0);
+
+    // Plano adulterado: o caminho de fora tem até a identidade certa registrada.
+    let mut outside = delete_entry("x", &[precious.parent().unwrap()]);
+    outside.measure(&lab.env.measured, &AtomicBool::new(false));
+    clean::remember(&[outside]);
+    let mut forged = plan.clone();
+    let Action::Delete { paths } = &mut forged.steps[0].item.action else {
+        panic!()
+    };
+    *paths = vec![precious.parent().unwrap().into(), dir.join("node_modules")];
+    let report = lab.clean(forged);
+    assert!(precious.exists());
+    assert!(!dir.join("node_modules").exists());
+    assert_eq!(
+        (report.steps[0].skipped_total, report.steps[0].removed),
+        (1, 3)
+    );
+    assert!(report.steps[0].freed >= 9000);
+    assert!(dir.join("package.json").exists());
+}
+
+#[test]
+fn forged_ids_are_refused() {
+    let lab = Lab::new();
+    lab.stale_project("elsewhere/app"); // fora das raízes da configuração
+    lab.stale_project("code/app");
+    lab.put("code/app/packages/a/package.json", "{}");
+    lab.put("code/app/packages/a/node_modules/a.js", "");
+    age(&lab.at("code/app/packages"), 100);
+    let gone = |id: String| {
+        let item = lab.item(&id, Group::Projects);
+        catalog::lookup(
+            &lab.env,
+            &lab.cfg,
+            &item,
+            &Default::default(),
+            &AtomicBool::new(false),
+        )
+        .is_none()
+    };
+    assert!(gone(format!(
+        "node_modules:{}",
+        lab.at("elsewhere/app").display()
+    )));
+    assert!(gone(format!(
+        r"node_modules:{}\..\elsewhere\app",
+        lab.at("code").display()
+    )));
+    // Um pedaço do repositório escaparia da regra de "parado".
+    assert!(gone(format!(
+        "node_modules:{}",
+        lab.at("code/app/packages/a").display()
+    )));
+    assert!(!gone(lab.found()[0].item.id.clone()));
+}
+
+#[test]
+fn swapped_folder_is_refused() {
+    let lab = Lab::new();
+    let modules = lab.stale_project("code/app").join("node_modules");
+    let plan = lab.simulate(&[lab.found()[0].item.clone()]);
+    fs::rename(&modules, lab.at("moved")).unwrap();
+    lab.put("code/app/node_modules/other.js", "x");
+    age(&lab.at("code/app"), 100); // parada como a outra, mas não é a mesma pasta
+    let report = lab.clean(plan);
+    assert!(modules.join("other.js").exists());
+    assert_eq!(report.steps[0].skipped_total, 1);
+}
+
+#[test]
+fn protected_folder_inside_an_allowed_root_survives() {
+    let mut lab = Lab::new();
+    let dir = lab.stale_project("code/app");
+    let keep = lab.put("code/app/node_modules/lib/keep/a.txt", "x");
+    age(&dir, 100);
+    let e = lab.found().remove(0);
+    let plan = lab.simulate(std::slice::from_ref(&e.item));
+    lab.env.personal.push(keep.parent().unwrap().into());
+    let target = &e.what[0];
+    let refused = Guard::new(&lab.env).open(&e, target, key_of(target).unwrap());
+    assert!(matches!(
+        refused,
+        Err(Error::Refused(Refused::Protected(_)))
+    ));
+    lab.clean(plan);
+    assert!(keep.exists());
+}
+
+#[test]
+fn project_in_documents_is_allowed_but_not_documents() {
+    let mut lab = Lab::new();
+    lab.stale_project("home/Documents/code/app");
+    lab.cfg.project_roots = vec![lab.at("home/Documents/code")];
+    let id = format!(
+        "node_modules:{}",
+        lab.at("home/Documents/code/app").display()
+    );
+    let plan = lab.simulate(&[lab.item(&id, Group::Projects)]);
+    lab.clean(plan);
+    assert!(!lab.at("home/Documents/code/app/node_modules").exists());
+    let mut e = delete_entry("x", &[&lab.at("home/Documents/code")]);
+    Guard::new(&lab.env).admit(&mut e);
+    assert!(e.what.is_empty());
+}
+
+#[test]
+fn folder_in_use_stays_whole() {
+    let lab = Lab::new();
+    let modules = lab.stale_project("code/app").join("node_modules");
+    lab.put("code/app/node_modules/other/index.js", "x");
+    age(&lab.at("code/app"), 100);
+    let plan = lab.simulate(&[lab.found()[0].item.clone()]);
+    let open = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(modules.join("lib/index.js"))
+        .unwrap();
+    let r = lab.clean(plan.clone()).steps.remove(0);
+    assert!(modules.join("other/index.js").exists());
+    assert_eq!((r.freed, r.removed, r.skipped_total), (0, 0, 1));
+    assert!(!r.skipped[0].held_by.is_empty());
+    drop(open);
+    lab.clean(plan);
+    assert!(!modules.exists());
+}
+
+#[test]
+fn cancel_before_the_first_step() {
+    let lab = Lab::new();
+    let modules = lab.stale_project("code/app").join("node_modules");
+    let plan = lab.simulate(&[lab.found()[0].item.clone()]);
+    let cancel = Cancel::default();
+    cancel.store(true, Relaxed);
+    let report = clean::run(&lab.env, &lab.cfg, plan, &cancel, &|_| {});
+    assert!(report.cancelled && report.steps.is_empty() && modules.exists());
+}
+
+#[test]
+fn temp_keeps_fresh_entries() {
+    let lab = Lab::new();
+    for p in [
+        "old/a.txt",
+        "touched/a.txt",
+        "mixed/deep/new.txt",
+        "unzipped/a.txt",
+        "claude/s/a.txt",
+        "loose.txt",
+    ] {
+        let path = lab.put(&format!("Temp/{p}"), "x");
+        set_age(&path, 5, !p.starts_with("unzipped"));
+    }
+    for d in ["old", "touched", "mixed/deep", "mixed", "claude"] {
+        set_age(&lab.at(&format!("Temp/{d}")), 5, true);
+    }
+    lab.put("Temp/mixed/deep/new.txt", "x");
+    set_age(&lab.at("Temp/mixed/deep"), 5, true);
+    set_age(&lab.at("Temp/mixed"), 5, true);
+
+    let plan = lab.simulate(&[lab.item("user-temp", Group::System)]);
+    let mut shown: Vec<&str> = plan.steps[0]
+        .lines
+        .iter()
+        .map(|l| l.what.rsplit('\\').next().unwrap())
+        .collect();
+    shown.sort();
+    assert_eq!(shown, ["loose.txt", "old", "touched"]);
+    // Voltou a ser usada entre a simulação e a limpeza.
+    lab.put("Temp/touched/now.txt", "x");
+    lab.clean(plan);
+    for (p, stays) in [
+        ("old", false),
+        ("loose.txt", false),
+        ("touched/a.txt", true),
+        ("mixed", true),
+    ] {
+        assert_eq!(lab.at(&format!("Temp/{p}")).exists(), stays, "{p}");
+    }
+    assert!(lab.at("Temp/unzipped/a.txt").exists() && lab.at("Temp/claude/s/a.txt").exists());
+}
+
+#[test]
+fn temp_pointing_to_a_common_folder_is_ignored() {
+    let mut lab = Lab::new();
+    lab.put("home/precious.txt", "x");
+    age(&lab.at("home"), 9);
+    lab.env.temp = lab.at("home");
+    assert!(catalog::temp(&lab.env, &AtomicBool::new(false)).is_empty());
+}
+
+#[test]
+fn claude_memory_survives() {
+    let lab = Lab::new();
+    let p = "home/.claude/projects/p";
+    for f in [
+        "memory/MEMORY.md",
+        "memory.jsonl",
+        "old.jsonl",
+        "old/tool.txt",
+        "half.jsonl",
+        "half/new.txt",
+        "notes.md",
+    ] {
+        lab.put(&format!("{p}/{f}"), "x");
+    }
+    age(&lab.at(p), 40);
+    lab.put(&format!("{p}/half/new.txt"), "x");
+    lab.put(&format!("{p}/new.jsonl"), "x");
+    let plan = lab.simulate(&[lab.item("claude-transcripts", Group::Ai)]);
+    lab.clean(plan);
+    for f in [
+        "memory/MEMORY.md",
+        "half.jsonl",
+        "half/new.txt",
+        "new.jsonl",
+        "notes.md",
+    ] {
+        assert!(lab.at(p).join(f).exists(), "{f}");
+    }
+    assert!(!lab.at(p).join("old.jsonl").exists() && !lab.at(p).join("old").exists());
+
+    // Nem um plano que a peça pelo nome.
+    let mut item = lab.item("claude-transcripts", Group::Ai);
+    let memory = lab.at(p).join("memory");
+    let mut e = delete_entry("x", &[&memory]);
+    e.measure(&lab.env.measured, &AtomicBool::new(false));
+    clean::remember(&[e]);
+    lab.put(&format!("{p}/again.jsonl"), "x");
+    age(&lab.at(p), 40);
+    item.action = Action::Delete {
+        paths: vec![memory.clone()],
+    };
+    lab.clean(Plan {
+        steps: vec![PlanStep {
+            item,
+            lines: vec![],
+            warning: None,
+        }],
+        estimate: 0,
+    });
+    assert!(memory.join("MEMORY.md").exists());
+}
+
+#[test]
+fn plan_orders_and_counts_nested_paths_once() {
+    let lab = Lab::new();
+    lab.put("a/in/x.bin", "x");
+    let sized = |mut e: Entry, n: u64| {
+        let m = Measure {
+            physical: n,
+            logical: n,
+            reclaimable: Some(n),
+            ..Default::default()
+        };
+        e.parts = vec![m; e.what.len()];
+        e.resize();
+        e
+    };
+    let command = |id: &str, group, size| {
+        let e = Entry::new(id, Text::default(), group, Risk::Safe, Text::default());
+        sized(
+            e.command("x.exe".into(), vec![], [])
+                .meter(Meter::Fixed(size)),
+            0,
+        )
+    };
+    let plan = engine::plan(vec![
+        command("pnpm:x", Group::Packages, Size::Exact(5)),
+        command("npm", Group::Packages, Size::Exact(5)),
+        command("docker-prune", Group::Containers, Size::UpTo(1000)),
+        sized(delete_entry("inner", &[&lab.at("a/in")]), 40),
+        sized(delete_entry("outer", &[&lab.at("a")]), 100),
+        sized(delete_entry("same", &[&lab.at("a")]), 100),
+    ]);
+    let ids: Vec<&str> = plan.steps.iter().map(|s| &*s.item.id).collect();
+    assert_eq!(ids, ["outer", "docker-prune", "npm", "pnpm:x"]);
+    assert_eq!(plan.estimate, 100 + 5 + 5); // o do Docker não volta para o Windows
+}
+
+#[test]
+fn shared_files_are_not_promised() {
+    let lab = Lab::new();
+    let dir = lab.stale_project("code/app");
+    let store = lab.put("store/big.bin", &"x".repeat(500_000));
+    fs::hard_link(&store, dir.join("node_modules/big.bin")).unwrap();
+    lab.put("code/app/node_modules/.modules.yaml", "");
+    age(&dir, 100);
+    let plan = lab.simulate(&[lab.found()[0].item.clone()]);
+    assert!(matches!(plan.steps[0].item.size, Size::UpTo(n) if n >= 500_000));
+    assert!(plan.estimate < 50_000);
+    assert!(plan.steps[0].warning.is_some());
+}
+
+#[test]
+fn official_command_runs_as_shown_or_not_at_all() {
+    let lab = Lab::new();
+    let cache = lab.put("local/pip/cache/a.bin", &"x".repeat(100_000));
+    let script = format!(
+        "@echo off\r\nif not \"%1 %2\"==\"cache purge\" exit /b 9\r\ndel \"{}\"\r\n",
+        cache.display()
+    );
+    let exe = lab.put("bin/pip.cmd", &script);
+    let plan = lab.simulate(&[lab.item("pip", Group::Packages)]);
+    assert_eq!(
+        plan.steps[0].lines[0].what,
+        format!(
+            "PIP_CACHE_DIR={} \"{}\" cache purge",
+            lab.at("local/pip/cache").display(),
+            exe.display()
+        )
+    );
+    let mut forged = plan.clone();
+    let Action::Command { args, .. } = &mut forged.steps[0].item.action else {
+        panic!()
+    };
+    args.push("--all".into());
+    assert!(lab.clean(forged).steps[0].error.is_some() && cache.exists());
+    let r = lab.clean(plan).steps.remove(0);
+    assert!(
+        r.error.is_none() && !cache.exists() && r.freed >= 100_000,
+        "{r:?}"
+    );
+}
+
+#[test]
+fn open_program_blocks_the_step() {
+    let mut lab = Lab::new();
+    let page = lab.put("local/Google/Chrome/User Data/Default/Cache/a.bin", "x");
+    lab.put("local/Google/Chrome/User Data/Default/Preferences", "{}");
+    let plan = lab.simulate(&[lab.item("browser-cache:chrome", Group::Browsers)]);
+    assert!(plan.steps[0].warning.is_none() && plan.steps[0].item.preselect);
+    lab.env.running = || vec!["chrome.exe".into()];
+    assert!(lab.clean(plan.clone()).steps[0].error.is_some() && page.exists());
+    let plan2 = lab.simulate(&[plan.steps[0].item.clone()]);
+    assert!(plan2.steps[0].warning.is_some() && !plan2.steps[0].item.preselect);
+    lab.env.running = Vec::new;
+    lab.clean(plan);
+    assert!(!page.exists());
+}
+
+#[test]
+fn analysis_shows_first_and_measures_later() {
+    let lab = Lab::new();
+    lab.put("local/pip/cache/big.bin", &"x".repeat(11_000_000));
+    lab.put("local/Yarn/Cache/small.bin", "x");
+    let seen = Mutex::new(vec![]);
+    engine::analyze_in(&lab.env, &lab.cfg, &Cancel::default(), &|e| {
+        if let AnalyzeEvent::Item(i) = e {
+            seen.lock().unwrap().push((i.id.clone(), i.size));
+        }
+    });
+    // A Lixeira é a de verdade, só consultada.
+    let seen: Vec<_> = seen
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .filter(|s| s.0 != "recycle-bin")
+        .collect();
+    assert_eq!(seen[0], ("pip".into(), Size::Measuring));
+    assert!(matches!(&seen[1], (id, Size::Exact(n)) if id == "pip" && *n >= 11_000_000));
+    assert_eq!(seen.len(), 2);
+}
+
+#[test]
+fn stale_playwright_and_orphan_workspace() {
+    let lab = Lab::new();
+    for b in [
+        "chromium-1",
+        "chromium-2",
+        "chromium_headless_shell-2",
+        "mcp-chrome-1",
+    ] {
+        lab.put(
+            &format!("local/ms-playwright/{b}/INSTALLATION_COMPLETE"),
+            "",
+        );
+    }
+    let json = r#"{"browsers":[{"name":"chromium","revision":"2"},{"name":"chromium-headless-shell","revision":"2"}]}"#;
+    let core = lab.put("code/core/browsers.json", json);
+    lab.put(
+        "local/ms-playwright/.links/a",
+        &core.parent().unwrap().display().to_string(),
+    );
+    let stale = crate::apps::playwright(&lab.env).unwrap();
+    assert_eq!(stale.what, [lab.at("local/ms-playwright/chromium-1")]);
+    fs::write(&core, "broken").unwrap();
+    assert!(crate::apps::playwright(&lab.env).is_none());
+
+    let spaces = "roaming/Cursor/User/workspaceStorage";
+    let uri = |p: &str| {
+        format!(
+            r#"{{"folder":"file:///{}"}}"#,
+            lab.at(p)
+                .display()
+                .to_string()
+                .replace('\\', "/")
+                .replace(':', "%3A")
+        )
+    };
+    lab.put(&format!("{spaces}/gone/workspace.json"), &uri("code/gone"));
+    lab.put(&format!("{spaces}/alive/workspace.json"), &uri("code/core"));
+    lab.put(
+        &format!("{spaces}/remote/workspace.json"),
+        r#"{"folder":"vscode-remote://ssh/home/x"}"#,
+    );
+    let editors = lab.group(Group::Editors);
+    let orphans = editors
+        .iter()
+        .find(|e| e.item.id == "editor-orphans:Cursor")
+        .unwrap();
+    assert_eq!(orphans.what, [lab.at(spaces).join("gone")]);
+}
+
+#[test]
+fn measure_of_a_missing_folder_promises_nothing() {
+    let lab = Lab::new();
+    let mut e = delete_entry("x", &[&lab.at("Temp")]);
+    fs::remove_dir(lab.at("Temp")).unwrap();
+    assert!(tree::measure(&lab.at("Temp"), false, &AtomicBool::new(false)).is_err());
+    e.measure(&lab.env.measured, &AtomicBool::new(false));
+    assert_eq!(e.item.size, Size::Exact(0));
+}
+
+#[test]
+fn every_pnpm_store_is_found_once() {
+    let mut lab = Lab::new();
+    for (bin, store) in [("bin", "v11"), ("bin2", "v10"), ("bin3", "v10")] {
+        let files = lab.put(&format!("store/{store}/files/a.bin"), "x");
+        let store = files.parent().unwrap().parent().unwrap();
+        let exe = lab.put(
+            &format!("{bin}/pnpm.cmd"),
+            &format!("@echo {}\r\n", store.display()),
+        );
+        lab.env.path.push(exe.parent().unwrap().into());
+    }
+    let found = crate::packages::pnpm(&lab.env, &AtomicBool::new(false));
+    let what: Vec<_> = found.iter().flat_map(|e| e.what.clone()).collect();
+    assert_eq!(what, [lab.at("store/v11/files"), lab.at("store/v10/files")]);
+}
+
+#[test]
+fn neighbour_of_a_cache_is_refused() {
+    let lab = Lab::new();
+    let settings = lab.put("roaming/Code/User/settings.json", "{}");
+    lab.put("roaming/Code/User/workspaceStorage/a/state.db", "x");
+    lab.put("roaming/Code/CachedData/a.bin", "x");
+    let mut plan = lab.simulate(&[lab.item("editor-cache:Code", Group::Editors)]);
+    // Mesmo pai do cache, identidade registrada: só o catálogo separa os dois.
+    let mut user = delete_entry("x", &[settings.parent().unwrap()]);
+    user.measure(&lab.env.measured, &AtomicBool::new(false));
+    let Action::Delete { paths } = &mut plan.steps[0].item.action else {
+        panic!()
+    };
+    paths.extend(user.what.clone());
+    clean::remember(&[user]);
+    lab.clean(plan);
+    assert!(settings.exists() && !lab.at("roaming/Code/CachedData").exists());
+}
+
+#[test]
+fn age_is_checked_again_for_each_path() {
+    let lab = Lab::new();
+    let dir = lab.put("Temp/x/a.txt", "x").parent().unwrap().to_owned();
+    age(&dir, 5);
+    let e = catalog::temp(&lab.env, &AtomicBool::new(false)).remove(0);
+    clean::remember(std::slice::from_ref(&e));
+    // O passo já começou quando alguém voltou a usar a pasta.
+    lab.put("Temp/x/a.txt", "y");
+    let (guard, mut r) = (Guard::new(&lab.env), StepResult::default());
+    clean::delete(
+        &guard,
+        &e,
+        &dir,
+        &[],
+        &AtomicBool::new(false),
+        &|_| {},
+        &mut r,
+    );
+    assert!(dir.join("a.txt").exists() && r.skipped_total == 1);
+}
+
+fn orphans(lab: &Lab) -> Vec<PathBuf> {
+    let all = lab.group(Group::Editors);
+    let e = all
+        .into_iter()
+        .find(|e| e.item.id.starts_with("editor-orphans"));
+    e.map_or(vec![], |e| e.what)
+}
+fn workspace(lab: &Lab, name: &str, folder: &str) -> PathBuf {
+    let uri = folder.replace('\\', "/").replace(':', "%3A");
+    let json = format!(r#"{{"folder":"file:///{uri}"}}"#);
+    let file = lab.put(
+        &format!("roaming/Code/User/workspaceStorage/{name}/workspace.json"),
+        &json,
+    );
+    file.parent().unwrap().into()
+}
+/// Uma letra sem disco nenhum.
+fn missing_drive() -> String {
+    // SAFETY: sem argumentos.
+    let mask = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    let free = (0..26).rev().find(|i| mask >> i & 1 == 0).unwrap();
+    format!(r"{}:\", (b'A' + free as u8) as char)
+}
+
+/// O disco externo onde a junction aponta não está montado: o projeto existe, só não dá para ver.
+#[test]
+fn unreachable_project_is_not_gone() {
+    let lab = Lab::new();
+    lab.put("disk/proj/a.txt", "x");
+    junction(&lab.at("dev"), &lab.at("disk"));
+    let project = lab.at("dev/proj").display().to_string();
+    let away = workspace(&lab, "a", &project);
+    let other = format!("{}proj", missing_drive());
+    workspace(&lab, "b", &other);
+    assert!(orphans(&lab).is_empty());
+    fs::rename(lab.at("disk"), lab.at("unplugged")).unwrap();
+    assert!(orphans(&lab).is_empty());
+    fs::rename(lab.at("unplugged"), lab.at("disk")).unwrap();
+    fs::remove_dir_all(lab.at("disk/proj")).unwrap();
+    assert_eq!(orphans(&lab), [away]);
+}
+
+#[test]
+fn playwright_browsers_need_proof_that_nobody_uses_them() {
+    let lab = Lab::new();
+    lab.put("local/ms-playwright/chromium-9/INSTALLATION_COMPLETE", "");
+    let offered = || crate::apps::playwright(&lab.env).is_some_and(|e| !e.what.is_empty());
+    assert!(!offered()); // sem `.links` não há como saber
+    let link = |to: &str| {
+        lab.put("local/ms-playwright/.links/a", to);
+    };
+    link(&format!(
+        r"{}proj\node_modules\playwright-core",
+        missing_drive()
+    ));
+    assert!(!offered());
+    link(r"\\servidor-inexistente.invalid\x\playwright-core");
+    assert!(!offered());
+    link(
+        &lab.at("deleted/node_modules/playwright-core")
+            .display()
+            .to_string(),
+    );
+    assert!(offered());
+}

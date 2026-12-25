@@ -1,0 +1,293 @@
+//! Caches de gerenciadores de pacotes. O comando oficial tem preferência; a pasta sai direto quando ele não resolve.
+use crate::apps;
+use crate::entry::{Entry, Meter};
+use crate::env::Env;
+use crate::guard::is_leftover;
+use crate::measure::{inside, subdirs};
+use crate::model::*;
+use crate::pieces::{self, cache, pieces};
+use crate::tools::{self, args};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+fn safe(id: &str, pt: &'static str, en: &'static str) -> Entry {
+    let again = Text::new(
+        "A próxima instalação baixa os pacotes de novo e precisa de internet.",
+        "The next install downloads packages again and needs internet.",
+    );
+    Entry::new(id, Text::new(pt, en), Group::Packages, Risk::Safe, again)
+}
+fn rebuild(id: impl Into<String>, name: Text, pt: &'static str, en: &'static str) -> Entry {
+    Entry::new(id, name, Group::Packages, Risk::Rebuild, Text::new(pt, en))
+}
+
+pub(crate) fn all(env: &Env) -> Vec<Entry> {
+    let mut out = node(env);
+    out.extend(python(env));
+    out.extend(others(env));
+    out
+}
+
+fn node(env: &Env) -> Vec<Entry> {
+    let (home, local) = (&env.home, &env.local);
+    let npm = env.dir("NPM_CONFIG_CACHE", local.join("npm-cache"));
+    // O npm só esvazia `_cacache`, então a pasta em volta não precisa de prova.
+    let mut npm_cache = safe("npm", "Cache do npm", "npm cache");
+    npm_cache = match env.which("npm") {
+        Some(exe) => npm_cache.command(
+            exe,
+            args(["cache", "clean", "--force"]),
+            [npm.join("_cacache")],
+        ),
+        None => npm_cache.delete([npm.join("_cacache")]),
+    };
+    npm_cache.set = Some(("NPM_CONFIG_CACHE", npm.clone()));
+    let bun = env
+        .dir("BUN_INSTALL", home.join(".bun"))
+        .join(r"install\cache");
+    let usual = home.join(r".cache\puppeteer");
+    let puppeteer = env.dir("PUPPETEER_CACHE_DIR", usual.clone());
+    let browsers = [
+        "chrome",
+        "chrome-headless-shell",
+        "chromedriver",
+        "chromium",
+        "firefox",
+    ];
+    let browsers = browsers.map(|b| pieces(&puppeteer.join(b), &usual.join(b), pieces::puppeteer));
+    let mut out = vec![
+        npm_cache,
+        // `npm cache npx rm` só existe no npm 11 e apaga até o que está rodando. Aqui, a pasta de quem está rodando fica.
+        rebuild(
+            "npx",
+            Text::new("Ferramentas abertas com npx", "Tools opened with npx"),
+            "Serão baixadas de novo. Feche antes os servidores MCP e outras ferramentas abertas com npx.",
+            "Downloaded again. First close MCP servers and other tools opened with npx.",
+        )
+        .delete(inside(&npm.join("_npx"))),
+        cache(
+            safe("yarn", "Cache do Yarn", "Yarn cache"),
+            env,
+            ("yarn", args(["cache", "clean"])),
+            ("YARN_CACHE_FOLDER", local.join(r"Yarn\Cache")),
+            pieces::yarn,
+        ),
+        // `bun pm cache rm` exige um package.json na pasta atual e faz só isto.
+        safe("bun", "Cache do Bun", "Bun cache")
+            .delete(pieces(&env.dir("BUN_INSTALL_CACHE_DIR", bun.clone()), &bun, pieces::bun))
+            .meter(Meter::Links),
+        rebuild(
+            "puppeteer",
+            Text::new("Navegadores do Puppeteer", "Puppeteer browsers"),
+            "Para usar de novo, rode npx puppeteer browsers install.",
+            "To use it again, run npx puppeteer browsers install.",
+        )
+        .delete(browsers.concat()),
+    ];
+    out.extend(apps::playwright(env));
+    out
+}
+
+fn python(env: &Env) -> Vec<Entry> {
+    let local = &env.local;
+    let usual = local.join(r"pypoetry\Cache");
+    let poetry = env.dir("POETRY_CACHE_DIR", usual.clone());
+    let mut out = vec![
+        cache(
+            safe("pip", "Cache do pip", "pip cache"),
+            env,
+            ("pip", args(["cache", "purge"])),
+            ("PIP_CACHE_DIR", local.join(r"pip\cache")),
+            pieces::pip,
+        ),
+        safe(
+            "poetry-artifacts",
+            "Pacotes baixados pelo Poetry",
+            "Packages downloaded by Poetry",
+        )
+        .delete(pieces(
+            &poetry.join("artifacts"),
+            &usual.join("artifacts"),
+            pieces::poetry,
+        )),
+    ];
+    for venv in subdirs(&env.dir("POETRY_VIRTUALENVS_PATH", poetry.join("virtualenvs"))) {
+        let name = venv
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        // A pasta pode ser dividida com ambientes feitos à mão, que nenhum `poetry install` refaz.
+        let ours = pieces::poetry_venv(&name) && venv.join("pyvenv.cfg").is_file();
+        if !ours && !is_leftover(&name) {
+            continue;
+        }
+        let title = Text {
+            pt: format!("Ambiente Python do Poetry: {name}").into(),
+            en: format!("Poetry Python environment: {name}").into(),
+        };
+        out.push(
+            rebuild(
+                format!("poetry-venv:{name}"),
+                title,
+                "O ambiente Python do projeto deixa de existir até você rodar poetry install.",
+                "The project's Python environment is gone until you run poetry install.",
+            )
+            .only(venv)
+            .meter(Meter::Links),
+        );
+    }
+    let all = cache(
+        rebuild(
+            "uv-all",
+            Text::new("Cache inteiro do uv", "Entire uv cache"),
+            "A próxima instalação baixa tudo de novo e precisa de internet.",
+            "The next install downloads everything again and needs internet.",
+        ),
+        env,
+        ("uv", args(["cache", "clean"])),
+        ("UV_CACHE_DIR", local.join(r"uv\cache")),
+        pieces::uv,
+    )
+    .meter(Meter::Links);
+    if env.which("uv").is_none() {
+        return out;
+    }
+    // Os ambientes temporários saem sempre; o resto só o uv sabe, e ele não tem simulação.
+    let folder = env.dir("UV_CACHE_DIR", local.join(r"uv\cache"));
+    let temporary = [folder.join("environments-v2")];
+    let some = safe("uv", "Sobras do uv", "uv leftovers");
+    let mut some = match &all.item.action {
+        Action::Command { exe, .. } => some
+            .command(exe.clone(), args(["cache", "prune"]), temporary)
+            .note(
+                "Conta só os ambientes temporários; o uv pode achar mais.",
+                "Counts temporary environments only; uv may find more.",
+            ),
+        // `uv cache prune` apaga toda pasta que não reconhece: com algo alheio ali, ele não roda.
+        _ => some.delete(temporary),
+    }
+    .meter(Meter::Links);
+    some.set.clone_from(&all.set);
+    some.watch = vec![folder];
+    out.extend([some, all]);
+    out
+}
+
+fn others(env: &Env) -> Vec<Entry> {
+    let (home, local) = (&env.home, &env.local);
+    let usual = home.join(".cargo");
+    let cargo = env.dir("CARGO_HOME", usual.clone());
+    let cargo = |a: &str, b: &str| {
+        [a, b]
+            .map(|d| pieces(&cargo.join(d), &usual.join(d), pieces::cargo))
+            .concat()
+    };
+    let usual = home.join(r".gradle\caches");
+    let gradle = env
+        .dir("GRADLE_USER_HOME", home.join(".gradle"))
+        .join("caches");
+    vec![
+        cache(
+            safe("nuget-http", "Cache de download do NuGet", "NuGet download cache"),
+            env,
+            ("dotnet", args(["nuget", "locals", "http-cache", "--clear"])),
+            ("NUGET_HTTP_CACHE_PATH", local.join(r"NuGet\v3-cache")),
+            pieces::nuget_http,
+        ),
+        cache(
+            Entry::new(
+                "go",
+                Text::new("Cache de compilação do Go", "Go build cache"),
+                Group::Packages,
+                Risk::Safe,
+                Text::new("A próxima compilação demora mais.", "The next build takes longer."),
+            ),
+            env,
+            ("go", args(["clean", "-cache"])),
+            ("GOCACHE", local.join("go-build")),
+            pieces::go,
+        ),
+        Entry::new(
+            "cargo-src",
+            Text::new("Pacotes do Rust já extraídos", "Unpacked Rust packages"),
+            Group::Packages,
+            Risk::Safe,
+            Text::new("O cargo extrai de novo na próxima compilação.", "Cargo unpacks them again on the next build."),
+        )
+        .delete(cargo(r"registry\src", r"git\checkouts"))
+        .close(&["cargo.exe", "rustc.exe", "rust-analyzer.exe"]),
+        safe("cargo-crates", "Pacotes baixados do Rust", "Downloaded Rust packages")
+            .delete(cargo(r"registry\cache", r"git\db"))
+            .close(&["cargo.exe", "rustc.exe"]),
+        safe("gradle", "Cache do Gradle", "Gradle cache").delete(pieces(&gradle, &usual, pieces::gradle)),
+        Entry::new(
+            "maven",
+            Text::new("Repositório local do Maven", "Maven local repository"),
+            Group::Packages,
+            Risk::Loss,
+            Text::new(
+                "Pacotes públicos baixam de novo; os que você instalou à mão (mvn install) se perdem.",
+                "Public packages download again; ones you installed by hand (mvn install) are lost.",
+            ),
+        )
+        .delete([home.join(r".m2\repository")]),
+        cache(
+            rebuild(
+                "nuget-global",
+                Text::new("Pacotes do NuGet", "NuGet packages"),
+                "Todos os projetos .NET baixam os pacotes de novo.",
+                "Every .NET project downloads its packages again.",
+            ),
+            env,
+            ("dotnet", args(["nuget", "locals", "global-packages", "--clear"])),
+            ("NUGET_PACKAGES", home.join(r".nuget\packages")),
+            pieces::nuget_packages,
+        ),
+    ]
+}
+
+/// Cada pnpm instalado usa o próprio armazém; olhar só o primeiro do PATH deixaria o maior para trás.
+pub(crate) fn pnpm(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
+    let mut out: Vec<Entry> = vec![];
+    // Projeto em outro disco tem o armazém na raiz dele: hard link não atravessa discos.
+    let drives = ('A'..='Z').map(|c| format!(r"{c}:\.pnpm-store"));
+    let drives: Vec<String> = drives.filter(|d| Path::new(d).is_dir()).collect();
+    let installs = env.which_all("pnpm");
+    let stores = installs.iter().flat_map(|exe| {
+        let other = |d: &String| ["--store-dir".into(), d.clone()].to_vec();
+        let options = [vec![]].into_iter().chain(drives.iter().map(other));
+        options.map(move |o| (exe.clone(), o))
+    });
+    for (exe, option) in stores {
+        let with = |verb| [args(["store", verb]), option.clone()].concat();
+        let Ok(said) = tools::run(env, &exe, &with("path"), None, tools::QUERY, cancel) else {
+            continue;
+        };
+        let store = PathBuf::from(String::from_utf8_lossy(&said).trim());
+        let files = store.join("files");
+        if !store.is_absolute() || !files.is_dir() || out.iter().any(|e| e.what.contains(&files)) {
+            continue;
+        }
+        let version = store.file_name().unwrap_or_default().to_string_lossy();
+        let title = Text {
+            pt: format!("Pacotes sem uso do pnpm ({version})").into(),
+            en: format!("Unused pnpm packages ({version})").into(),
+        };
+        out.push(
+            Entry::new(
+                format!("pnpm:{}", store.display()),
+                title,
+                Group::Packages,
+                Risk::Safe,
+                Text::new(
+                    "Remove só pacotes que nenhum projeto usa.",
+                    "Removes only packages no project uses.",
+                ),
+            )
+            .command(exe, with("prune"), [files])
+            .meter(Meter::Unlinked),
+        );
+    }
+    out
+}

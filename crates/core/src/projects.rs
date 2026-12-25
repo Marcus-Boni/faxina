@@ -1,0 +1,550 @@
+//! Projetos parados: dependências instaladas e pastas de compilação que voltam com um comando.
+use crate::entry::{Entry, Meter};
+use crate::env::Env;
+use crate::guard::is_leftover;
+use crate::measure::{DAY, age, children, exists, subdirs};
+use crate::model::*;
+use crate::tools;
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const TAG: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
+/// Não guardam projetos da pessoa, só peças de outros.
+pub(crate) const SKIP: &[&str] = &[
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "out",
+    "bin",
+    "obj",
+    "venv",
+    "env",
+    "vendor",
+    "site-packages",
+    "__pycache__",
+    "bower_components",
+    "AppData",
+];
+/// Mudam sozinhas, sem ninguém trabalhar no projeto.
+const NOISE: &[&str] = &[
+    ".firebase",
+    ".claude",
+    ".tokensave",
+    ".serena",
+    ".omx",
+    ".context-mode",
+];
+pub(crate) const MARKS: [&str; 3] = [".git", "package.json", "Cargo.toml"];
+/// Sem um destes, reinstalar não traz as mesmas versões de volta.
+const LOCKS: [&str; 6] = [
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Git,
+    Worktree,
+    Plain,
+}
+
+/// Um projeto: o repositório git mais próximo ou, sem git, a pasta do manifesto.
+#[derive(Debug)]
+pub(crate) struct Unit {
+    root: PathBuf,
+    kind: Kind,
+    modules: Vec<PathBuf>,
+    targets: Vec<PathBuf>,
+    caches: Vec<PathBuf>,
+    /// Repositórios dentro deste, que também usam as dependências dele.
+    nested: Vec<PathBuf>,
+}
+
+/// O programa de um aplicativo em Electron já instalado: tem cara de projeto, e ninguém consegue reinstalar.
+pub(crate) fn installed(dir: &Path) -> bool {
+    let named = |p: Option<&Path>, n: &str| {
+        p.and_then(Path::file_name)
+            .is_some_and(|x| x.eq_ignore_ascii_case(n))
+    };
+    named(Some(dir), "app") && named(dir.parent(), "resources")
+}
+
+pub(crate) fn scan(dir: &Path, cancel: &AtomicBool, found: &mut dyn FnMut(Unit)) {
+    visit(dir, 0, false, None, cancel, found);
+}
+
+fn visit(
+    dir: &Path,
+    depth: u32,
+    // Um arquivo de versões travadas daqui para cima, dentro do mesmo projeto.
+    locked: bool,
+    mut unit: Option<&mut Unit>,
+    cancel: &AtomicBool,
+    found: &mut dyn FnMut(Unit),
+) {
+    if depth > 10 || installed(dir) || cancel.load(Relaxed) {
+        return;
+    }
+    let (npm, cargo) = (
+        dir.join("package.json").is_file(),
+        dir.join("Cargo.toml").is_file(),
+    );
+    let git = dir.join(".git");
+    let kind = match fs::symlink_metadata(&git) {
+        Ok(m) if m.is_dir() => Some(Kind::Git),
+        // Em árvore de trabalho e em submódulo, `.git` é um arquivo que aponta para fora.
+        Ok(_) => {
+            let to = fs::read_to_string(&git)
+                .unwrap_or_default()
+                .replace('\\', "/");
+            Some(if to.contains("/modules/") {
+                Kind::Git
+            } else {
+                Kind::Worktree
+            })
+        }
+        Err(_) => (unit.is_none() && (npm || cargo)).then_some(Kind::Plain),
+    };
+    let mut own = kind.map(|kind| Unit {
+        root: dir.into(),
+        kind,
+        modules: vec![],
+        targets: vec![],
+        caches: vec![],
+        nested: vec![],
+    });
+    if own.is_some()
+        && let Some(above) = &mut unit
+    {
+        above.nested.push(dir.into());
+    }
+    let locked = LOCKS.iter().any(|l| dir.join(l).is_file()) || locked && own.is_none();
+    let mut unit = match &mut own {
+        Some(own) => Some(own),
+        None => unit,
+    };
+    for sub in subdirs(dir) {
+        let name = sub.file_name().and_then(OsStr::to_str).unwrap_or_default();
+        if let Some(u) = &mut unit {
+            match name {
+                "node_modules" if npm && locked => u.modules.push(sub.clone()),
+                ".turbo" if npm => u.caches.push(sub.clone()),
+                // Em volta do cache está a versão pronta, que o `next start` serve.
+                ".next" if npm => u.caches.extend(subdirs(&sub).into_iter().filter(|p| {
+                    let n = p.file_name().and_then(OsStr::to_str).unwrap_or_default();
+                    n == "cache" || is_leftover(n)
+                })),
+                "target" if cargo => u.targets.extend(rust_target(&sub)),
+                // Sobra de uma limpeza que parou no meio, já renomeada e fora de uso.
+                _ if (npm || cargo) && is_leftover(name) => u.modules.push(sub.clone()),
+                _ => {}
+            }
+        }
+        // `.claude\worktrees` guarda cópias inteiras de projetos.
+        let open = !name.starts_with('.') || [".claude", ".worktrees"].contains(&name);
+        if open && !SKIP.contains(&name) {
+            visit(&sub, depth + 1, locked, unit.as_deref_mut(), cancel, found);
+        }
+    }
+    if let Some(u) = own
+        && !(u.modules.is_empty() && u.targets.is_empty() && u.caches.is_empty())
+    {
+        found(u);
+    }
+}
+
+pub(crate) fn tagged(dir: &Path) -> bool {
+    let mut head = [0; TAG.len()];
+    fs::File::open(dir.join("CACHEDIR.TAG"))
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        && head == TAG
+}
+
+/// A pasta inteira se só o cargo mexeu nela; se há algo a mais, só as partes que são do cargo.
+fn rust_target(dir: &Path) -> Vec<PathBuf> {
+    if !tagged(dir) {
+        return vec![];
+    }
+    let names = [
+        "debug",
+        "release",
+        "doc",
+        "tmp",
+        "package",
+        "rust-analyzer",
+        "CACHEDIR.TAG",
+        ".rustc_info.json",
+        ".rustdoc_fingerprint.json",
+        ".cargo-lock",
+        ".future-incompat-report.json",
+    ];
+    let known = |p: &PathBuf| {
+        let n = p.file_name().and_then(OsStr::to_str).unwrap_or_default();
+        // As duas últimas: perfil próprio e compilação para outra plataforma.
+        names.contains(&n)
+            || n.starts_with("flycheck")
+            || p.join(".fingerprint").is_dir()
+            || tagged(p)
+            || is_leftover(n)
+    };
+    let (own, other): (Vec<_>, Vec<_>) = children(dir).into_iter().partition(known);
+    if other.is_empty() && own.iter().all(|p| only_cargo(p)) {
+        vec![dir.into()]
+    } else {
+        let mine = |p: &PathBuf| p.is_dir() && only_cargo(p);
+        own.into_iter().filter(mine).collect()
+    }
+}
+
+/// Um programa aberto de `target\release` guarda ali as configurações e o banco de dados dele. Vale o primeiro nível.
+fn only_cargo(dir: &Path) -> bool {
+    let name = |p: &Path| {
+        p.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase()
+    };
+    let made = |p: &Path| {
+        let n = name(p);
+        if p.is_dir() {
+            let dirs = [
+                ".fingerprint",
+                "build",
+                "bundle",
+                "deps",
+                "examples",
+                "incremental",
+                "msi",
+                "nsis",
+                "wix",
+            ];
+            return dirs.contains(&&*n) || is_leftover(&n);
+        }
+        let kinds = [
+            "exe", "dll", "pdb", "lib", "rlib", "rmeta", "d", "exp", "wasm",
+        ];
+        let kind = p.extension().and_then(OsStr::to_str).unwrap_or_default();
+        n.starts_with(".cargo-") || kinds.contains(&&*kind.to_lowercase())
+    };
+    if ["debug", "release"].contains(&&*name(dir)) || dir.join(".fingerprint").is_dir() {
+        children(dir).iter().all(|p| made(p))
+    } else if tagged(dir) {
+        rust_target(dir) == [dir] // uma plataforma: dentro dela há outro debug e outro release
+    } else {
+        true
+    }
+}
+
+/// Uma biblioteca clonada dentro de node_modules para ser mexida ali mesmo.
+fn holds_clone(modules: &Path) -> bool {
+    subdirs(modules).iter().any(|p| {
+        let scope = p
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('@'));
+        exists(&p.join(".git")) || scope && subdirs(p).iter().any(|q| exists(&q.join(".git")))
+    })
+}
+
+/// Uma linha na tela por projeto e por tipo de pasta. Vazio se o projeto não está comprovadamente parado.
+pub(crate) fn entries(env: &Env, cfg: &Config, mut unit: Unit, cancel: &AtomicBool) -> Vec<Entry> {
+    let stale = cfg.stale_days * DAY;
+    let Some(last) = last_touched(env, &mut unit, stale, cancel) else {
+        return vec![];
+    };
+    let idle = (age(last).as_secs() / DAY.as_secs()) as u32;
+    if idle < cfg.stale_days {
+        return vec![];
+    }
+    unit.modules.retain(|m| !holds_clone(m));
+    let name = unit
+        .root
+        .file_name()
+        .unwrap_or(unit.root.as_os_str())
+        .to_string_lossy();
+    let make = |family: &str, pt: &str, en: &str, risk, consequence, paths: Vec<PathBuf>| {
+        let title = Text {
+            pt: format!("{name} · {pt}").into(),
+            en: format!("{name} · {en}").into(),
+        };
+        let id = format!("{family}:{}", unit.root.display());
+        let mut e = Entry::new(id, title, Group::Projects, risk, consequence);
+        e.what = paths;
+        e.sync();
+        e.project = Some(unit.root.clone());
+        // Um servidor do projeto no ar usa as dependências dele. Com o perfil inteiro em git, tudo estaria em uso.
+        e.workplace = Some(unit.root.clone()).filter(|r| !env.home.starts_with(r));
+        e.item.idle_days = Some(idle);
+        e
+    };
+    let pnpm = unit
+        .modules
+        .iter()
+        .any(|m| m.join(".modules.yaml").is_file());
+    let mut modules = make(
+        "node_modules",
+        "dependências (node_modules)",
+        "dependencies (node_modules)",
+        Risk::Rebuild,
+        Text::new(
+            "Para voltar ao projeto, será preciso instalar as dependências de novo.",
+            "You must reinstall dependencies to work on it again.",
+        ),
+        unit.modules,
+    )
+    .meter(Meter::Links);
+    if pnpm {
+        modules = modules.note(
+            "O pnpm divide os arquivos entre projetos: a maior parte só volta depois de limpar também os pacotes sem uso do pnpm.",
+            "pnpm shares files between projects: most of it only returns after also cleaning unused pnpm packages.",
+        );
+    }
+    let mut out = vec![modules];
+    // Uma árvore de trabalho é provisória: dela só saem as dependências.
+    if unit.kind != Kind::Worktree {
+        out.push(make(
+            "target",
+            "compilação do Rust (target)",
+            "Rust build (target)",
+            Risk::Rebuild,
+            Text::new(
+                "A próxima compilação será completa e pode levar vários minutos.",
+                "The next build starts from zero and may take minutes.",
+            ),
+            unit.targets,
+        ));
+        out.push(make(
+            "build-cache",
+            "cache de compilação",
+            "build cache",
+            Risk::Safe,
+            Text::new(
+                "A próxima compilação do projeto demora mais.",
+                "The project's next build takes longer.",
+            ),
+            unit.caches,
+        ));
+    }
+    out.retain(|e| !e.what.is_empty());
+    out
+}
+
+/// Refaz a descoberta a partir do `id`: a pasta tem de estar sob uma raiz da configuração e o projeto, ainda parado.
+pub(crate) fn lookup(env: &Env, cfg: &Config, id: &str, cancel: &AtomicBool) -> Option<Entry> {
+    let wanted = Path::new(id.split_once(':')?.1);
+    let real = wanted.canonicalize().ok()?;
+    let mut roots = cfg
+        .project_roots
+        .iter()
+        .filter_map(|r| r.canonicalize().ok());
+    let top = roots.find(|r| real.starts_with(r))?;
+    let mut unit = None;
+    scan(wanted, cancel, &mut |u| {
+        if u.root == wanted {
+            unit = Some(u);
+        }
+    });
+    let unit = unit?;
+    // Um pedaço de repositório não é um projeto: a regra de "parado" olharia só para ele.
+    let mut above = real.ancestors().skip(1).take_while(|a| a.starts_with(&top));
+    if unit.kind == Kind::Plain && above.any(|a| MARKS.iter().any(|m| exists(&a.join(m)))) {
+        return None;
+    }
+    entries(env, cfg, unit, cancel)
+        .into_iter()
+        .find(|e| e.item.id == id)
+}
+
+/// Última alteração feita por gente. `None` = não deu para saber, ou é recente: o projeto não está parado.
+fn last_touched(
+    env: &Env,
+    unit: &mut Unit,
+    stale: Duration,
+    cancel: &AtomicBool,
+) -> Option<SystemTime> {
+    let mut newest = None;
+    let idle = |dir: &Path, newest: &mut _| plain(dir, 0, stale, cancel, newest);
+    if unit.kind == Kind::Plain {
+        if !idle(&unit.root, &mut newest) {
+            return None;
+        }
+    } else {
+        let names = visible(env, unit, &mut newest, cancel)?;
+        // O git não diz nada de um projeto que mora numa pasta ignorada: ali valem os arquivos dele.
+        let root = unit.root.clone();
+        let mut judged = HashMap::new();
+        for list in [&mut unit.modules, &mut unit.targets, &mut unit.caches] {
+            list.retain(|p| {
+                let inside = p.ancestors().skip(1).take_while(|a| *a != root);
+                let hidden = inside.filter(|a| {
+                    MARKS.iter().any(|m| exists(&a.join(m))) && !sees(&names, &root, a)
+                });
+                hidden.last().is_none_or(|top| {
+                    *judged
+                        .entry(top.to_path_buf())
+                        .or_insert_with(|| idle(top, &mut newest))
+                })
+            });
+        }
+        if !unit.nested.iter().all(|r| idle(r, &mut newest)) {
+            return None;
+        }
+    }
+    // Instalar ou compilar hoje é usar o projeto, mesmo sem mudar uma linha.
+    let leftover = |p: &&PathBuf| {
+        let name = p.file_name().and_then(OsStr::to_str);
+        name.is_some_and(is_leftover)
+    };
+    let modules = unit.modules.iter().filter(|p| !leftover(p));
+    let targets = unit.targets.iter().filter(|p| !leftover(p));
+    let caches = unit.caches.iter().filter(|p| !leftover(p)).map(|p| {
+        // Do `.next\cache` interessa o `.next` inteiro.
+        let next = p.parent().filter(|_| p.ends_with("cache"));
+        built(next.unwrap_or(p), 1)
+    });
+    modules
+        .map(|p| built(p, 0))
+        .chain(targets.map(|p| built(p, 2)))
+        .chain(caches)
+        .fold(newest, Option::max)
+}
+
+/// A data mais nova de uma pasta gerada e das subpastas dela.
+fn built(dir: &Path, depth: u32) -> Option<SystemTime> {
+    let m = fs::symlink_metadata(dir).ok()?;
+    let own = m.modified().ok().max(m.created().ok());
+    if depth == 0 {
+        return own;
+    }
+    let subs = subdirs(dir);
+    subs.iter()
+        .map(|d| built(d, depth - 1))
+        .fold(own, Option::max)
+}
+
+/// O git enxerga algo nesta pasta? `names` vem em minúsculas: o Windows não distingue, e o git guarda como foi escrito.
+fn sees(names: &[String], root: &Path, dir: &Path) -> bool {
+    let Some(rel) = dir.strip_prefix(root).ok().and_then(Path::to_str) else {
+        return true;
+    };
+    let inside = format!("{}/", rel.replace('\\', "/").to_lowercase());
+    names.iter().any(|n| n.starts_with(&inside))
+}
+
+/// Pergunta ao git o que não é descartável: o que foi commitado e o que ninguém mandou ignorar. Tira do projeto as
+/// pastas geradas que ele enxerga e devolve os nomes, em minúsculas.
+fn visible(
+    env: &Env,
+    unit: &mut Unit,
+    newest: &mut Option<SystemTime>,
+    cancel: &AtomicBool,
+) -> Option<Vec<String>> {
+    let git = env.which("git")?;
+    let root = unit.root.clone();
+    let run = |rest: &[&str]| {
+        // A configuração de um repositório alheio pode mandar o git rodar programas. Sem fsmonitor, e só com comandos
+        // de baixo nível: o `log` conferiria assinaturas com o programa que ela disser.
+        let mut a = tools::args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"]);
+        a.push(root.to_str()?.into());
+        a.extend(rest.iter().map(|s| s.to_string()));
+        tools::run(env, &git, &a, None, tools::QUERY, cancel).ok()
+    };
+    let listed = run(&["ls-files", "-co", "--exclude-standard", "-z"])?;
+    // Repositório sem nenhum commit falha aqui: valem só os arquivos.
+    if let Some(said) = run(&["rev-list", "-1", "--timestamp", "HEAD"]) {
+        let said = String::from_utf8(said).ok()?;
+        let seconds = said.split_whitespace().next()?.parse().ok()?;
+        *newest = Some(UNIX_EPOCH + Duration::from_secs(seconds));
+    }
+    let listed = String::from_utf8(listed).ok()?;
+    let real = listed.split('\0').filter(|n| !n.is_empty());
+    let names: Vec<String> = real.clone().map(str::to_lowercase).collect();
+    let ignored = |p: &PathBuf| {
+        let name = p.file_name().and_then(OsStr::to_str);
+        name.is_some_and(is_leftover) || !sees(&names, &root, p)
+    };
+    for list in [&mut unit.modules, &mut unit.targets, &mut unit.caches] {
+        list.retain(ignored);
+    }
+    for name in real {
+        let mut parts = name.split('/').rev();
+        if parts.next().is_none_or(noisy_file) || parts.any(|d| noisy_dir(d) || d == "node_modules")
+        {
+            continue;
+        }
+        if cancel.load(Relaxed) {
+            return None;
+        }
+        // Submódulos e repositórios aninhados aparecem como pasta e contam por conta própria.
+        if let Ok(m) = fs::symlink_metadata(root.join(name))
+            && m.is_file()
+        {
+            *newest = (*newest).max(m.modified().ok());
+        }
+    }
+    Some(names)
+}
+
+fn noisy_file(n: &str) -> bool {
+    n.ends_with(".log") || n.ends_with(".tsbuildinfo") || n == ".eslintcache"
+}
+fn noisy_dir(n: &str) -> bool {
+    NOISE.contains(&n) || n.starts_with(".pnpm-store") || is_leftover(n)
+}
+
+/// Sem git, vale o arquivo mais novo fora do que é comprovadamente gerado: sem ele, `bin`, `build` e `vendor` podem ser
+/// o código da pessoa. `false` = há algo recente, ou não deu para ler tudo.
+fn plain(
+    dir: &Path,
+    depth: u32,
+    stale: Duration,
+    cancel: &AtomicBool,
+    newest: &mut Option<SystemTime>,
+) -> bool {
+    let Ok(list) = fs::read_dir(dir) else {
+        return false;
+    };
+    if cancel.load(Relaxed) || depth > 40 {
+        return false;
+    }
+    for e in list {
+        let Ok((path, m)) = e.and_then(|e| Ok((e.path(), e.metadata()?))) else {
+            return false;
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if m.is_dir() {
+            let made = [
+                ".git",
+                ".next",
+                ".turbo",
+                "node_modules",
+                "__pycache__",
+                "AppData",
+            ];
+            let made = noisy_dir(&name)
+                || made.contains(&&*name)
+                || name == "target" && tagged(&path)
+                || path.join("pyvenv.cfg").is_file();
+            if !made && !plain(&path, depth + 1, stale, cancel, newest) {
+                return false;
+            }
+        } else if m.is_file() && !noisy_file(&name) {
+            let Ok(at) = m.modified() else { return false };
+            if age(at) < stale {
+                return false;
+            }
+            *newest = (*newest).max(Some(at));
+        }
+    }
+    true
+}

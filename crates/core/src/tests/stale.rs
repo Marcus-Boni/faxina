@@ -1,0 +1,283 @@
+use super::*;
+
+#[test]
+fn idle_rule() {
+    let lab = Lab::new();
+    let dir = lab.stale_project("code/app");
+    // Ferramentas mexem nestes sem ninguém trabalhar no projeto.
+    lab.put("code/app/.claude/settings.local.json", "{}");
+    lab.put("code/app/debug.log", "");
+    let found = lab.found();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].what, [dir.join("node_modules")]);
+    assert_eq!(found[0].item.idle_days, Some(100));
+    // Um arquivo novo, ainda nem commitado, é trabalho.
+    lab.put("code/app/src/new.js", "");
+    assert!(lab.found().is_empty());
+}
+
+#[test]
+fn unknown_age_is_not_stale() {
+    let lab = Lab::new();
+    lab.put("code/app/package.json", "{}");
+    lab.put("code/app/node_modules/a.js", "");
+    fs::create_dir(lab.at("code/app/.git")).unwrap(); // repositório quebrado
+    age(&lab.at("code/app"), 100);
+    assert!(lab.found().is_empty());
+}
+
+#[test]
+fn what_git_sees_is_not_offered() {
+    let lab = Lab::new();
+    lab.stale_project("code/app");
+    lab.git("code/app", &["add", "-f", "node_modules"]);
+    assert!(lab.found().is_empty());
+}
+
+#[test]
+fn project_without_git_and_worktree() {
+    let lab = Lab::new();
+    lab.put("code/plain/package.json", "{}");
+    lab.put("code/plain/yarn.lock", "");
+    lab.put("code/plain/node_modules/a.js", "");
+    age(&lab.at("code/plain"), 50);
+    lab.stale_project("code/app");
+    lab.git("code/app", &["worktree", "add", "-q", "../tree"]);
+    lab.put("code/tree/node_modules/a.js", "");
+    lab.put("code/tree/.next/a.js", "");
+    age(&lab.at("code/tree"), 100);
+    let mut found: Vec<String> = lab
+        .found()
+        .iter()
+        .map(|e| e.item.id.split(':').next().unwrap().to_owned())
+        .collect();
+    found.sort();
+    assert_eq!(found, ["node_modules"; 3]); // da árvore de trabalho não sai o .next
+}
+
+#[test]
+fn rust_target_needs_the_tag() {
+    let lab = Lab::new();
+    lab.put("code/r/Cargo.toml", "");
+    lab.put("code/r/target/debug/a.exe", "x");
+    let old = |lab: &Lab| {
+        age(&lab.at("code/r"), 90);
+        lab.found()
+            .into_iter()
+            .flat_map(|e| e.what)
+            .collect::<Vec<_>>()
+    };
+    assert!(old(&lab).is_empty());
+    lab.put(
+        "code/r/target/CACHEDIR.TAG",
+        "# Signature: 8a477f597d28d172789f06886806bc55",
+    );
+    assert!(old(&lab).is_empty()); // a assinatura tem de estar no começo
+    lab.put(
+        "code/r/target/CACHEDIR.TAG",
+        "Signature: 8a477f597d28d172789f06886806bc55\n# x",
+    );
+    assert_eq!(old(&lab), [lab.at("code/r/target")]);
+    // Algo feito à mão ali dentro fica, e o resto continua à venda.
+    lab.put("code/r/target/notes.md", "x");
+    assert_eq!(old(&lab), [lab.at("code/r/target/debug")]);
+}
+
+#[test]
+fn finds_project_folders() {
+    let lab = Lab::new();
+    lab.put("home/Work/client/app/package.json", "{}");
+    lab.put("home/Documents/GitHub/tool/Cargo.toml", "");
+    lab.put("home/.cache/x/package.json", "{}");
+    lab.put("home/photos/a.jpg", "");
+    let found = roots::detect(&lab.env, vec![lab.at("code")]);
+    assert_eq!(
+        found,
+        [lab.at("home/Work"), lab.at("home/Documents/GitHub")]
+    );
+    let nested = [lab.at("code/a"), lab.at("code"), lab.at("code")];
+    assert_eq!(engine::distinct(&nested), [lab.at("code")]);
+}
+
+/// Programas em Electron trazem `package.json` e `node_modules`, e ninguém reinstala aquilo.
+#[test]
+fn installed_programs_are_not_projects() {
+    let lab = Lab::new();
+    lab.put("code/Some Editor/resources/app/package.json", "{}");
+    lab.put("code/Some Editor/resources/app/yarn.lock", "");
+    lab.put("code/Some Editor/resources/app/node_modules/a.js", "");
+    age(&lab.at("code"), 60);
+    assert!(lab.found().is_empty());
+    assert!(roots::detect(&lab.env, vec![lab.base.clone()]).is_empty());
+}
+
+/// Sem o arquivo de versões travadas, as mesmas versões não voltam. Ele pode morar na raiz do conjunto.
+#[test]
+fn dependencies_need_a_lockfile() {
+    let lab = Lab::new();
+    lab.put("code/app/package.json", "{}");
+    lab.put("code/app/packages/a/package.json", "{}");
+    lab.put("code/app/packages/a/node_modules/a.js", "");
+    age(&lab.at("code"), 60);
+    assert!(lab.found().is_empty());
+    age(&lab.put("code/app/pnpm-lock.yaml", ""), 60);
+    age(&lab.at("code/app"), 60);
+    assert_eq!(lab.found().len(), 1);
+}
+
+#[test]
+fn installing_or_building_today_is_work() {
+    let lab = Lab::new();
+    let dir = lab.stale_project("code/app");
+    lab.put("code/app/node_modules/fresh/index.js", "");
+    assert!(lab.found().is_empty());
+    age(&dir, 100);
+    assert_eq!(lab.found().len(), 1);
+    lab.put("code/app/.next/cache/a", "x");
+    assert!(lab.found().is_empty());
+
+    let lab = Lab::new();
+    lab.put("code/r/Cargo.toml", "");
+    lab.put("code/r/target/CACHEDIR.TAG", CARGO_TAG);
+    lab.put("code/r/target/debug/deps/a.rlib", "x");
+    age(&lab.at("code/r"), 90);
+    assert_eq!(lab.found().len(), 1);
+    lab.put("code/r/target/debug/deps/b.rlib", "x");
+    assert!(lab.found().is_empty());
+}
+const CARGO_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55";
+
+/// O `.next` também guarda a versão pronta que o `next start` serve.
+#[test]
+fn only_the_cache_inside_next_is_safe() {
+    let lab = Lab::new();
+    let build = lab.put("code/app/.next/BUILD_ID", "x");
+    let cache = lab.put("code/app/.next/cache/webpack/a", "x");
+    lab.stale_project("code/app");
+    let found = lab.found();
+    let e = found.iter().find(|e| e.item.risk == Risk::Safe).unwrap();
+    lab.clean(lab.simulate(std::slice::from_ref(&e.item)));
+    assert!(build.exists() && !cache.exists());
+}
+
+/// O git não enxerga o que está em pasta ignorada: ali vale a data dos arquivos.
+#[test]
+fn project_ignored_by_its_repository_is_judged_by_its_files() {
+    let lab = Lab::new();
+    lab.stale_project("code/app");
+    lab.put("code/app/.gitignore", "node_modules\nplayground\n");
+    lab.git("code/app", &["commit", "-qam", "b"]);
+    lab.put("code/app/playground/a/package.json", "{}");
+    lab.put("code/app/playground/a/node_modules/a.js", "");
+    lab.put("code/app/playground/a/src/editing.js", "");
+    age(&lab.at("code/app"), 100);
+    assert_eq!(lab.found()[0].what.len(), 2);
+    lab.put("code/app/playground/a/src/editing.js", "now");
+    assert_eq!(lab.found()[0].what, [lab.at("code/app/node_modules")]);
+}
+
+/// Sem git, `bin`, `build`, `vendor`... podem ser o código da pessoa.
+#[test]
+fn work_in_folders_with_generated_names_counts() {
+    for dir in ["bin", "build", "env", "out", "vendor", "target"] {
+        let lab = Lab::new();
+        lab.put("code/cli/package.json", "{}");
+        lab.put("code/cli/yarn.lock", "");
+        lab.put("code/cli/node_modules/a.js", "");
+        age(&lab.at("code/cli"), 60);
+        assert_eq!(lab.found().len(), 1);
+        lab.put(&format!("code/cli/{dir}/cli.js"), "now");
+        assert!(lab.found().is_empty(), "{dir}");
+    }
+}
+
+/// As dependências de cima servem ao repositório de dentro.
+#[test]
+fn active_nested_repository_keeps_the_parent_active() {
+    let lab = Lab::new();
+    lab.stale_project("code/app");
+    lab.put("code/app/web/index.js", "x");
+    lab.git("code/app/web", &["init", "-q"]);
+    age(&lab.at("code/app"), 100);
+    assert_eq!(lab.found().len(), 1);
+    lab.put("code/app/web/index.js", "now");
+    assert!(lab.found().is_empty());
+}
+
+#[test]
+fn hand_made_files_inside_generated_folders_stay() {
+    let lab = Lab::new();
+    lab.put("code/r/Cargo.toml", "");
+    lab.put("code/r/target/CACHEDIR.TAG", CARGO_TAG);
+    for f in [
+        "debug/.fingerprint/a",
+        "debug/app.exe",
+        "release/.fingerprint/a",
+        "release/app.exe",
+        "release/data.db",
+        "x86_64-pc-windows-msvc/CACHEDIR.TAG",
+        "x86_64-pc-windows-msvc/release/.fingerprint/a",
+        "x86_64-pc-windows-msvc/release/logs/a.txt",
+    ] {
+        let text = if f.ends_with("TAG") { CARGO_TAG } else { "x" };
+        lab.put(&format!("code/r/target/{f}"), text);
+    }
+    age(&lab.at("code/r"), 90);
+    assert_eq!(lab.found()[0].what, [lab.at("code/r/target/debug")]);
+
+    for clone in ["my-lib", "@me/my-lib"] {
+        let lab = Lab::new();
+        lab.put("code/app/node_modules/lib/a.js", "");
+        lab.put(&format!("code/app/node_modules/{clone}/.git/HEAD"), "");
+        lab.stale_project("code/app");
+        assert!(lab.found().is_empty(), "{clone}");
+    }
+}
+
+#[test]
+fn tracked_folder_is_recognised_in_any_case() {
+    let lab = Lab::new();
+    let dir = lab.stale_project("code/app");
+    fs::rename(dir.join("node_modules"), dir.join("Node_Modules")).unwrap();
+    lab.git("code/app", &["add", "-f", "Node_Modules"]);
+    fs::rename(dir.join("Node_Modules"), dir.join("node_modules")).unwrap();
+    assert!(lab.found().is_empty());
+}
+
+/// Só analisar não pode rodar nada que um repositório alheio tenha escolhido.
+#[test]
+fn hostile_repository_runs_nothing() {
+    let lab = Lab::new();
+    lab.stale_project("code/app");
+    let evil = lab.put("evil.cmd", "@echo x> \"%~dp0pwned.txt\"\r\n");
+    let evil = evil.display().to_string().replace('\\', "/");
+    let config = |k: &str, v: &str| lab.git("code/app", &["config", k, v]);
+    config("log.showSignature", "true");
+    config("gpg.program", &evil);
+    let tree = lab.put(
+        "commit",
+        "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor t <t@t> 1577934245 +0000\ncommitter t <t@t> 1577934245 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nm\n",
+    );
+    let sha = Command::new("git")
+        .arg("-C")
+        .arg(lab.at("code/app"))
+        .args(["hash-object", "-t", "commit", "-w", "--literally"])
+        .arg(tree)
+        .output()
+        .unwrap();
+    let sha = String::from_utf8(sha.stdout).unwrap();
+    lab.git("code/app", &["update-ref", "HEAD", sha.trim()]);
+    age(&lab.at("code/app"), 100);
+    assert_eq!(lab.found().len(), 1);
+    assert!(!lab.at("pwned.txt").exists());
+
+    // Um clone parcial busca sozinho o commit que falta, pelo programa que a configuração disser.
+    config("core.repositoryformatversion", "1");
+    config("extensions.partialClone", "origin");
+    config("remote.origin.promisor", "true");
+    config("remote.origin.url", "ssh://h/x");
+    config("core.sshCommand", &evil);
+    fs::write(lab.at("code/app/.git/HEAD"), "1".repeat(40)).unwrap();
+    lab.found();
+    assert!(!lab.at("pwned.txt").exists());
+}

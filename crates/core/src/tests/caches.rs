@@ -1,0 +1,189 @@
+//! Caches de ferramentas: uma variável de ambiente mal apontada, ou um comando que limpa mais do que se mostrou.
+use super::*;
+
+/// Nomes comuns em pasta de trabalho que também são nomes de peças de cache.
+const WORK: [&str; 8] = [
+    "client/src/main.rs",
+    "fe/index.js",
+    "be/app.py",
+    "http/server.go",
+    "wheels/car.txt",
+    "v1/api.json",
+    "8.5/notes.md",
+    "site-v2/index.html",
+];
+
+#[test]
+fn variable_pointing_to_a_work_folder_wipes_nothing() {
+    for (id, var, piece) in [
+        ("pip", "PIP_CACHE_DIR", "http-v2/0/a/f"),
+        ("go", "GOCACHE", "ab/ab12-d"),
+        ("yarn", "YARN_CACHE_FOLDER", "v6/npm-a-1.0/x"),
+        ("nuget-http", "NUGET_HTTP_CACHE_PATH", "0c14$ps_api/x.dat"),
+        ("bun", "BUN_INSTALL_CACHE_DIR", "@s/a@1.0.0@@@1/x.js"),
+        ("gradle", "GRADLE_USER_HOME", "caches/modules-2/x"),
+    ] {
+        let mut lab = Lab::new();
+        lab.var(var, "home/dev");
+        let work = match id {
+            "gradle" => "home/dev/caches",
+            _ => "home/dev",
+        };
+        let precious = WORK.map(|f| lab.put(&format!("{work}/{f}"), "x"));
+        let piece = lab.put(&format!("home/dev/{piece}"), "x");
+        lab.clean(lab.plan(id, Group::Packages));
+        // O 8.5 é nome de versão do Gradle: ali vale o que há dentro.
+        for p in &precious {
+            assert!(p.exists(), "{id}: {}", p.display());
+        }
+        assert!(!piece.exists(), "{id}");
+    }
+}
+
+/// O Yarn, o NuGet e o uv apagam a pasta inteira que a variável diz.
+#[test]
+fn official_command_never_wipes_a_work_folder() {
+    for (id, tool, var, piece) in [
+        ("yarn", "yarn", "YARN_CACHE_FOLDER", "v6/npm-a-1.0/x"),
+        (
+            "nuget-http",
+            "dotnet",
+            "NUGET_HTTP_CACHE_PATH",
+            "0c14$ps_api/x.dat",
+        ),
+        (
+            "nuget-global",
+            "dotnet",
+            "NUGET_PACKAGES",
+            "a/1.0.0/.nupkg.metadata",
+        ),
+        ("uv-all", "uv", "UV_CACHE_DIR", "wheels-v6/x"),
+        ("uv", "uv", "UV_CACHE_DIR", "environments-v2/x"),
+    ] {
+        let mut lab = Lab::new();
+        lab.var(var, "home/dev");
+        let wipe = format!("@rd /s /q \"{}\"\r\n", lab.at("home/dev").display());
+        lab.put(&format!("bin/{tool}.cmd"), &wipe);
+        let piece = lab.put(&format!("home/dev/{piece}"), "x");
+        // Só com peças do cache, o comando oficial vale.
+        lab.clean(lab.plan(id, Group::Packages));
+        assert!(!lab.at("home/dev").exists(), "{id}");
+        let precious = WORK.map(|f| lab.put(&format!("home/dev/{f}"), "x"));
+        fs::create_dir_all(piece.parent().unwrap()).unwrap();
+        fs::write(&piece, "x").unwrap();
+        lab.clean(lab.plan(id, Group::Packages));
+        assert!(precious.iter().all(|p| p.exists()), "{id}");
+        assert!(!piece.exists(), "{id}");
+    }
+}
+
+#[test]
+fn official_command_respects_the_protected_list() {
+    let mut lab = Lab::new();
+    lab.var("YARN_CACHE_FOLDER", "home/Documents/yarn");
+    lab.put("home/Documents/yarn/v6/npm-a-1.0/x", "x");
+    lab.put("bin/yarn.cmd", "@exit /b 0\r\n");
+    assert!(lab.plan("yarn", Group::Packages).steps.is_empty());
+}
+
+/// Um .npmrc ou pip.ini pode apontar para outro lugar: a ferramenta recebe a pasta que a tela mostrou.
+#[test]
+fn the_tool_is_told_which_folder_was_shown() {
+    for (id, tool, var, shown) in [
+        ("npm", "npm", "NPM_CONFIG_CACHE", "local/npm-cache"),
+        ("pip", "pip", "PIP_CACHE_DIR", "local/pip/cache"),
+        ("yarn", "yarn", "YARN_CACHE_FOLDER", "local/Yarn/Cache"),
+        ("uv-all", "uv", "UV_CACHE_DIR", "local/uv/cache"),
+        ("go", "go", "GOCACHE", "local/go-build"),
+        (
+            "nuget-global",
+            "dotnet",
+            "NUGET_PACKAGES",
+            "home/.nuget/packages",
+        ),
+    ] {
+        let lab = Lab::new();
+        lab.put(&format!("{shown}/_cacache/x"), "x");
+        lab.put(
+            &format!("bin/{tool}.cmd"),
+            &format!("@echo %{var}%> \"%~dp0said.txt\"\r\n"),
+        );
+        let plan = lab.plan(id, Group::Packages);
+        let folder = lab.at(shown).display().to_string();
+        assert!(plan.steps[0].lines[0].what.contains(&folder), "{id}");
+        lab.clean(plan);
+        let said = fs::read_to_string(lab.at("bin/said.txt")).unwrap();
+        assert_eq!(said.trim(), folder, "{id}");
+    }
+}
+
+#[test]
+fn only_environments_named_by_poetry() {
+    let mut lab = Lab::new();
+    lab.var("POETRY_VIRTUALENVS_PATH", "home/.virtualenvs");
+    let ours = "demo-app-Xy_1-9aB-py3.12";
+    for name in ["my-handmade-env", "tools-py3.12", ours] {
+        lab.put(&format!("home/.virtualenvs/{name}/pyvenv.cfg"), "");
+    }
+    let found = lab.group(Group::Packages);
+    let found: Vec<&str> = found
+        .iter()
+        .filter_map(|e| e.item.id.strip_prefix("poetry-venv:"))
+        .collect();
+    assert_eq!(found, [ours]);
+}
+
+/// Baixado por número de versão fixo, o modelo não tem referência nenhuma, e é a única cópia.
+#[test]
+fn pinned_model_is_not_an_old_version() {
+    let lab = Lab::new();
+    let hub = "home/.cache/huggingface/hub";
+    let exe = lab.put("bin/hf.cmd", "");
+    lab.put(&format!("{hub}/models--a--pinned/snapshots/aaa/m.bin"), "x");
+    let prune = |lab: &Lab| {
+        let all = lab.group(Group::Ai);
+        all.into_iter().find(|e| e.item.id == "hf-prune")
+    };
+    assert!(prune(&lab).is_none());
+    lab.put(&format!("{hub}/models--a--live/snapshots/bbb/m.bin"), "x");
+    lab.put(&format!("{hub}/models--a--live/snapshots/ccc/m.bin"), "x");
+    lab.put(&format!("{hub}/models--a--live/refs/main"), "ccc");
+    let e = prune(&lab).unwrap();
+    assert_eq!(e.item.risk, Risk::Rebuild);
+    let args = tools::args(["cache", "rm", "bbb", "--yes"]);
+    assert_eq!(e.item.action, Action::Command { exe, args });
+    // A referência aponta para uma versão que nem está aqui: nada prova que a outra é velha.
+    lab.put(&format!("{hub}/models--a--live/refs/main"), "ddd");
+    assert!(prune(&lab).is_none());
+}
+
+#[test]
+fn docker_on_this_computer_and_its_real_error() {
+    let lab = Lab::new();
+    let docker = |host: &str, df: &str| {
+        let script = format!("@if \"%1\"==\"context\" (echo {host}) else ({df})\r\n");
+        lab.put("bin/docker.cmd", &script);
+        let plan = lab.plan("docker-prune", Group::Containers);
+        plan.steps[0].item.blocked.clone()
+    };
+    let ok = r#"echo {"Type":"Images","Reclaimable":"1GB"}"#;
+    for host in [
+        "npipe:////./pipe/docker_engine",
+        "tcp://localhost:2375",
+        "tcp://127.0.0.1:2375",
+    ] {
+        assert_eq!(docker(host, ok), None, "{host}");
+    }
+    for host in [
+        "tcp://server:2375",
+        "tcp://localhost.evil.com:2375",
+        "ssh://me@box",
+    ] {
+        assert!(docker(host, ok).is_some(), "{host}");
+    }
+    let said = docker(
+        "tcp://localhost:2375",
+        "echo access denied 1>&2 & exit /b 1",
+    );
+    assert!(said.unwrap().pt.contains("access denied"));
+}
