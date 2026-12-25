@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 const GB: u64 = 1 << 30;
-pub const ALL: &[(&str, fn(&mut State))] = &[
+type Scene = (&'static str, fn(&mut State));
+pub const ALL: &[Scene] = &[
     ("limpeza", results),
     ("detalhes", |s| {
         results(s);

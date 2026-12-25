@@ -441,6 +441,46 @@ fn sees(names: &[String], root: &Path, dir: &Path) -> bool {
     names.iter().any(|n| n.starts_with(&inside))
 }
 
+/// O repositório aponta para outro computador? O git abriria o caminho sozinho, e o Windows entregaria a identidade da
+/// pessoa a quem o escreveu. Com `include` não dá para saber, então conta como sim.
+fn reaches_out(root: &Path) -> bool {
+    // Como o git lê: sem aspas, com linhas emendadas e barra dos dois jeitos.
+    let text = |p: PathBuf| {
+        let raw = fs::read(p).unwrap_or_default();
+        let joined = String::from_utf8_lossy(&raw).replace("\\\r\n", "");
+        joined
+            .replace("\\\n", "")
+            .replace('"', "")
+            .replace('\\', "/")
+            .to_lowercase()
+    };
+    let remote = |v: &str| v.trim_start().starts_with("//");
+    let mut dir = root.join(".git");
+    match fs::symlink_metadata(&dir) {
+        Ok(m) if m.is_symlink() => return true,
+        Ok(m) if m.is_file() => {
+            let said = text(dir);
+            let to = said.trim().trim_start_matches("gitdir:").trim();
+            if remote(to) {
+                return true;
+            }
+            dir = root.join(to);
+        }
+        Ok(_) => {}
+        Err(_) => return false,
+    }
+    let common = text(dir.join("commondir"));
+    if remote(&common) {
+        return true;
+    }
+    [dir.join(common.trim()), dir].iter().any(|d| {
+        let config = text(d.join("config")) + "\n" + &text(d.join("config.worktree"));
+        config.contains("[include")
+            || config.lines().any(|l| l.split('=').skip(1).any(remote))
+            || text(d.join("objects/info/alternates")).lines().any(remote)
+    })
+}
+
 /// Pergunta ao git o que não é descartável: o que foi commitado e o que ninguém mandou ignorar. Tira do projeto as
 /// pastas geradas que ele enxerga e devolve os nomes, em minúsculas.
 fn visible(
@@ -451,6 +491,9 @@ fn visible(
 ) -> Option<Vec<String>> {
     let git = env.which("git")?;
     let root = unit.root.clone();
+    if reaches_out(&root) {
+        return None;
+    }
     let run = |rest: &[&str]| {
         // A configuração de um repositório alheio pode mandar o git rodar programas. Sem fsmonitor, e só com comandos
         // de baixo nível: o `log` conferiria assinaturas com o programa que ela disser.
@@ -464,10 +507,16 @@ fn visible(
     if let Some(said) = run(&["rev-list", "-1", "--timestamp", "HEAD"]) {
         let said = String::from_utf8(said).ok()?;
         let seconds = said.split_whitespace().next()?.parse().ok()?;
-        *newest = Some(UNIX_EPOCH + Duration::from_secs(seconds));
+        *newest = Some(UNIX_EPOCH.checked_add(Duration::from_secs(seconds))?);
     }
     let listed = String::from_utf8(listed).ok()?;
     let real = listed.split('\0').filter(|n| !n.is_empty());
+    // O índice é um arquivo do repositório: um nome forjado levaria a outra pasta ou a outro computador.
+    let outside =
+        |n: &str| n.starts_with('/') || n.contains(['\\', ':']) || n.split('/').any(|p| p == "..");
+    if real.clone().any(outside) {
+        return None;
+    }
     let names: Vec<String> = real.clone().map(str::to_lowercase).collect();
     let ignored = |p: &PathBuf| {
         let name = p.file_name().and_then(OsStr::to_str);

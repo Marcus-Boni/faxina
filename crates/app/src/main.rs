@@ -24,8 +24,6 @@ type SavedPlacement = (
 );
 
 fn main() {
-    // Sem isto o Windows esconde as pastas da nuvem, e apagar nelas apagaria também na nuvem.
-    faxina_core::disk::nt::expose_cloud_placeholders();
     // O mesmo executável serve de ajudante elevado: só lê o índice do disco e sai.
     if faxina_core::disk::elevate::run_helper_if_asked() {
         return;

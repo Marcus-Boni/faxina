@@ -187,3 +187,12 @@ fn docker_on_this_computer_and_its_real_error() {
     );
     assert!(said.unwrap().pt.contains("access denied"));
 }
+
+#[test]
+fn a_shortcut_is_not_itself() {
+    let lab = Lab::new();
+    let real = lab.put("real/files/x", "").parent().unwrap().to_path_buf();
+    junction(&lab.at("link"), &lab.at("real"));
+    assert!(crate::packages::is_itself(&real));
+    assert!(!crate::packages::is_itself(&lab.at("link/files")));
+}

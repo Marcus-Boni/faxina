@@ -248,6 +248,13 @@ fn others(env: &Env) -> Vec<Entry> {
 }
 
 /// Cada pnpm instalado usa o próprio armazém; olhar só o primeiro do PATH deixaria o maior para trás.
+/// Nenhum pedaço do caminho é atalho.
+pub(crate) fn is_itself(path: &Path) -> bool {
+    let plain = format!(r"\\?\{}", path.display());
+    path.canonicalize()
+        .is_ok_and(|real| real.as_os_str().eq_ignore_ascii_case(plain))
+}
+
 pub(crate) fn pnpm(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
     let mut out: Vec<Entry> = vec![];
     // Projeto em outro disco tem o armazém na raiz dele: hard link não atravessa discos.
@@ -267,6 +274,10 @@ pub(crate) fn pnpm(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
         let store = PathBuf::from(String::from_utf8_lossy(&said).trim());
         let files = store.join("files");
         if !store.is_absolute() || !files.is_dir() || out.iter().any(|e| e.what.contains(&files)) {
+            continue;
+        }
+        // Qualquer conta pode criar pastas na raiz de um disco: ali o armazém não pode ser atalho para outro lugar.
+        if drives.iter().any(|d| store.starts_with(d)) && !is_itself(&files) {
             continue;
         }
         let version = store.file_name().unwrap_or_default().to_string_lossy();

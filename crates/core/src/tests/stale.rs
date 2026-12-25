@@ -281,3 +281,49 @@ fn hostile_repository_runs_nothing() {
     lab.found();
     assert!(!lab.at("pwned.txt").exists());
 }
+
+#[test]
+fn repository_pointing_to_another_computer_is_not_read() {
+    let lab = Lab::new();
+    lab.stale_project("code/app");
+    assert_eq!(lab.found().len(), 1);
+    let config = lab.at("code/app/.git/config");
+    let clean = fs::read_to_string(&config).unwrap();
+    for evil in [
+        r"[core] excludesfile = //host.invalid/x",
+        r#"[core] excludesfile = "\\\\host.invalid\\x""#,
+        "[core] excludesfile = /\\\n/host.invalid/x",
+        "[include]\n path = x",
+    ] {
+        fs::write(&config, format!("{clean}\n{evil}\n")).unwrap();
+        assert!(lab.found().is_empty(), "{evil}");
+    }
+    fs::write(&config, &clean).unwrap();
+    let alternates = lab.put(
+        "code/app/.git/objects/info/alternates",
+        "//host.invalid/objects",
+    );
+    assert!(lab.found().is_empty());
+    fs::remove_file(alternates).unwrap();
+    assert_eq!(lab.found().len(), 1);
+}
+
+#[test]
+fn commit_date_out_of_range_does_not_crash() {
+    let lab = Lab::new();
+    lab.stale_project("code/app");
+    let commit = lab.put(
+        "commit",
+        "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor t <t@t> 1577934245 +0000\ncommitter t <t@t> 9999999999999999999 +0000\n\nx\n",
+    );
+    let sha = Command::new("git")
+        .arg("-C")
+        .arg(lab.at("code/app"))
+        .args(["hash-object", "-t", "commit", "-w", "--literally"])
+        .arg(commit)
+        .output()
+        .unwrap();
+    let sha = String::from_utf8(sha.stdout).unwrap();
+    lab.git("code/app", &["update-ref", "HEAD", sha.trim()]);
+    lab.found();
+}
