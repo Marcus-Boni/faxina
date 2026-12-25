@@ -321,6 +321,18 @@ fn repository_pointing_to_another_computer_is_not_read() {
     assert!(lab.found().is_empty());
     fs::remove_dir(&link).unwrap();
     assert_eq!(lab.found().len(), 1);
+    // Os dados do repositório atrás de um atalho.
+    let (git, away) = (lab.at("code/app/.git"), lab.at("away"));
+    fs::create_dir(&away).unwrap();
+    fs::rename(&git, away.join("data")).unwrap();
+    junction(&lab.at("shortcut"), &away);
+    for (to, offered) in [("away", 1), ("shortcut", 0)] {
+        fs::write(&git, format!("gitdir: ../../{to}/data")).unwrap();
+        age(&lab.at("code/app"), 100);
+        assert_eq!(lab.found().len(), offered, "{to}");
+    }
+    fs::remove_file(&git).unwrap();
+    fs::rename(away.join("data"), &git).unwrap();
     // O git também abre o repositório de uma subpasta. Este é válido: sem a nossa checagem, passaria.
     lab.put("code/app/vendor/a/x", "");
     lab.git("code/app/vendor/a", &["init", "-q"]);

@@ -456,6 +456,15 @@ fn any_reaches_out(dir: &Path, depth: u32, deep: bool, cancel: &AtomicBool) -> b
                 .any(|d| any_reaches_out(d, depth + 1, deep, cancel))
 }
 
+/// Há um atalho no caminho, fora do trecho que a própria pessoa usa para chegar ao projeto?
+fn through_link(root: &Path, path: &Path) -> bool {
+    let mut at = PathBuf::new();
+    path.components().any(|c| {
+        at.push(c);
+        !root.starts_with(&at) && fs::symlink_metadata(&at).is_ok_and(|m| m.is_symlink())
+    })
+}
+
 /// Um atalho em qualquer nível levaria o git para outro lugar. O que não abre, ou é fundo demais, conta como sim.
 fn has_link(dir: &Path) -> bool {
     if dir.as_os_str().len() > 1000 {
@@ -507,9 +516,15 @@ fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
         _ => {
             let said = text(dir)?;
             dir = root.join(local(said.trim().strip_prefix("gitdir:").ok_or(())?)?);
+            if through_link(root, &dir) {
+                return Err(());
+            }
         }
     }
     let common = dir.join(local(&text(dir.join("commondir"))?)?);
+    if through_link(root, &common) {
+        return Err(());
+    }
     for d in [&common, &dir] {
         for name in ["config", "config.worktree"] {
             let config = text(d.join(name))?;
