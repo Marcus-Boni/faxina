@@ -2,105 +2,448 @@
 use crate::lang::Lang;
 use crate::state::{Flow, Run, Screen, State};
 use faxina_core::disk::tree::{BigFile, Folder, Mode, Tree};
-use faxina_core::{Action, Cancel, Group, Item, Plan, PlanLine, PlanStep, Report, Risk, Size, Skipped, StepResult, Text, Volume};
+use faxina_core::{
+    Action, Cancel, Group, Item, Plan, PlanLine, PlanStep, Report, Risk, Size, Skipped, StepResult,
+    Text, Volume,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 const GB: u64 = 1 << 30;
 pub const ALL: &[(&str, fn(&mut State))] = &[
-    ("limpeza", results), ("detalhes", |s| { results(s); s.items.retain(|i| i.group == Group::Projects || i.group == Group::Containers || i.group == Group::Mobile); s.open = Some("p2".into()); }), ("analisando", measuring), ("vazio", |s| { disks(s); }), ("simulacao", review), ("confirmar", confirm), ("limpando", cleaning),
-    ("relatorio", done), ("explorar", explore_start), ("varrendo", scanning), ("pastas", tree), ("arquivos", |s| { tree(s); s.explore.files = true; }), ("ajustes", settings),
-    ("limpeza-en", |s| { results(s); s.lang = Lang::En; }), ("ajustes-en", |s| { settings(s); s.lang = Lang::En; }),
+    ("limpeza", results),
+    ("detalhes", |s| {
+        results(s);
+        s.items.retain(|i| {
+            i.group == Group::Projects || i.group == Group::Containers || i.group == Group::Mobile
+        });
+        s.open = Some("p2".into());
+    }),
+    ("analisando", measuring),
+    ("vazio", |s| {
+        disks(s);
+    }),
+    ("simulacao", review),
+    ("confirmar", confirm),
+    ("limpando", cleaning),
+    ("relatorio", done),
+    ("explorar", explore_start),
+    ("varrendo", scanning),
+    ("pastas", tree),
+    ("arquivos", |s| {
+        tree(s);
+        s.explore.files = true;
+    }),
+    ("ajustes", settings),
+    ("limpeza-en", |s| {
+        results(s);
+        s.lang = Lang::En;
+    }),
+    ("ajustes-en", |s| {
+        settings(s);
+        s.lang = Lang::En;
+    }),
 ];
 
 fn disks(s: &mut State) {
-    s.volumes = vec![Volume { letter: 'C', label: String::new(), total: 475 * GB, free: 27 * GB + GB / 2, ntfs: true }, Volume { letter: 'D', label: "Novo volume".into(), total: 465 * GB, free: 334 * GB, ntfs: true }];
+    s.volumes = vec![
+        Volume {
+            letter: 'C',
+            label: String::new(),
+            total: 475 * GB,
+            free: 27 * GB + GB / 2,
+            ntfs: true,
+        },
+        Volume {
+            letter: 'D',
+            label: "Novo volume".into(),
+            total: 465 * GB,
+            free: 334 * GB,
+            ntfs: true,
+        },
+    ];
 }
-fn item(id: &str, group: Group, risk: Risk, name: Text, consequence: Text, size: Size, action: Action) -> Item {
-    Item { id: id.into(), name, group, risk, consequence, note: None, action, size, logical: size.bytes(), close_first: vec![], blocked: None, preselect: risk == Risk::Safe, idle_days: None }
+fn item(
+    id: &str,
+    group: Group,
+    risk: Risk,
+    name: Text,
+    consequence: Text,
+    size: Size,
+    action: Action,
+) -> Item {
+    Item {
+        id: id.into(),
+        name,
+        group,
+        risk,
+        consequence,
+        note: None,
+        action,
+        size,
+        logical: size.bytes(),
+        close_first: vec![],
+        blocked: None,
+        preselect: risk == Risk::Safe,
+        idle_days: None,
+    }
 }
-fn del(p: &str) -> Action { Action::Delete { paths: vec![PathBuf::from(format!(r"C:\Users\ana\{p}"))] } }
-fn gb(x: f64) -> u64 { (x * GB as f64) as u64 }
+fn del(p: &str) -> Action {
+    Action::Delete {
+        paths: vec![PathBuf::from(format!(r"C:\Users\ana\{p}"))],
+    }
+}
+fn gb(x: f64) -> u64 {
+    (x * GB as f64) as u64
+}
 
 pub fn results(s: &mut State) {
     disks(s);
-    let again = Text::new("A próxima instalação baixa os pacotes de novo e precisa de internet.", "The next install downloads packages again and needs internet.");
-    let deps = Text::new("Para voltar ao projeto, será preciso instalar as dependências de novo.", "You must reinstall dependencies to work on it again.");
+    let again = Text::new(
+        "A próxima instalação baixa os pacotes de novo e precisa de internet.",
+        "The next install downloads packages again and needs internet.",
+    );
+    let deps = Text::new(
+        "Para voltar ao projeto, será preciso instalar as dependências de novo.",
+        "You must reinstall dependencies to work on it again.",
+    );
     let mut items = vec![
-        item("temp", Group::System, Risk::Safe, Text::new("Arquivos temporários", "Temporary files"), Text::new("Arquivos temporários com mais de um dia. Você não perde nada.", "Temporary files over a day old. You lose nothing."), Size::Exact(gb(2.3)), del(r"AppData\Local\Temp")),
-        item("lixeira", Group::System, Risk::Loss, Text::new("Lixeira", "Recycle Bin"), Text::new("Os arquivos da Lixeira não poderão ser recuperados.", "Files in the Recycle Bin can't be recovered."), Size::Exact(gb(0.3)), Action::RecycleBin),
-        item("pnpm", Group::Packages, Risk::Safe, Text::same("pnpm"), Text::new("Remove só pacotes que nenhum projeto usa.", "Removes only packages no project uses."), Size::UpTo(gb(4.1)), Action::Command { exe: r"C:\Users\ana\pnpm.cmd".into(), args: vec!["store".into(), "prune".into()] }),
-        item("npm", Group::Packages, Risk::Safe, Text::same("npm"), again.clone(), Size::Exact(gb(1.6)), Action::Command { exe: r"C:\nodejs\npm.cmd".into(), args: ["cache", "clean", "--force"].map(String::from).to_vec() }),
-        item("uv", Group::Packages, Risk::Safe, Text::same("uv"), again, Size::UpTo(gb(4.5)), Action::Command { exe: r"C:\uv.exe".into(), args: ["cache", "prune"].map(String::from).to_vec() }),
-        item("p1", Group::Projects, Risk::Rebuild, Text::same(r"api-pagamentos\target"), Text::new("A próxima compilação será completa e pode levar vários minutos.", "The next build starts from zero and may take minutes."), Size::Exact(gb(4.0)), del(r"projetos\api-pagamentos\target")),
-        item("p2", Group::Projects, Risk::Rebuild, Text::same(r"loja\node_modules"), deps, Size::Exact(gb(0.2)), del(r"projetos\loja\node_modules")),
-        item("biome", Group::Editors, Risk::Safe, Text::new("Cópias repetidas do Biome", "Repeated Biome copies"), Text::new("Cópias repetidas de um formatador de código. O editor baixa de novo se precisar.", "Repeated copies of a code formatter. The editor restores one if needed."), Size::Exact(gb(8.4)), del(r"AppData\Roaming\Code\User\workspaceStorage")),
-        item("edge", Group::Browsers, Risk::Safe, Text::new("Cache do Edge", "Edge cache"), Text::new("Sites abrem mais devagar na primeira visita. Senhas e logins ficam.", "Sites load slower once. Passwords and logins stay."), Size::Exact(gb(5.5)), del(r"AppData\Local\Microsoft\Edge")),
-        item("docker", Group::Containers, Risk::Rebuild, Text::same("Docker"), Text::new("Remove contêineres parados e cache de build. Seus volumes de dados ficam.", "Removes stopped containers and build cache. Data volumes stay."), Size::Unknown, Action::Command { exe: "docker.exe".into(), args: ["system", "prune", "--force"].map(String::from).to_vec() }),
-        item("claude", Group::Ai, Risk::Loss, Text::new("Conversas antigas do Claude Code", "Old Claude Code chats"), Text::new("Conversas com mais de 14 dias não poderão ser retomadas. A memória dos projetos fica.", "Chats over 14 days old can't be resumed. Project memory stays."), Size::Exact(gb(3.2)), del(r".claude\projects")),
-        item("avd", Group::Mobile, Risk::Loss, Text::new("Emuladores do Android", "Android emulators"), Text::new("O Faxina não apaga emuladores.", "Faxina does not delete emulators."), Size::Exact(gb(6.5)), Action::Guide(Text::new("Abra o Android Studio, vá em Device Manager e apague os que não usa.", "Open Android Studio, go to Device Manager and delete the ones you don't use."))),
+        item(
+            "temp",
+            Group::System,
+            Risk::Safe,
+            Text::new("Arquivos temporários", "Temporary files"),
+            Text::new(
+                "Arquivos temporários com mais de um dia. Você não perde nada.",
+                "Temporary files over a day old. You lose nothing.",
+            ),
+            Size::Exact(gb(2.3)),
+            del(r"AppData\Local\Temp"),
+        ),
+        item(
+            "lixeira",
+            Group::System,
+            Risk::Loss,
+            Text::new("Lixeira", "Recycle Bin"),
+            Text::new(
+                "Os arquivos da Lixeira não poderão ser recuperados.",
+                "Files in the Recycle Bin can't be recovered.",
+            ),
+            Size::Exact(gb(0.3)),
+            Action::RecycleBin,
+        ),
+        item(
+            "pnpm",
+            Group::Packages,
+            Risk::Safe,
+            Text::same("pnpm"),
+            Text::new(
+                "Remove só pacotes que nenhum projeto usa.",
+                "Removes only packages no project uses.",
+            ),
+            Size::UpTo(gb(4.1)),
+            Action::Command {
+                exe: r"C:\Users\ana\pnpm.cmd".into(),
+                args: vec!["store".into(), "prune".into()],
+            },
+        ),
+        item(
+            "npm",
+            Group::Packages,
+            Risk::Safe,
+            Text::same("npm"),
+            again.clone(),
+            Size::Exact(gb(1.6)),
+            Action::Command {
+                exe: r"C:\nodejs\npm.cmd".into(),
+                args: ["cache", "clean", "--force"].map(String::from).to_vec(),
+            },
+        ),
+        item(
+            "uv",
+            Group::Packages,
+            Risk::Safe,
+            Text::same("uv"),
+            again,
+            Size::UpTo(gb(4.5)),
+            Action::Command {
+                exe: r"C:\uv.exe".into(),
+                args: ["cache", "prune"].map(String::from).to_vec(),
+            },
+        ),
+        item(
+            "p1",
+            Group::Projects,
+            Risk::Rebuild,
+            Text::same(r"api-pagamentos\target"),
+            Text::new(
+                "A próxima compilação será completa e pode levar vários minutos.",
+                "The next build starts from zero and may take minutes.",
+            ),
+            Size::Exact(gb(4.0)),
+            del(r"projetos\api-pagamentos\target"),
+        ),
+        item(
+            "p2",
+            Group::Projects,
+            Risk::Rebuild,
+            Text::same(r"loja\node_modules"),
+            deps,
+            Size::Exact(gb(0.2)),
+            del(r"projetos\loja\node_modules"),
+        ),
+        item(
+            "biome",
+            Group::Editors,
+            Risk::Safe,
+            Text::new("Cópias repetidas do Biome", "Repeated Biome copies"),
+            Text::new(
+                "Cópias repetidas de um formatador de código. O editor baixa de novo se precisar.",
+                "Repeated copies of a code formatter. The editor restores one if needed.",
+            ),
+            Size::Exact(gb(8.4)),
+            del(r"AppData\Roaming\Code\User\workspaceStorage"),
+        ),
+        item(
+            "edge",
+            Group::Browsers,
+            Risk::Safe,
+            Text::new("Cache do Edge", "Edge cache"),
+            Text::new(
+                "Sites abrem mais devagar na primeira visita. Senhas e logins ficam.",
+                "Sites load slower once. Passwords and logins stay.",
+            ),
+            Size::Exact(gb(5.5)),
+            del(r"AppData\Local\Microsoft\Edge"),
+        ),
+        item(
+            "docker",
+            Group::Containers,
+            Risk::Rebuild,
+            Text::same("Docker"),
+            Text::new(
+                "Remove contêineres parados e cache de build. Seus volumes de dados ficam.",
+                "Removes stopped containers and build cache. Data volumes stay.",
+            ),
+            Size::Unknown,
+            Action::Command {
+                exe: "docker.exe".into(),
+                args: ["system", "prune", "--force"].map(String::from).to_vec(),
+            },
+        ),
+        item(
+            "claude",
+            Group::Ai,
+            Risk::Loss,
+            Text::new("Conversas antigas do Claude Code", "Old Claude Code chats"),
+            Text::new(
+                "Conversas com mais de 14 dias não poderão ser retomadas. A memória dos projetos fica.",
+                "Chats over 14 days old can't be resumed. Project memory stays.",
+            ),
+            Size::Exact(gb(3.2)),
+            del(r".claude\projects"),
+        ),
+        item(
+            "avd",
+            Group::Mobile,
+            Risk::Loss,
+            Text::new("Emuladores do Android", "Android emulators"),
+            Text::new(
+                "O Faxina não apaga emuladores.",
+                "Faxina does not delete emulators.",
+            ),
+            Size::Exact(gb(6.5)),
+            Action::Guide(Text::new(
+                "Abra o Android Studio, vá em Device Manager e apague os que não usa.",
+                "Open Android Studio, go to Device Manager and delete the ones you don't use.",
+            )),
+        ),
     ];
     items[5].idle_days = Some(35);
     items[6].idle_days = Some(107);
     items[6].logical = gb(1.1);
-    items[6].note = Some(Text::new("A maior parte só volta depois do pnpm store prune, que roda em seguida.", "Most of it returns only after pnpm store prune, which runs next."));
+    items[6].note = Some(Text::new(
+        "A maior parte só volta depois do pnpm store prune, que roda em seguida.",
+        "Most of it returns only after pnpm store prune, which runs next.",
+    ));
     items[8].close_first = vec!["msedge.exe".into()];
     items[8].preselect = false;
-    items[9].blocked = Some(Text::new("O Docker está fechado. Abra o Docker Desktop e analise de novo.", "Docker is closed. Open Docker Desktop and analyze again."));
-    for i in items { s.on_analyze(faxina_core::AnalyzeEvent::Item(Box::new(i))); }
+    items[9].blocked = Some(Text::new(
+        "O Docker está fechado. Abra o Docker Desktop e analise de novo.",
+        "Docker is closed. Open Docker Desktop and analyze again.",
+    ));
+    for i in items {
+        s.on_analyze(faxina_core::AnalyzeEvent::Item(Box::new(i)));
+    }
 }
 fn measuring(s: &mut State) {
     results(s);
-    for i in s.items.iter_mut().filter(|i| ["npm", "uv", "edge", "p2"].contains(&&*i.id)) { i.size = Size::Measuring; }
+    for i in s
+        .items
+        .iter_mut()
+        .filter(|i| ["npm", "uv", "edge", "p2"].contains(&&*i.id))
+    {
+        i.size = Size::Measuring;
+    }
     s.analyzing = Some(Cancel::default());
     s.progress = (18, 31);
 }
 fn plan(s: &State) -> Plan {
-    let steps: Vec<_> = s.chosen().map(|i| PlanStep {
-        lines: match &i.action {
-            Action::Delete { paths } => paths.iter().map(|p| PlanLine { what: p.display().to_string(), bytes: Some(i.size.bytes()) }).collect(),
-            Action::Command { exe, args } => vec![PlanLine { what: format!("{} {}", exe.display(), args.join(" ")), bytes: None }],
-            _ => vec![],
-        },
-        warning: (i.id == "biome").then(|| Text::new("O VS Code está aberto. Arquivos em uso serão pulados.", "VS Code is open. Files in use will be skipped.")),
-        item: i.clone(),
-    }).collect();
-    Plan { estimate: steps.iter().map(|p| p.item.size.bytes()).sum(), steps }
+    let steps: Vec<_> = s
+        .chosen()
+        .map(|i| PlanStep {
+            lines: match &i.action {
+                Action::Delete { paths } => paths
+                    .iter()
+                    .map(|p| PlanLine {
+                        what: p.display().to_string(),
+                        bytes: Some(i.size.bytes()),
+                    })
+                    .collect(),
+                Action::Command { exe, args } => vec![PlanLine {
+                    what: format!("{} {}", exe.display(), args.join(" ")),
+                    bytes: None,
+                }],
+                _ => vec![],
+            },
+            warning: (i.id == "biome").then(|| {
+                Text::new(
+                    "O VS Code está aberto. Arquivos em uso serão pulados.",
+                    "VS Code is open. Files in use will be skipped.",
+                )
+            }),
+            item: i.clone(),
+        })
+        .collect();
+    Plan {
+        estimate: steps.iter().map(|p| p.item.size.bytes()).sum(),
+        steps,
+    }
 }
-pub fn review(s: &mut State) { results(s); s.toggle("p1"); s.toggle("claude"); s.flow = Flow::Review(plan(s)); }
-fn confirm(s: &mut State) { review(s); s.confirm = true; }
-fn result(p: &PlanStep) -> StepResult { StepResult { id: p.item.id.clone(), name: p.item.name.clone(), freed: p.item.size.bytes(), removed: 1200, ..Default::default() } }
+pub fn review(s: &mut State) {
+    results(s);
+    s.toggle("p1");
+    s.toggle("claude");
+    s.flow = Flow::Review(plan(s));
+}
+fn confirm(s: &mut State) {
+    review(s);
+    s.confirm = true;
+}
+fn result(p: &PlanStep) -> StepResult {
+    StepResult {
+        id: p.item.id.clone(),
+        name: p.item.name.clone(),
+        freed: p.item.size.bytes(),
+        removed: 1200,
+        ..Default::default()
+    }
+}
 pub fn cleaning(s: &mut State) {
     review(s);
     let p = plan(s);
-    let results: Vec<_> = p.steps.iter().enumerate().map(|(i, x)| (i < 3).then(|| result(x))).collect();
+    let results: Vec<_> = p
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (i < 3).then(|| result(x)))
+        .collect();
     s.flow = Flow::Cleaning(Run {
-        steps: p.steps.iter().map(|x| (x.item.name.clone(), x.item.size.bytes())).collect(), freed: results.iter().flatten().map(|r| r.freed).sum(), results,
-        current: 3, current_freed: gb(1.2), estimate: p.estimate, free_before: s.volumes[0].free, stopping: false,
+        steps: p
+            .steps
+            .iter()
+            .map(|x| (x.item.name.clone(), x.item.size.bytes()))
+            .collect(),
+        freed: results.iter().flatten().map(|r| r.freed).sum(),
+        results,
+        current: 3,
+        current_freed: gb(1.2),
+        estimate: p.estimate,
+        free_before: s.volumes[0].free,
+        stopping: false,
     });
 }
 fn done(s: &mut State) {
     review(s);
     let mut steps: Vec<_> = plan(s).steps.iter().map(result).collect();
     steps[0].skipped_total = 12;
-    steps[0].skipped = vec![Skipped { path: r"C:\Users\ana\AppData\Local\Temp\bun-1234\chroma.exe".into(), reason: Text::new("Arquivo em uso.", "File in use."), held_by: vec!["bun.exe (8124) ← claude.exe (4410)".into()] }];
-    steps[1].error = Some(Text::new("O uv está em uso por outro programa. Feche o terminal e tente de novo.", "uv is in use by another program. Close the terminal and try again."));
+    steps[0].skipped = vec![Skipped {
+        path: r"C:\Users\ana\AppData\Local\Temp\bun-1234\chroma.exe".into(),
+        reason: Text::new("Arquivo em uso.", "File in use."),
+        held_by: vec!["bun.exe (8124) ← claude.exe (4410)".into()],
+    }];
+    steps[1].error = Some(Text::new(
+        "O uv está em uso por outro programa. Feche o terminal e tente de novo.",
+        "uv is in use by another program. Close the terminal and try again.",
+    ));
     steps[1].freed = 0;
     let free_before = s.volumes[0].free;
     s.volumes[0].free += steps.iter().map(|x| x.freed).sum::<u64>();
-    s.flow = Flow::Done(Report { free_before, free_after: s.volumes[0].free, steps, cancelled: false });
+    s.flow = Flow::Done(Report {
+        free_before,
+        free_after: s.volumes[0].free,
+        steps,
+        cancelled: false,
+    });
 }
-fn explore_start(s: &mut State) { disks(s); s.screen = Screen::Explore; }
-fn scanning(s: &mut State) { explore_start(s); s.explore.scanning = Some(Cancel::default()); s.explore.seen = (1_284_530, 212 * GB); }
+fn explore_start(s: &mut State) {
+    disks(s);
+    s.screen = Screen::Explore;
+}
+fn scanning(s: &mut State) {
+    explore_start(s);
+    s.explore.scanning = Some(Cancel::default());
+    s.explore.seen = (1_284_530, 212 * GB);
+}
 pub fn tree(s: &mut State) {
     explore_start(s);
-    let f = |parent, name: &str, p: f64, l: f64, children: Vec<u32>| Folder { parent, name: name.into(), physical: gb(p), logical: gb(l), files: 1000, children };
+    let f = |parent, name: &str, p: f64, l: f64, children: Vec<u32>| Folder {
+        parent,
+        name: name.into(),
+        physical: gb(p),
+        logical: gb(l),
+        files: 1000,
+        children,
+    };
     let folders = vec![
-        f(None, "", 447.5, 512.0, vec![1, 2, 3, 4]), f(Some(0), "Users", 284.0, 343.0, vec![5, 6]), f(Some(0), "Windows", 38.2, 44.0, vec![]), f(Some(0), "Program Files", 61.0, 61.0, vec![]), f(Some(0), "ProgramData", 21.0, 21.0, vec![]),
-        f(Some(1), "ana", 281.0, 340.0, vec![7, 8]), f(Some(1), "Public", 0.1, 0.1, vec![]), f(Some(5), "AppData", 146.0, 160.0, vec![]), f(Some(5), "projetos", 92.0, 130.0, vec![]),
+        f(None, "", 447.5, 512.0, vec![1, 2, 3, 4]),
+        f(Some(0), "Users", 284.0, 343.0, vec![5, 6]),
+        f(Some(0), "Windows", 38.2, 44.0, vec![]),
+        f(Some(0), "Program Files", 61.0, 61.0, vec![]),
+        f(Some(0), "ProgramData", 21.0, 21.0, vec![]),
+        f(Some(1), "ana", 281.0, 340.0, vec![7, 8]),
+        f(Some(1), "Public", 0.1, 0.1, vec![]),
+        f(Some(5), "AppData", 146.0, 160.0, vec![]),
+        f(Some(5), "projetos", 92.0, 130.0, vec![]),
     ];
-    let big = vec![BigFile { folder: 7, name: "docker_data.vhdx".into(), physical: gb(24.2), logical: gb(24.2) }, BigFile { folder: 0, name: "hiberfil.sys".into(), physical: gb(6.7), logical: gb(6.7) }];
-    s.explore.tree = Some(Arc::new(Tree { root: r"C:\".into(), folders, big, unread: 214, mode: Mode::Walk }));
+    let big = vec![
+        BigFile {
+            folder: 7,
+            name: "docker_data.vhdx".into(),
+            physical: gb(24.2),
+            logical: gb(24.2),
+        },
+        BigFile {
+            folder: 0,
+            name: "hiberfil.sys".into(),
+            physical: gb(6.7),
+            logical: gb(6.7),
+        },
+    ];
+    s.explore.tree = Some(Arc::new(Tree {
+        root: r"C:\".into(),
+        folders,
+        big,
+        unread: 214,
+        mode: Mode::Walk,
+    }));
     s.explore.at = 1;
 }
-fn settings(s: &mut State) { disks(s); s.screen = Screen::Settings; s.detected = vec![r"C:\Users\ana\projetos".into(), r"C:\Users\ana\trabalho\clientes".into()]; }
+fn settings(s: &mut State) {
+    disks(s);
+    s.screen = Screen::Settings;
+    s.detected = vec![
+        r"C:\Users\ana\projetos".into(),
+        r"C:\Users\ana\trabalho\clientes".into(),
+    ];
+}

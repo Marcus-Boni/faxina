@@ -1,0 +1,16 @@
+name: New cache to clean
+description: A tool whose leftovers Faxina should know about
+labels: [catalog]
+body:
+  - type: input
+    id: tool
+    attributes: { label: Tool }
+    validations: { required: true }
+  - type: textarea
+    id: where
+    attributes: { label: Where it keeps its files, description: Path, usual size, and the official cleanup command if there is one }
+    validations: { required: true }
+  - type: textarea
+    id: cost
+    attributes: { label: What is lost when it is deleted }
+    validations: { required: true }

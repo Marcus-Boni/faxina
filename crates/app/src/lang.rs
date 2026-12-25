@@ -1,34 +1,66 @@
 use faxina_core::{Group, Risk, Text};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Lang { Pt, En }
+pub enum Lang {
+    Pt,
+    En,
+}
 
 impl Lang {
     pub fn from_system(tags: &[String]) -> Self {
-        if tags.first().is_some_and(|t| t.to_ascii_lowercase().starts_with("pt")) { Self::Pt } else { Self::En }
+        if tags
+            .first()
+            .is_some_and(|t| t.to_ascii_lowercase().starts_with("pt"))
+        {
+            Self::Pt
+        } else {
+            Self::En
+        }
     }
-    pub fn t(self, pt: &'static str, en: &'static str) -> &'static str { if self == Self::Pt { pt } else { en } }
-    pub fn text(self, t: &Text) -> &str { if self == Self::Pt { &t.pt } else { &t.en } }
+    pub fn t(self, pt: &'static str, en: &'static str) -> &'static str {
+        if self == Self::Pt { pt } else { en }
+    }
+    pub fn text(self, t: &Text) -> &str {
+        if self == Self::Pt { &t.pt } else { &t.en }
+    }
 
     /// Base 1024 com o rótulo "GB", igual ao Explorer do Windows.
     pub fn size(self, bytes: u64) -> String {
         let (mut v, mut u) = (bytes as f64, 0);
-        while v >= 1023.95 && u < 4 { v /= 1024.0; u += 1; }
+        while v >= 1023.95 && u < 4 {
+            v /= 1024.0;
+            u += 1;
+        }
         let unit = ["B", "KB", "MB", "GB", "TB"][u];
-        let s = if u >= 3 || (u == 2 && v < 10.0) { format!("{v:.1} {unit}") } else { format!("{v:.0} {unit}") };
-        if self == Self::Pt { s.replace('.', ",") } else { s }
+        let s = if u >= 3 || (u == 2 && v < 10.0) {
+            format!("{v:.1} {unit}")
+        } else {
+            format!("{v:.0} {unit}")
+        };
+        if self == Self::Pt {
+            s.replace('.', ",")
+        } else {
+            s
+        }
     }
     pub fn count(self, n: u64) -> String {
         let d = n.to_string();
         let mut out = String::new();
         for (i, c) in d.chars().enumerate() {
-            if i > 0 && (d.len() - i) % 3 == 0 { out.push(if self == Self::Pt { '.' } else { ',' }); }
+            if i > 0 && (d.len() - i) % 3 == 0 {
+                out.push(if self == Self::Pt { '.' } else { ',' });
+            }
             out.push(c);
         }
         out
     }
     pub fn items(self, n: usize) -> String {
-        match (self, n) { (Self::Pt, 1) => "1 item".into(), (Self::Pt, _) => format!("{n} itens"), (_, 1) => "1 item".into(), _ => format!("{n} items") }
+        match (self, n) {
+            (Self::Pt, 1) => "1 item".into(),
+            (Self::Pt, _) => format!("{n} itens"),
+            (_, 1) => "1 item".into(),
+            _ => format!("{n} items"),
+        }
     }
     pub fn group(self, g: Group) -> &'static str {
         match g {
@@ -65,7 +97,10 @@ mod tests {
     }
     #[test]
     fn system_language() {
-        assert_eq!(Lang::from_system(&["pt-BR".into(), "en-US".into()]), Lang::Pt);
+        assert_eq!(
+            Lang::from_system(&["pt-BR".into(), "en-US".into()]),
+            Lang::Pt
+        );
         assert_eq!(Lang::from_system(&["de-DE".into()]), Lang::En);
         assert_eq!(Lang::from_system(&[]), Lang::En);
     }

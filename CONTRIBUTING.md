@@ -1,0 +1,36 @@
+# Contributing
+
+Issues and pull requests are welcome in English or Portuguese.
+
+## Setup
+
+You need Windows 11, [rustup](https://rustup.rs) and the Visual Studio Build Tools with C++. The right Rust version installs itself from `rust-toolchain.toml`. The first build takes a while because the interface toolkit is built from source.
+
+```powershell
+cargo test --workspace
+cargo run -p faxina
+```
+
+To see a screen with made-up data, without reading the disk:
+
+```powershell
+cargo run -p faxina -- --scene limpeza --theme dark
+```
+
+The scenes are listed in `crates/app/src/scenes.rs`.
+
+## Rules that do not bend
+
+1. Nothing is deleted without a preview and a confirmation.
+2. The list of protected folders is checked at the moment of deletion, not only on screen.
+3. Tests that delete work only in temporary folders they create.
+4. Each item says what is lost. Items that lose data never come selected.
+5. No network, no telemetry, nothing in the background.
+
+## Where things go
+
+- `crates/disk`: reading the disk, deleting safely, finding who holds a file.
+- `crates/core`: the catalog, preview, cleanup and report.
+- `crates/app`: the interface. Colors and spacing follow `DESIGN.md`; every text exists in Portuguese and English.
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org). Add user-visible changes to `CHANGELOG.md`.

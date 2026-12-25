@@ -9,11 +9,17 @@ use crate::state::{Flow, Screen, State};
 use crate::theme;
 use faxina_core::Risk;
 use rune::tok::motion;
-use rune::{ColorScheme, Cx, El, Icon, TextStyle, Transition, Tx, col, el, icon, row, spacer, text};
+use rune::{
+    ColorScheme, Cx, El, Icon, TextStyle, Transition, Tx, col, el, icon, row, spacer, text,
+};
 use rune_kit::{Badge, BadgeVariant, Kit, RollingText, TooltipAppearance, TooltipStyle};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = match s.scheme { ColorScheme::Light => false, ColorScheme::Dark => true, _ => cx.system_dark() };
+    let dark = match s.scheme {
+        ColorScheme::Light => false,
+        ColorScheme::Dark => true,
+        _ => cx.system_dark(),
+    };
     let k = &s.kits[dark as usize];
     cx.focus_ring(2.0, 2.0, k.c.bg_accent);
     cx.caption_color(k.c.text_base);
@@ -31,32 +37,109 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Screen::Settings => settings::view(s, k),
     };
     let ins = cx.chrome_insets();
-    let base = row().w_full().h_full().fill(k.c.page)
+    let base = row()
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
         .child(sidebar(s, k))
-        .child(col().key("main").grow(1.0).min_w(0.0).h_full()
-            .child(row().key("titlebar").h(40.0).w_full().pr(ins.trailing).window_drag())
-            .child(page));
+        .child(
+            col()
+                .key("main")
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .child(
+                    row()
+                        .key("titlebar")
+                        .h(40.0)
+                        .w_full()
+                        .pr(ins.trailing)
+                        .window_drag(),
+                )
+                .child(page),
+        );
     rune_kit::root(base, layer)
 }
 
 fn sidebar(s: &State, k: &Kit) -> El {
-    col().key("nav").role("navigation").label(s.lang.t("Principal", "Main")).w(208.0).h_full().fill(k.c.bg_deep).border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
-        .child(row().key("brand").h(56.0).w_full().px(16.0).gap(8.0).center_y().window_drag()
-            .child(row().size(24.0, 24.0).center().radius(6.0).fill(k.c.bg_icon_button_contrast).child(icon(&icons::BROOM, 16.0).color(rune::Color::WHITE)))
-            .child(text("Faxina").font(theme::strong()).color(k.c.text_base)))
-        .child(col().w_full().px(10.0).gap(2.0)
-            .child(nav(s, k, Screen::Clean, &icons::BROOM, s.lang.t("Limpeza", "Clean up")))
-            .child(nav(s, k, Screen::Explore, &icons::PIE, s.lang.t("Explorar", "Explore"))))
+    col()
+        .key("nav")
+        .role("navigation")
+        .label(s.lang.t("Principal", "Main"))
+        .w(208.0)
+        .h_full()
+        .fill(k.c.bg_deep)
+        .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
+        .child(
+            row()
+                .key("brand")
+                .h(56.0)
+                .w_full()
+                .px(16.0)
+                .gap(8.0)
+                .center_y()
+                .window_drag()
+                .child(
+                    row()
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(k.c.bg_icon_button_contrast)
+                        .child(icon(&icons::BROOM, 16.0).color(rune::Color::WHITE)),
+                )
+                .child(text("Faxina").font(theme::strong()).color(k.c.text_base)),
+        )
+        .child(
+            col()
+                .w_full()
+                .px(10.0)
+                .gap(2.0)
+                .child(nav(
+                    s,
+                    k,
+                    Screen::Clean,
+                    &icons::BROOM,
+                    s.lang.t("Limpeza", "Clean up"),
+                ))
+                .child(nav(
+                    s,
+                    k,
+                    Screen::Explore,
+                    &icons::PIE,
+                    s.lang.t("Explorar", "Explore"),
+                )),
+        )
         .child(spacer())
-        .child(col().w_full().px(10.0).pb(12.0).child(nav(s, k, Screen::Settings, &icons::SLIDERS, s.lang.t("Ajustes", "Settings"))))
+        .child(col().w_full().px(10.0).pb(12.0).child(nav(
+            s,
+            k,
+            Screen::Settings,
+            &icons::SLIDERS,
+            s.lang.t("Ajustes", "Settings"),
+        )))
 }
 
 fn nav(s: &State, k: &Kit, to: Screen, ic: &'static Icon, label: &'static str) -> El {
     let on = s.screen == to;
     let ink = if on { k.c.text_base } else { k.c.text_muted };
-    row().key(format!("nav-{to:?}")).h(36.0).w_full().px(10.0).gap(10.0).center_y().radius(8.0)
-        .role("button").a11y_selected(on).focusable(true).label(label)
-        .fill(if on { k.c.layer_02 } else { k.c.layer_02.alpha(0.0) }).hover(k.c.hover)
+    row()
+        .key(format!("nav-{to:?}"))
+        .h(36.0)
+        .w_full()
+        .px(10.0)
+        .gap(10.0)
+        .center_y()
+        .radius(8.0)
+        .role("button")
+        .a11y_selected(on)
+        .focusable(true)
+        .label(label)
+        .fill(if on {
+            k.c.layer_02
+        } else {
+            k.c.layer_02.alpha(0.0)
+        })
+        .hover(k.c.hover)
         .on_press(move |s: &mut State| s.screen = to)
         .child(icon(ic, 16.0).color(ink))
         .child(text(label).font(theme::strong()).color(ink))
@@ -64,22 +147,50 @@ fn nav(s: &State, k: &Kit, to: Screen, ic: &'static Icon, label: &'static str) -
 
 /// Área rolável com a margem padrão das telas.
 pub fn scroller(k: &Kit, key: &'static str, child: El) -> El {
-    k.scroll_bar(col().key(key).grow(1.0).min_h(0.0).w_full().scroll(rune::ScrollSpec::default()).child(child.px(28.0)))
+    k.scroll_bar(
+        col()
+            .key(key)
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .scroll(rune::ScrollSpec::default())
+            .child(child.px(28.0)),
+    )
 }
 
 /// Tela que entra: sobe 8 pontos e aparece; a que sai só some, mais rápido.
 pub fn page(key: &'static str) -> El {
-    col().key(key).grow(1.0).min_h(0.0).w_full()
-        .transition(Transition::asymmetric(Transition::opacity().combined(Transition::offset(0.0, 8.0)), Transition::opacity())).motion(motion::QUICK)
+    col()
+        .key(key)
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .transition(Transition::asymmetric(
+            Transition::opacity().combined(Transition::offset(0.0, 8.0)),
+            Transition::opacity(),
+        ))
+        .motion(motion::QUICK)
 }
 
 /// Rodapé fixo com as ações da tela.
 pub fn footer(k: &Kit) -> El {
-    row().key("footer").h(64.0).w_full().px(28.0).gap(10.0).center_y().border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+    row()
+        .key("footer")
+        .h(64.0)
+        .w_full()
+        .px(28.0)
+        .gap(10.0)
+        .center_y()
+        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
 }
 
 /// A barra do disco, em escala real. Azul é o espaço que volta.
-pub struct Disk { pub letter: char, pub total: u64, pub free: u64, pub gain: u64 }
+pub struct Disk {
+    pub letter: char,
+    pub total: u64,
+    pub free: u64,
+    pub gain: u64,
+}
 
 pub fn disk(s: &State, k: &Kit, d: &Disk) -> El {
     let l = s.lang;
@@ -87,38 +198,137 @@ pub fn disk(s: &State, k: &Kit, d: &Disk) -> El {
     let used = d.total.saturating_sub(d.free).saturating_sub(gain);
     let share = |b: u64| (b as f64 / d.total.max(1) as f64) as f32;
     let spoken = if l == crate::lang::Lang::Pt {
-        format!("Disco {}: {} em uso, {} a liberar, {} livres", d.letter, l.size(used), l.size(gain), l.size(d.free))
+        format!(
+            "Disco {}: {} em uso, {} a liberar, {} livres",
+            d.letter,
+            l.size(used),
+            l.size(gain),
+            l.size(d.free)
+        )
     } else {
-        format!("Drive {}: {} in use, {} to free, {} free", d.letter, l.size(used), l.size(gain), l.size(d.free))
+        format!(
+            "Drive {}: {} in use, {} to free, {} free",
+            d.letter,
+            l.size(used),
+            l.size(gain),
+            l.size(d.free)
+        )
     };
     let legend = |key: &'static str, c, name: &'static str, bytes: u64, strong: bool| {
-        row().key(key).gap(8.0).center_y()
+        row()
+            .key(key)
+            .gap(8.0)
+            .center_y()
             .child(el().size(8.0, 8.0).radius(2.0).fill(c))
             .child(text(name).font(theme::small()).color(k.c.text_muted))
-            .child(RollingText::new(format!("{key}-n"), l.size(bytes)).value(bytes as f64).font(TextStyle { weight: 600.0, ..theme::num(theme::small()) })
-                .color(if strong { k.c.text_accent } else { k.c.text_base }).build(k))
+            .child(
+                RollingText::new(format!("{key}-n"), l.size(bytes))
+                    .value(bytes as f64)
+                    .font(TextStyle {
+                        weight: 600.0,
+                        ..theme::num(theme::small())
+                    })
+                    .color(if strong {
+                        k.c.text_accent
+                    } else {
+                        k.c.text_base
+                    })
+                    .build(k),
+            )
     };
-    col().key("disk").w_full().gap(12.0)
-        .child(row().key("disk-bar").role("img").label(spoken).w_full().h(16.0).radius(5.0).clip_rounded(5.0).fill(theme::track(k))
-            .child(el().key("used").h_full().w_frac(share(used)).fill(theme::used(k)).motion(motion::SMOOTH))
-            .child(el().key("gain").h_full().w_frac(share(gain)).fill(k.c.bg_accent).motion(motion::SMOOTH)))
-        .child(row().w_full().gap(24.0)
-            .child(legend("lg-used", theme::used(k), l.t("Em uso", "In use"), used, false))
-            .children((gain > 0).then(|| legend("lg-gain", k.c.bg_accent, l.t("A liberar", "To free"), gain, true)))
-            .child(legend("lg-free", theme::track(k), l.t("Livre", "Free"), d.free, false)))
+    col()
+        .key("disk")
+        .w_full()
+        .gap(12.0)
+        .child(
+            row()
+                .key("disk-bar")
+                .role("img")
+                .label(spoken)
+                .w_full()
+                .h(16.0)
+                .radius(5.0)
+                .clip_rounded(5.0)
+                .fill(theme::track(k))
+                .child(
+                    el().key("used")
+                        .h_full()
+                        .w_frac(share(used))
+                        .fill(theme::used(k))
+                        .motion(motion::SMOOTH),
+                )
+                .child(
+                    el().key("gain")
+                        .h_full()
+                        .w_frac(share(gain))
+                        .fill(k.c.bg_accent)
+                        .motion(motion::SMOOTH),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(24.0)
+                .child(legend(
+                    "lg-used",
+                    theme::used(k),
+                    l.t("Em uso", "In use"),
+                    used,
+                    false,
+                ))
+                .children((gain > 0).then(|| {
+                    legend(
+                        "lg-gain",
+                        k.c.bg_accent,
+                        l.t("A liberar", "To free"),
+                        gain,
+                        true,
+                    )
+                }))
+                .child(legend(
+                    "lg-free",
+                    theme::track(k),
+                    l.t("Livre", "Free"),
+                    d.free,
+                    false,
+                )),
+        )
 }
 
 pub fn risk(s: &State, k: &Kit, r: Risk) -> El {
-    Badge::new(s.lang.risk(r)).variant(match r { Risk::Safe => BadgeVariant::Neutral, Risk::Rebuild => BadgeVariant::Warning, Risk::Loss => BadgeVariant::Danger }).build(k)
+    Badge::new(s.lang.risk(r))
+        .variant(match r {
+            Risk::Safe => BadgeVariant::Neutral,
+            Risk::Rebuild => BadgeVariant::Warning,
+            Risk::Loss => BadgeVariant::Danger,
+        })
+        .build(k)
 }
 
-pub fn heading(k: &Kit, t: impl Into<String>) -> El { text(t.into()).role("heading").font(theme::title()).color(k.c.text_base).wrap() }
-pub fn para(k: &Kit, t: impl Into<String>) -> El { text(t.into()).font(theme::body()).color(k.c.text_muted).wrap() }
+pub fn heading(k: &Kit, t: impl Into<String>) -> El {
+    text(t.into())
+        .role("heading")
+        .font(theme::title())
+        .color(k.c.text_base)
+        .wrap()
+}
+pub fn para(k: &Kit, t: impl Into<String>) -> El {
+    text(t.into())
+        .font(theme::body())
+        .color(k.c.text_muted)
+        .wrap()
+}
 
 pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
     match &e.key {
-        rune::Key::Command('r') if s.screen == Screen::Clean && matches!(s.flow, Flow::Pick) => { s.analyze(tx); true }
-        rune::Key::Escape if matches!(s.flow, Flow::Review(_) | Flow::Simulating) && !s.confirm => { s.back(); true }
+        rune::Key::Command('r') if s.screen == Screen::Clean && matches!(s.flow, Flow::Pick) => {
+            s.analyze(tx);
+            true
+        }
+        rune::Key::Escape if matches!(s.flow, Flow::Review(_) | Flow::Simulating) && !s.confirm => {
+            s.back();
+            true
+        }
         _ => false,
     }
 }

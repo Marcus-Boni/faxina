@@ -6,7 +6,9 @@ use faxina_core::{AnalyzeEvent, CleanEvent, Size};
 use rune::prefs::Prefs;
 use rune::{Env, Key, KeyEvent, Runtime};
 
-fn state() -> State { State::new(Prefs::memory(), Lang::Pt) }
+fn state() -> State {
+    State::new(Prefs::memory(), Lang::Pt)
+}
 fn show(scene: fn(&mut State), size: (f32, f32), dark: bool) -> Runtime<State> {
     let mut s = state();
     scene(&mut s);
@@ -23,9 +25,18 @@ fn every_scene_is_accessible_and_fits() {
         for size in [(860.0, 560.0), (1080.0, 740.0)] {
             let rt = show(*scene, size, true);
             bad.extend(rt.a11y_audit().iter().map(|i| format!("{name}: {i:?}")));
-            bad.extend(rt.duplicate_keys().iter().map(|k| format!("{name}: chave repetida {k:?}")));
+            bad.extend(
+                rt.duplicate_keys()
+                    .iter()
+                    .map(|k| format!("{name}: chave repetida {k:?}")),
+            );
             // RollingText relata 4 pontos por dentro, sem efeito na tela.
-            bad.extend(rt.overflow_warnings().iter().map(|w| format!("{name}: {w:?}")).filter(|w| !w.contains("/lg-")));
+            bad.extend(
+                rt.overflow_warnings()
+                    .iter()
+                    .map(|w| format!("{name}: {w:?}"))
+                    .filter(|w| !w.contains("/lg-")),
+            );
         }
     }
     bad.sort();
@@ -37,8 +48,13 @@ fn every_scene_is_accessible_and_fits() {
 fn only_safe_items_start_selected_and_blocked_ones_cannot_be_chosen() {
     let mut s = state();
     scenes::results(&mut s);
-    assert!(s.checked.contains("temp") && !s.checked.contains("p1") && !s.checked.contains("claude"));
-    for id in ["docker", "avd"] { s.toggle(id); assert!(!s.checked.contains(id)); }
+    assert!(
+        s.checked.contains("temp") && !s.checked.contains("p1") && !s.checked.contains("claude")
+    );
+    for id in ["docker", "avd"] {
+        s.toggle(id);
+        assert!(!s.checked.contains(id));
+    }
 }
 
 #[test]
@@ -46,8 +62,14 @@ fn select_all_never_picks_what_loses_data() {
     let mut s = state();
     scenes::results(&mut s);
     s.checked.clear();
-    for g in [faxina_core::Group::System, faxina_core::Group::Ai] { s.toggle_group(g); }
-    assert!(s.checked.contains("temp") && !s.checked.contains("lixeira") && !s.checked.contains("claude"));
+    for g in [faxina_core::Group::System, faxina_core::Group::Ai] {
+        s.toggle_group(g);
+    }
+    assert!(
+        s.checked.contains("temp")
+            && !s.checked.contains("lixeira")
+            && !s.checked.contains("claude")
+    );
 }
 
 #[test]
@@ -95,8 +117,17 @@ fn progress_adds_up_once_per_step() {
     scenes::cleaning(&mut s);
     let Flow::Cleaning(r) = &s.flow else { panic!() };
     let before = r.freed;
-    s.on_clean(CleanEvent::Freed { index: 3, bytes: 500 });
-    s.on_clean(CleanEvent::Finished { index: 3, result: Box::new(faxina_core::StepResult { freed: 700, ..Default::default() }) });
+    s.on_clean(CleanEvent::Freed {
+        index: 3,
+        bytes: 500,
+    });
+    s.on_clean(CleanEvent::Finished {
+        index: 3,
+        result: Box::new(faxina_core::StepResult {
+            freed: 700,
+            ..Default::default()
+        }),
+    });
     let Flow::Cleaning(r) = &s.flow else { panic!() };
     assert_eq!((r.freed, r.current_freed), (before + 700, 0));
 }

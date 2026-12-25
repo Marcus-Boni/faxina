@@ -2,63 +2,44 @@
 
 # Faxina
 
-Limpador de disco para quem programa no Windows. Encontra os caches que as ferramentas de desenvolvimento deixam para trás, mostra o que cada um custa para refazer e apaga só o que você confirmar.
+[![CI](https://github.com/Marcus-Boni/faxina/actions/workflows/ci.yml/badge.svg)](https://github.com/Marcus-Boni/faxina/actions/workflows/ci.yml)
 
-[English](#english)
+A disk cleaner for developers on Windows. It finds the caches your dev tools leave behind, tells you what each one costs to rebuild, and deletes only what you confirm. *Faxina* is Portuguese for a thorough house cleaning.
 
-## O que ele faz
+[Português](README.pt-BR.md)
 
-- **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, navegadores, editores e agentes de código, além de `node_modules` e `target` de projetos parados. Cada item diz o que acontece depois de apagar.
-- **Simulação antes de tudo:** você vê os caminhos e os comandos exatos, na ordem em que vão rodar. Nada é apagado sem passar por ela e por uma confirmação.
-- **Relatório:** compara o espaço livre antes e depois. Arquivo em uso não é apagado, e o relatório mostra qual programa está com ele aberto.
-- **Explorar:** mostra as maiores pastas e arquivos do disco. Conta uma vez só o arquivo que aparece em várias pastas, por isso o número pode ser menor que o do Explorer.
+> **Work in progress.** The interface is ready; the cleanup engine lands next. There is no download yet.
 
-O Faxina só roda quando você abre. Não fica na bandeja nem envia dados para lugar nenhum.
+![Cleanup screen, light theme](docs/cleanup-light.png)
 
-## Segurança
+## What it does
 
-- A exclusão é **permanente**: os arquivos não vão para a Lixeira.
-- Itens que perdem dados (conversas antigas, Lixeira) nunca vêm marcados, e "marcar tudo" não os inclui.
-- Windows, Arquivos de Programas, discos virtuais do Docker e do Android e a loja do pnpm nunca são apagados direto.
-- A permissão de administrador só é pedida na varredura turbo, por um processo separado que lê o índice do disco e fecha.
+- **Clean up:** looks for caches from npm, pnpm, uv, cargo, NuGet, Gradle, browsers, editors and coding agents, plus `node_modules` and `target` in idle projects. Each item says what happens after you delete it.
+- **Preview first:** you see the exact paths and commands, in the order they will run. Nothing is deleted without the preview and a confirmation.
+- **Report:** compares free space before and after. Files in use are kept, and the report names the program holding them.
+- **Explore:** shows the largest folders and files. A file that appears in several folders counts once, so the number can be lower than in File Explorer.
 
-## Compilar
+Faxina runs only while it is open. It does not stay in the tray or send data anywhere.
 
-Precisa do Rust (a versão certa é instalada sozinha pelo `rust-toolchain.toml`) e do Visual Studio Build Tools com C++.
+## Safety
+
+- Deletion is **permanent**: files do not go to the Recycle Bin.
+- Items that lose data, such as old chats or the Recycle Bin, never come selected, and "select all" leaves them out.
+- Windows, Program Files, Docker and Android virtual disks, and the pnpm store are never deleted directly.
+- Administrator permission is requested only for the turbo scan, by a separate process that reads the disk index and exits.
+
+## Build
+
+You need [rustup](https://rustup.rs) and the Visual Studio Build Tools with C++. The right Rust version installs itself.
 
 ```powershell
 cargo build --release
 ```
 
-O programa fica em `target\release\faxina.exe`. A primeira compilação demora, porque a interface vem do código-fonte do Rune.
+The program is `target\release\faxina.exe`. The first build takes a while because the interface toolkit is built from source.
 
-Para ver uma tela com dados de exemplo, sem tocar no disco:
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the code layout and tests, and [SECURITY.md](SECURITY.md) to report a problem privately.
 
-```powershell
-cargo run -- --scene limpeza --theme dark
-```
+## Credits
 
-Testes: `cargo test`.
-
-## Como está organizado
-
-| Pasta | O que tem |
-| --- | --- |
-| `crates/disk` | Leitura do disco, exclusão segura e quem está usando um arquivo |
-| `crates/core` | Lista do que pode ser limpo, simulação, limpeza e relatório |
-| `crates/app` | A interface |
-
-## English
-
-Disk cleaner for developers on Windows. It finds the caches dev tools leave behind, tells you what each one costs to rebuild, and deletes only what you confirm.
-
-- Every cleanup starts with a preview of the exact paths and commands. Deletion is permanent and skips files in use, naming the program that holds them.
-- Items that lose data are never preselected, and "select all" leaves them out.
-- Explore shows the largest folders and files, counting hard-linked files once.
-- Administrator permission is requested only for the turbo scan, by a separate read-only process.
-
-Build with `cargo build --release`. The interface is in Portuguese and English and follows the Windows language.
-
-## Créditos
-
-Interface feita com [Rune](https://github.com/anomalyco/rune). A leitura rápida do NTFS segue ideias do [rsdirstat](https://github.com/rikshot/rsdirstat) (MIT). Licença [MIT](LICENSE).
+Interface built with [Rune](https://github.com/anomalyco/rune). The fast NTFS reader follows ideas from [rsdirstat](https://github.com/rikshot/rsdirstat) (MIT). Licensed under [MIT](LICENSE).

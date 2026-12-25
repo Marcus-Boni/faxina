@@ -1,0 +1,37 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the provenance
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p faxina
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "faxina-$env:GITHUB_REF_NAME-windows-x64"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item target/release/faxina.exe, LICENSE, README.md, README.pt-BR.md $name
+          Compress-Archive $name "$name.zip"
+          "$((Get-FileHash "$name.zip").Hash.ToLower())  $name.zip" | Out-File SHA256SUMS -Encoding ascii
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "*.zip"
+      # Draft: a person reads it before it becomes public.
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME (Get-Item *.zip) SHA256SUMS --draft --verify-tag --title "Faxina $env:GITHUB_REF_NAME" --generate-notes
