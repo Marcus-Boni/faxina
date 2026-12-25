@@ -25,6 +25,7 @@ pub const ALL: &[Scene] = &[
         disks(s);
     }),
     ("simulacao", review),
+    ("simulacao-longa", long_review),
     ("confirmar", confirm),
     ("limpando", cleaning),
     ("relatorio", done),
@@ -326,6 +327,20 @@ pub fn review(s: &mut State) {
     s.toggle("p1");
     s.toggle("claude");
     s.flow = Flow::Review(plan(s));
+}
+/// Dois itens com mais caminhos do que cabem de uma vez.
+pub fn long_review(s: &mut State) {
+    review(s);
+    let Flow::Review(p) = &mut s.flow else { return };
+    p.steps.truncate(2);
+    for step in &mut p.steps {
+        step.lines = (0..250)
+            .map(|n| PlanLine {
+                what: format!(r"C:\Temp\item-{n}"),
+                bytes: Some(n << 20),
+            })
+            .collect();
+    }
 }
 fn confirm(s: &mut State) {
     review(s);

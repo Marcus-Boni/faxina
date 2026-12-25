@@ -186,7 +186,9 @@ impl State {
     }
     /// O que "marcar tudo" alcança: quem perde dados, modelos de IA e dados de sites só entram marcados um a um.
     pub fn in_bulk(i: &Item) -> bool {
-        let by_hand = ["hf-", "browser-sw:"].iter().any(|p| i.id.starts_with(p));
+        let by_hand = ["hf-", "browser-sw:", "editor-biome:"]
+            .iter()
+            .any(|p| i.id.starts_with(p));
         Self::selectable(i) && i.risk != Risk::Loss && !by_hand
     }
     pub fn toggle_group(&mut self, g: Group) {

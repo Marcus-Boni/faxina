@@ -638,16 +638,19 @@ fn visible(
     }
     // O `-x` acima escondeu os `node_modules` que ninguém mandou ignorar: pergunta por eles, sem entrar. Vale a pasta
     // inteira: com `node_modules/*`, uma exceção pode guardar trabalho ali dentro.
+    let inside = |p: &Path| Some(p.strip_prefix(&root).ok()?.to_str()?.replace('\\', "/"));
+    let asked: Vec<String> = unit.modules.iter().filter_map(|p| inside(p)).collect();
+    let mut told = String::new();
+    // Cem por vez: a linha de comando do Windows tem limite.
+    for some in asked.chunks(100) {
+        let mut ask = vec!["check-ignore", "--"];
+        ask.extend(some.iter().map(String::as_str));
+        // Nenhuma ignorada sai como erro.
+        told += &String::from_utf8(run(&ask).unwrap_or_default()).ok()?;
+    }
     unit.modules.retain(|p| {
         let name = p.file_name().and_then(OsStr::to_str);
-        name.is_some_and(is_leftover)
-            || p.strip_prefix(&root)
-                .ok()
-                .and_then(Path::to_str)
-                .is_some_and(|rel| {
-                    let rel = rel.replace('\\', "/");
-                    run(&["check-ignore", "--", &rel]).is_some()
-                })
+        name.is_some_and(is_leftover) || inside(p).is_some_and(|rel| told.lines().any(|t| t == rel))
     });
     for name in real {
         let mut parts = name.split('/').rev();

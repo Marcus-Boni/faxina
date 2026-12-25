@@ -125,7 +125,7 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
                                 s.unfolded.insert(i, shown + 200);
                             })
                             .build(k)
-                            .key("more"),
+                            .key(format!("more-{i}")),
                         )
                     })),
             )
