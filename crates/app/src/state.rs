@@ -232,7 +232,7 @@ impl State {
             .name("faxina-analise".into())
             .spawn(move || {
                 if detect {
-                    cfg.project_roots = vec![]; // PENDENTE: default_project_roots
+                    cfg.project_roots = faxina_core::default_project_roots();
                     let found = cfg.project_roots.clone();
                     h.update(move |s, _| s.detected = found);
                 }

@@ -27,7 +27,9 @@ fn main() {
     // Sem isto o Windows esconde as pastas da nuvem, e apagar nelas apagaria também na nuvem.
     faxina_core::disk::nt::expose_cloud_placeholders();
     // O mesmo executável serve de ajudante elevado: só lê o índice do disco e sai.
-    // PENDENTE: run_helper_if_asked
+    if faxina_core::disk::elevate::run_helper_if_asked() {
+        return;
+    }
     rune::set_app_id(APP_ID);
     if let Err(e) = rune::set_app_icon(include_bytes!("../assets/icon.png")) {
         eprintln!("ícone: {e}");
