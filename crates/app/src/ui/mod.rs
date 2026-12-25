@@ -130,7 +130,8 @@ fn nav(s: &State, k: &Kit, to: Screen, ic: &'static Icon, label: &'static str) -
         .gap(10.0)
         .center_y()
         .radius(8.0)
-        .role("button")
+        // Um botão com "selecionado" fica sem ação no Windows, e o leitor de tela não consegue trocar de tela.
+        .role("tab")
         .a11y_selected(on)
         .focusable(true)
         .label(label)
