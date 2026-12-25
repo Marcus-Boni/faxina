@@ -29,7 +29,7 @@ jobs:
           New-Item -ItemType Directory $name | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/faxina.exe, LICENSE, README.md, README.pt-BR.md $name
           Compress-Archive $name "$name.zip"
-          "$((Get-FileHash "$name.zip").Hash.ToLower())  $name.zip" | Out-File SHA256SUMS -Encoding ascii
+          "$((Get-FileHash "$name.zip").Hash.ToLower())  $name.zip`n" | Out-File SHA256SUMS -Encoding ascii -NoNewline
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: "*.zip"
@@ -37,4 +37,9 @@ jobs:
       - shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME (Get-Item *.zip) SHA256SUMS --draft --verify-tag --title "Faxina $env:GITHUB_REF_NAME" --generate-notes
+        run: |
+          $version = [regex]::Escape($env:GITHUB_REF_NAME.TrimStart("v"))
+          $log = Get-Content CHANGELOG.md -Raw
+          if ($log -notmatch "(?ms)^## \[$version\][^\n]*\n(.*?)(?=^## \[|^\[)") { throw "CHANGELOG.md has no entry for this version" }
+          $Matches[1].Trim() | Out-File notes.md
+          gh release create $env:GITHUB_REF_NAME (Get-Item *.zip) SHA256SUMS --draft --verify-tag --title "Faxina $env:GITHUB_REF_NAME" --notes-file notes.md
