@@ -7,3 +7,4 @@ pub mod nt;
 pub mod remove;
 pub mod tree;
 pub mod walk;
+mod wire;
