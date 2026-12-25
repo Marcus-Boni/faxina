@@ -10,7 +10,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -456,6 +456,19 @@ fn any_reaches_out(dir: &Path, depth: u32, deep: bool, cancel: &AtomicBool) -> b
                 .any(|d| any_reaches_out(d, depth + 1, deep, cancel))
 }
 
+/// Resolve os `..` só no texto, sem abrir nada.
+fn flat(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        if c == Component::ParentDir {
+            out.pop();
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Há um atalho no caminho, fora do trecho que a própria pessoa usa para chegar ao projeto?
 fn through_link(root: &Path, path: &Path) -> bool {
     let mut at = PathBuf::new();
@@ -485,7 +498,7 @@ fn has_link(dir: &Path) -> bool {
 /// sozinho, e o Windows entregaria a identidade da pessoa a quem o escreveu. O que não dá para saber conta como erro.
 fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
     // Como o git lê: sem aspas, com linhas emendadas e barra dos dois jeitos. Arquivo que não existe vale vazio.
-    let text = |p: PathBuf| {
+    let read = |p: PathBuf| {
         match fs::symlink_metadata(&p) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
             Ok(m) if m.is_file() => {}
@@ -495,9 +508,11 @@ fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
         if raw.iter().any(|b| *b < 32 && !b"\t\r\n".contains(b)) {
             return Err(());
         }
-        let text = String::from_utf8_lossy(&raw).replace("\\\r\n", "");
-        let text = text.replace("\\\n", "").replace('"', "");
-        Ok(text.replace('\\', "/"))
+        String::from_utf8(raw).map_err(drop)
+    };
+    let text = |p: PathBuf| {
+        let text = read(p)?.replace("\\\r\n", "").replace("\\\n", "");
+        Ok(text.replace('"', "").replace('\\', "/"))
     };
     let local = |v: &str| {
         let v = v.trim();
@@ -509,32 +524,53 @@ fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
             Ok(v.to_owned())
         }
     };
+    // `.git` e `commondir` guardam um caminho só, e o git usa cada letra dele, até espaço e aspas.
+    let one = |said: &str| {
+        let path = said.trim_end_matches(['\r', '\n']);
+        if path != path.trim() || path.contains(['"', '\r', '\n']) {
+            return Err(());
+        }
+        local(&path.replace('\\', "/"))
+    };
     let mut dir = root.join(".git");
     match fs::symlink_metadata(&dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Ok(m) if m.is_dir() => {}
         _ => {
-            let said = text(dir)?;
-            dir = root.join(local(said.trim().strip_prefix("gitdir:").ok_or(())?)?);
+            let said = read(dir)?;
+            dir = root.join(one(said.strip_prefix("gitdir: ").ok_or(())?)?);
             if through_link(root, &dir) {
                 return Err(());
             }
         }
     }
-    let common = dir.join(local(&text(dir.join("commondir"))?)?);
+    let common = dir.join(one(&read(dir.join("commondir"))?)?);
     if through_link(root, &common) {
         return Err(());
     }
     for d in [&common, &dir] {
         for name in ["config", "config.worktree"] {
             let config = text(d.join(name))?;
-            // Um `include` pode trazer qualquer coisa.
-            if config.to_lowercase().contains("[include") {
+            // Um `include` pode trazer qualquer coisa, e os outros dois apontam para um arquivo em qualquer lugar.
+            let low = config.to_lowercase();
+            if ["[include", "excludesfile", "attributesfile"]
+                .iter()
+                .any(|k| low.contains(k))
+            {
                 return Err(());
             }
             // A linha toda: `[url "//..."]` troca o endereço de outro.
             for line in config.lines() {
                 local(line)?;
+                // O de um submódulo aponta de volta para ele. Para outro lugar, o git leria outra pasta.
+                if let Some((key, value)) = line.split_once('=') {
+                    let key = key.rsplit(']').next().unwrap_or(key).trim();
+                    if key.eq_ignore_ascii_case("worktree")
+                        && flat(&dir.join(value.trim())) != flat(root)
+                    {
+                        return Err(());
+                    }
+                }
             }
         }
     }

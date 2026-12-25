@@ -295,6 +295,8 @@ fn repository_pointing_to_another_computer_is_not_read() {
         "[core] excludesfile = /\\\n/host.invalid/x",
         "[core] excludesfile = :(optional)//host.invalid/x",
         r"[core] excludesfile = \??\UNC\host.invalid\x",
+        "[core] excludesfile = shortcut/x",
+        "[core] worktree = ../../shortcut",
         "[url \"//host.invalid/x/\"]\n insteadOf = zz:",
         "[include]\n path = x",
     ] {
@@ -326,11 +328,26 @@ fn repository_pointing_to_another_computer_is_not_read() {
     fs::create_dir(&away).unwrap();
     fs::rename(&git, away.join("data")).unwrap();
     junction(&lab.at("shortcut"), &away);
-    for (to, offered) in [("away", 1), ("shortcut", 0)] {
-        fs::write(&git, format!("gitdir: ../../{to}/data")).unwrap();
+    for (said, offered) in [
+        ("gitdir: ../../away/data\n", 1),
+        ("gitdir: ../../shortcut/data\n", 0),
+        ("gitdir:  ../../away/data\n", 0), // o git procuraria uma pasta com espaço no nome
+        ("gitdir: ../../away/data \n", 0),
+        ("gitdir: ../../aw\"ay/data\n", 0),
+    ] {
+        fs::write(&git, said).unwrap();
         age(&lab.at("code/app"), 100);
-        assert_eq!(lab.found().len(), offered, "{to}");
+        assert_eq!(lab.found().len(), offered, "{said}");
     }
+    // Submódulo: a configuração aponta de volta para a pasta dele.
+    fs::write(&git, "gitdir: ../../away/data\n").unwrap();
+    let config = away.join("data/config");
+    for (tree, offered) in [("../../code/app", 1), ("../../code", 0)] {
+        fs::write(&config, format!("{clean}\n[core]\n\tworktree = {tree}\n")).unwrap();
+        age(&lab.at("code/app"), 100);
+        assert_eq!(lab.found().len(), offered, "{tree}");
+    }
+    fs::write(&config, &clean).unwrap();
     fs::remove_file(&git).unwrap();
     fs::rename(away.join("data"), &git).unwrap();
     // O git também abre o repositório de uma subpasta. Este é válido: sem a nossa checagem, passaria.
