@@ -10,3 +10,5 @@ updates:
       # Pinned together with the Rust toolchain; update by hand.
       - dependency-name: rune
       - dependency-name: rune-kit
+      # Must match the version Rune uses.
+      - dependency-name: windows-sys

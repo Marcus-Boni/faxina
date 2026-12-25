@@ -6,7 +6,13 @@ Limpador de disco para quem programa no Windows. Encontra os caches que as ferra
 
 [English](README.md)
 
-> **Em desenvolvimento.** A interface está pronta; o motor de limpeza entra em seguida. Ainda não há versão para baixar.
+## Baixar
+
+Baixe o zip em [Releases](https://github.com/Marcus-Boni/faxina/releases), extraia e abra o `faxina.exe`. Não há instalador. O programa não tem assinatura digital, então o Windows pode mostrar um aviso do SmartScreen na primeira vez. Para conferir que o arquivo veio deste repositório:
+
+```powershell
+gh attestation verify faxina-v0.1.0-windows-x64.zip --repo Marcus-Boni/faxina
+```
 
 ![Tela de limpeza no tema escuro](docs/limpeza-dark.png)
 

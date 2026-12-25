@@ -8,7 +8,13 @@ A disk cleaner for developers on Windows. It finds the caches your dev tools lea
 
 [Português](README.pt-BR.md)
 
-> **Work in progress.** The interface is ready; the cleanup engine lands next. There is no download yet.
+## Download
+
+Get the zip from [Releases](https://github.com/Marcus-Boni/faxina/releases), extract it and open `faxina.exe`. There is no installer. The program is not code-signed, so Windows may show a SmartScreen warning the first time. To check that the file came from this repository:
+
+```powershell
+gh attestation verify faxina-v0.1.0-windows-x64.zip --repo Marcus-Boni/faxina
+```
 
 ![Cleanup screen, light theme](docs/cleanup-light.png)
 
