@@ -476,7 +476,8 @@ fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
     };
     let local = |v: &str| {
         let v = v.trim();
-        if v.starts_with("//") {
+        // Em qualquer lugar, não só no começo: o git aceita `:(optional)//...`. Um endereço comum tem só o de `https://`.
+        if v.split("://").any(|part| part.contains("//")) {
             Err(())
         } else {
             Ok(v.to_owned())
@@ -584,7 +585,8 @@ fn visible(
     for list in [&mut unit.modules, &mut unit.targets, &mut unit.caches] {
         list.retain(ignored);
     }
-    // O `-x` acima escondeu os `node_modules` que ninguém mandou ignorar: pergunta por eles, sem entrar.
+    // O `-x` acima escondeu os `node_modules` que ninguém mandou ignorar: pergunta por eles, sem entrar. Vale a pasta
+    // inteira: com `node_modules/*`, uma exceção pode guardar trabalho ali dentro.
     unit.modules.retain(|p| {
         let name = p.file_name().and_then(OsStr::to_str);
         name.is_some_and(is_leftover)
@@ -592,8 +594,8 @@ fn visible(
                 .ok()
                 .and_then(Path::to_str)
                 .is_some_and(|rel| {
-                    let inside = format!("{}/faxina", rel.replace('\\', "/"));
-                    run(&["check-ignore", "--", &inside]).is_some()
+                    let rel = rel.replace('\\', "/");
+                    run(&["check-ignore", "--", &rel]).is_some()
                 })
     });
     for name in real {

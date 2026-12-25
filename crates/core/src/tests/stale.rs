@@ -293,11 +293,18 @@ fn repository_pointing_to_another_computer_is_not_read() {
         r"[core] excludesfile = //host.invalid/x",
         r#"[core] excludesfile = "\\\\host.invalid\\x""#,
         "[core] excludesfile = /\\\n/host.invalid/x",
+        "[core] excludesfile = :(optional)//host.invalid/x",
         "[include]\n path = x",
     ] {
         fs::write(&config, format!("{clean}\n{evil}\n")).unwrap();
         assert!(lab.found().is_empty(), "{evil}");
     }
+    fs::write(
+        &config,
+        format!("{clean}\n[remote \"o\"]\n url = https://host.invalid/a.git\n"),
+    )
+    .unwrap();
+    assert_eq!(lab.found().len(), 1);
     fs::write(&config, &clean).unwrap();
     let alternates = lab.put(
         "code/app/.git/objects/info/alternates",
@@ -322,7 +329,12 @@ fn repository_pointing_to_another_computer_is_not_read() {
 fn dependencies_nobody_ignored_stay() {
     let lab = Lab::new();
     lab.stale_project("code/app");
-    for (rule, offered) in [("node_modules/*", 1), ("target", 0)] {
+    let rules = [
+        ("node_modules/", 1),
+        ("target", 0),
+        ("node_modules/*\n!node_modules/mine", 0),
+    ];
+    for (rule, offered) in rules {
         lab.put("code/app/.gitignore", rule);
         lab.git("code/app", &["commit", "-qam", rule]);
         age(&lab.at("code/app"), 100);
