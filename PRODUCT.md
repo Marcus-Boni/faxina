@@ -1,0 +1,20 @@
+# Product
+
+## Users
+Desenvolvedores no Windows 11 cujo SSD enche de cache toda semana: Node, Python, Rust, Docker, Android, VS Code e agentes de IA. Chegam com pressa, com o disco no vermelho, e hoje resolvem copiando comandos à mão.
+
+## Purpose
+Mostrar em segundos o que ocupa o disco e devolver espaço sem quebrar nada. Sucesso: abrir, entender, limpar e fechar em menos de dois minutos, sabendo exatamente o que foi apagado.
+
+## Principles
+- **Nada some sem ser mostrado antes.** Sempre: simulação, confirmação, limpeza, relatório.
+- **O tamanho é o tamanho de verdade.** Espaço físico no disco; hard link conta uma vez. Estimativa é chamada de estimativa.
+- **Cada item diz o que você perde.** "Será baixado de novo" é diferente de "o histórico de conversas some".
+- **Na dúvida, não apaga.** A lista do que nunca pode ser apagado vale no momento da exclusão, não só na tela.
+- **Nada em segundo plano.** Sem serviço, sem telemetria, sem rede.
+
+## Constraints
+Nativo (Rust + Rune), sem administrador por padrão, claro e escuro, português e inglês, teclado e leitor de tela.
+
+## Fora da primeira versão
+Aviso automático de pouco espaço, compactação do disco virtual do Docker, instalador, página de apresentação.

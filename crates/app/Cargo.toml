@@ -1,0 +1,10 @@
+[package]
+name = "faxina"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+faxina-core.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
