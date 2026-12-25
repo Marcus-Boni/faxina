@@ -172,7 +172,8 @@ impl Entry {
         let mut by = running_in(open, place);
         // Um serviço roda em outra conta e não conta onde está; a pasta sabe quem a tem aberta.
         if by.is_empty() && self.workplace.is_some() {
-            by = who_holds(&[place.into()]);
+            let near = path.parent().unwrap_or(place);
+            by = who_holds(&[place.into(), near.into()]);
         }
         by
     }

@@ -17,9 +17,14 @@ pub(crate) fn is_cloud(name: &str) -> bool {
         "my drive",
         "meu drive",
         "icloud",
+        "iclouddrive",
     ];
+    // "OneDrive - Empresa", "Dropbox (Pessoal)"; mas não um projeto chamado "dropbox-clone".
     let name = name.to_lowercase();
-    known.iter().any(|k| name.starts_with(k))
+    known
+        .iter()
+        .filter_map(|k| name.strip_prefix(k))
+        .any(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
 /// Caminhos reais, já resolvidos.
@@ -86,6 +91,9 @@ impl Guard {
                 .ok_or(io::ErrorKind::InvalidInput)?
                 .canonicalize()?,
         };
+        if root.iter().any(|n| is_cloud(&n.to_string_lossy())) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         // Um projeto pode morar em Documentos; nada mais dali pode ser tocado.
         let lifted = |p: &&PathBuf| e.project.is_none() || !root.starts_with(p);
         let protected = self

@@ -294,6 +294,8 @@ fn repository_pointing_to_another_computer_is_not_read() {
         r#"[core] excludesfile = "\\\\host.invalid\\x""#,
         "[core] excludesfile = /\\\n/host.invalid/x",
         "[core] excludesfile = :(optional)//host.invalid/x",
+        r"[core] excludesfile = \??\UNC\host.invalid\x",
+        "[url \"//host.invalid/x/\"]\n insteadOf = zz:",
         "[include]\n path = x",
     ] {
         fs::write(&config, format!("{clean}\n{evil}\n")).unwrap();
@@ -322,6 +324,22 @@ fn repository_pointing_to_another_computer_is_not_read() {
     let clean = fs::read_to_string(&nested).unwrap();
     fs::write(&nested, format!("{clean}\n[include]\n path = x\n")).unwrap();
     assert!(lab.found().is_empty());
+}
+
+/// Apagar na pasta que a nuvem espelha apagaria também lá.
+#[test]
+fn projects_inside_a_cloud_folder_stay() {
+    let lab = Lab::new();
+    let guard = Guard::new(&lab.env);
+    for (dir, offered) in [
+        ("code/Dropbox (Eu)/app", false),
+        ("code/dropbox-clone", true),
+    ] {
+        lab.stale_project(dir);
+        let mut e = lab.found().pop().unwrap();
+        assert_eq!(guard.admit(&mut e), offered, "{dir}");
+        fs::remove_dir_all(lab.at(dir)).unwrap();
+    }
 }
 
 /// Sem `.gitignore`, pode haver ali algo que a pessoa ainda vai commitar.

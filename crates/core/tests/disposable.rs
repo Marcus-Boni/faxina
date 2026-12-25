@@ -86,7 +86,7 @@ fn cleanup() {
         put(p.join("package.json"), 2);
         put(p.join("package-lock.json"), 2);
         put(p.join("src/index.js"), 100);
-        put(p.join("node_modules/x/index.js"), 3 << 20);
+        put(p.join("node_modules/x/index.js"), 12 << 20);
     }
     age(&idle);
     let cmd = |line: &str| {

@@ -476,8 +476,9 @@ fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
     };
     let local = |v: &str| {
         let v = v.trim();
-        // Em qualquer lugar, não só no começo: o git aceita `:(optional)//...`. Um endereço comum tem só o de `https://`.
-        if v.split("://").any(|part| part.contains("//")) {
+        // Em qualquer lugar, não só no começo: o git aceita `:(optional)//...`, e o Windows, `\??\UNC\...`. Um endereço
+        // comum tem só o de `https://`.
+        if v.contains("??") || v.split("://").any(|part| part.contains("//")) {
             Err(())
         } else {
             Ok(v.to_owned())
@@ -500,9 +501,26 @@ fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
             if config.to_lowercase().contains("[include") {
                 return Err(());
             }
-            for value in config.lines().flat_map(|l| l.split('=').skip(1)) {
-                local(value)?;
+            // A linha toda: `[url "//..."]` troca o endereço de outro.
+            for line in config.lines() {
+                local(line)?;
             }
+        }
+    }
+    // Um atalho em `HEAD`, `objects` ou `info/exclude` levaria o git para qualquer lugar.
+    for d in [&dir, &common, &common.join("info"), &common.join("objects")] {
+        let linked = |e: io::Result<fs::DirEntry>| {
+            e.and_then(|e| e.file_type())
+                .map_or(true, |t| t.is_symlink())
+        };
+        match fs::read_dir(d) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Ok(mut all) => {
+                if all.any(linked) {
+                    return Err(());
+                }
+            }
+            Err(_) => return Err(()),
         }
     }
     // Objetos emprestados de outro repositório, que pode emprestar de um terceiro.

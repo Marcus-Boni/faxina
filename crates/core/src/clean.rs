@@ -243,7 +243,8 @@ pub(crate) fn delete(
         && let Err(err) = target.set_aside(cancel)
     {
         drop(target); // senão nós mesmos apareceríamos entre quem segura
-        if cancel.load(Relaxed) {
+        // Se o nome não voltou, a pessoa precisa saber onde a pasta ficou, mesmo tendo cancelado.
+        if cancel.load(Relaxed) && exists(path) {
             return;
         }
         return skip(r, path, failed(&err), who_holds(&sample(path)));

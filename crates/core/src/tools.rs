@@ -29,6 +29,7 @@ const VARS: &[(&str, &str)] = &[
     ("HF_HUB_DISABLE_UPDATE_CHECK", "1"),
     // Um clone parcial buscaria sozinho o que falta, pelo programa que a configuração dele escolher.
     ("GIT_ALLOW_PROTOCOL", "none"),
+    ("GIT_NO_LAZY_FETCH", "1"),
     // O cmd.exe que abre os .cmd não pode preferir um programa plantado na pasta atual.
     ("NoDefaultCurrentDirectoryInExePath", "1"),
 ];

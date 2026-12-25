@@ -244,7 +244,6 @@ pub(crate) fn simulate_in(env: &Env, cfg: &Config, items: &[Item], cancel: &Canc
                         continue;
                     };
                     e.measure(&env.measured, cancel);
-                    e.spare_running(&open);
                     out.lock().unwrap().push(e);
                 }
             });
@@ -256,7 +255,11 @@ pub(crate) fn simulate_in(env: &Env, cfg: &Config, items: &[Item], cancel: &Canc
             estimate: 0,
         };
     }
-    let entries = out.into_inner().unwrap();
+    let mut entries = out.into_inner().unwrap();
+    // Só agora: durante a leitura, o nosso próprio git apareceria usando a pasta do projeto.
+    for e in &mut entries {
+        e.spare_running(&open);
+    }
     cleaning::remember(&entries);
     plan(entries)
 }
