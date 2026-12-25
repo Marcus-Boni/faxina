@@ -443,17 +443,17 @@ fn sees(names: &[String], root: &Path, dir: &Path) -> bool {
 }
 
 /// O git também abre os repositórios que encontra nas subpastas. Fundo demais ou cancelado conta como sim.
-fn any_reaches_out(dir: &Path, depth: u32, cancel: &AtomicBool) -> bool {
+/// `node_modules` só é percorrido com `deep`: fora disso o git não entra lá, e é onde está quase tudo.
+fn any_reaches_out(dir: &Path, depth: u32, deep: bool, cancel: &AtomicBool) -> bool {
+    let named = |d: &Path, n: &str| d.file_name().is_some_and(|x| x.eq_ignore_ascii_case(n));
     depth > 100
         || cancel.load(Relaxed)
         || git_dir(dir).is_err()
-        || subdirs(dir)
-            .iter()
-            .filter(|d| {
-                !d.file_name()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(".git"))
-            })
-            .any(|d| any_reaches_out(d, depth + 1, cancel))
+        || (deep || !named(dir, "node_modules"))
+            && subdirs(dir)
+                .iter()
+                .filter(|d| !named(d, ".git"))
+                .any(|d| any_reaches_out(d, depth + 1, deep, cancel))
 }
 
 /// A pasta de dados do repositório, se houver um aqui. `Err` = ele pode levar a outro computador: o git abriria o caminho
@@ -523,7 +523,7 @@ fn visible(
     let root = unit.root.clone();
     // Sem estes, o git ignora o `.git` daqui e procura outro nas pastas de cima, ou trata a própria pasta como um.
     let here = git_dir(&root).ok()??;
-    if any_reaches_out(&root, 0, cancel) || !here.join("HEAD").is_file() {
+    if !here.join("HEAD").is_file() {
         return None;
     }
     let ceiling = ("GIT_CEILING_DIRECTORIES", root.parent()?.to_path_buf());
@@ -536,13 +536,32 @@ fn visible(
             "core.fsmonitor=false",
             "-c",
             "safe.bareRepository=explicit",
+            "-c",
+            "core.ignorecase=true",
+            "-c",
+            "core.quotePath=false",
             "-C",
         ]);
         a.push(root.to_str()?.into());
         a.extend(rest.iter().map(|s| s.to_string()));
         tools::run(env, &git, &a, Some(&ceiling), tools::QUERY, cancel).ok()
     };
-    let listed = run(&["ls-files", "-co", "--exclude-standard", "-z"])?;
+    // Só o índice, sem abrir pasta nenhuma. Com arquivo commitado em `node_modules`, o git entra ali.
+    let known = String::from_utf8(run(&["ls-files", "-z"])?).ok()?;
+    let deep = known
+        .split(['\0', '/'])
+        .any(|n| n.eq_ignore_ascii_case("node_modules"));
+    if any_reaches_out(&root, 0, deep, cancel) {
+        return None;
+    }
+    let listed = run(&[
+        "ls-files",
+        "-co",
+        "--exclude-standard",
+        "-x",
+        "node_modules",
+        "-z",
+    ])?;
     // Repositório sem nenhum commit falha aqui: valem só os arquivos.
     if let Some(said) = run(&["rev-list", "-1", "--timestamp", "HEAD"]) {
         let said = String::from_utf8(said).ok()?;
@@ -565,6 +584,18 @@ fn visible(
     for list in [&mut unit.modules, &mut unit.targets, &mut unit.caches] {
         list.retain(ignored);
     }
+    // O `-x` acima escondeu os `node_modules` que ninguém mandou ignorar: pergunta por eles, sem entrar.
+    unit.modules.retain(|p| {
+        let name = p.file_name().and_then(OsStr::to_str);
+        name.is_some_and(is_leftover)
+            || p.strip_prefix(&root)
+                .ok()
+                .and_then(Path::to_str)
+                .is_some_and(|rel| {
+                    let inside = format!("{}/faxina", rel.replace('\\', "/"));
+                    run(&["check-ignore", "--", &inside]).is_some()
+                })
+    });
     for name in real {
         let mut parts = name.split('/').rev();
         if parts.next().is_none_or(noisy_file) || parts.any(|d| noisy_dir(d) || d == "node_modules")

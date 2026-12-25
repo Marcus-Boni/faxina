@@ -306,10 +306,28 @@ fn repository_pointing_to_another_computer_is_not_read() {
     assert!(lab.found().is_empty());
     fs::remove_file(alternates).unwrap();
     assert_eq!(lab.found().len(), 1);
-    // O git também abre o repositório de uma subpasta, até dentro de node_modules.
-    let nested = lab.put("code/app/node_modules/a/b/.git", "gitdir: //host.invalid/x");
+    // O git também abre o repositório de uma subpasta. Este é válido: sem a nossa checagem, passaria.
+    lab.put("code/app/vendor/a/x", "");
+    lab.git("code/app/vendor/a", &["init", "-q"]);
+    age(&lab.at("code/app"), 100);
+    assert_eq!(lab.found().len(), 1);
+    let nested = lab.at("code/app/vendor/a/.git/config");
+    let clean = fs::read_to_string(&nested).unwrap();
+    fs::write(&nested, format!("{clean}\n[include]\n path = x\n")).unwrap();
     assert!(lab.found().is_empty());
-    fs::remove_file(nested).unwrap();
+}
+
+/// Sem `.gitignore`, pode haver ali algo que a pessoa ainda vai commitar.
+#[test]
+fn dependencies_nobody_ignored_stay() {
+    let lab = Lab::new();
+    lab.stale_project("code/app");
+    for (rule, offered) in [("node_modules/*", 1), ("target", 0)] {
+        lab.put("code/app/.gitignore", rule);
+        lab.git("code/app", &["commit", "-qam", rule]);
+        age(&lab.at("code/app"), 100);
+        assert_eq!(lab.found().len(), offered, "{rule}");
+    }
 }
 
 #[test]

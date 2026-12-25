@@ -378,8 +378,10 @@ mod tests {
     fn administrators_may_ask_who_we_are() {
         // Uma conta comum não traz a permissão; a de quem é administrador já traz, e então não há o que fazer.
         let before = own_dacl().unwrap();
-        let aces = before.split_inclusive(')');
+        let at = before.find('(').unwrap_or(before.len());
+        let aces = before[at..].split_inclusive(')');
         let common: String = aces.filter(|a| !a.ends_with(";;;BA)")).collect();
+        let common = format!("{}{common}", &before[..at]);
         set_own_dacl(&common).unwrap();
         assert!(!own_dacl().unwrap().contains(";;;BA)"));
         let_administrators_identify_us().unwrap();

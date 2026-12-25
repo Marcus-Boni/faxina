@@ -3,7 +3,7 @@
 use faxina_core::disk::{elevate, tree, walk};
 use faxina_core::*;
 use std::collections::BTreeMap;
-use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -73,7 +73,8 @@ fn age(path: &Path) {
         .custom_flags(BACKUP_SEMANTICS)
         .open(path)
         .unwrap();
-    f.set_modified(SystemTime::now() - Duration::from_secs(100 * 86_400))
+    let t = SystemTime::now() - Duration::from_secs(100 * 86_400);
+    f.set_times(fs::FileTimes::new().set_modified(t).set_created(t))
         .unwrap();
 }
 
@@ -92,7 +93,8 @@ fn cleanup() {
         let ok = Command::new("cmd").args(["/c", line]).status().unwrap();
         assert!(ok.success(), "{line}");
     };
-    cmd("npm cache add typescript@5.9.2");
+    // A máquina do GitHub muda a pasta do npm num arquivo de configuração; aqui vale a de costume.
+    cmd(r"set NPM_CONFIG_CACHE=%LOCALAPPDATA%\npm-cache&& npm cache add typescript@5.9.2");
     cmd("pip download --no-deps -d %RUNNER_TEMP%\\pip numpy");
 
     let cfg = Config {
