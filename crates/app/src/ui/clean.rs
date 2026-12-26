@@ -112,8 +112,8 @@ fn lost_settings(s: &State, k: &Kit) -> El {
     let l = s.lang;
     let what = if s.unread_settings {
         l.t(
-            "Não deu para abrir os ajustes guardados: outro programa pode estar com o arquivo. Feche e abra o Faxina para tentar de novo. Até lá, nada vem marcado, só entram projetos parados há 365 dias e as listas de Ajustes não são gravadas.",
-            "Your saved settings could not be opened: another program may be holding the file. Close and open Faxina to try again. Until then, nothing comes selected, only projects idle for 365 days are offered and the lists in Settings are not saved.",
+            r"Não deu para abrir os ajustes guardados: outro programa pode estar com o arquivo. Sem saber quais pastas você protegeu, o Faxina não limpa nada nem guarda mudanças em listas e grupos. Feche e abra o Faxina para tentar de novo. Se isto se repetir, mude o nome de prefs.json, em %APPDATA%\dev.faxina.app, e os ajustes recomeçam do zero.",
+            r"Your saved settings could not be opened: another program may be holding the file. Without knowing which folders you protected, Faxina will not clean anything or save changes to lists and groups. Close and open Faxina to try again. If this keeps happening, rename prefs.json, in %APPDATA%\dev.faxina.app, and the settings start over.",
         )
     } else {
         l.t(
@@ -316,7 +316,7 @@ fn presets(s: &State, k: &Kit) -> El {
     // A seta do teclado só anda: trocar a seleção inteira pede Enter ou espaço.
     .no_focus_follows()
     .segment_key(0, "preset-0")
-    .aria_disabled(busy)
+    .aria_disabled(busy || !matches!(s.flow, Flow::Pick))
     .on_pick(|s: &mut State, i, _tx| s.choose(Preset::ALL[i]));
     let last = s.memory.last();
     if !busy && s.preset(Preset::Quick).is_empty() {

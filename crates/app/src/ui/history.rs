@@ -126,8 +126,8 @@ pub fn view(s: &State, k: &Kit) -> El {
         )
     } else {
         l.t(
-            "Aparece quando uma análise feita em outro dia encontrar algo 100 MB maior. A comparação recomeça quando você muda as pastas protegidas e a cada versão nova.",
-            "Shows up when an analysis on another day finds something 100 MB larger. The comparison starts over when you change the protected folders and with each new version.",
+            "Aparece quando uma análise feita em outro dia encontrar algo 100 MB maior. A comparação recomeça a cada versão nova e quando você muda as pastas protegidas; a dos projetos, também quando muda um prazo.",
+            "Shows up when an analysis on another day finds something 100 MB larger. The comparison starts over with each new version and when you change the protected folders; for projects, also when you change a limit.",
         )
     };
     let grown = section(

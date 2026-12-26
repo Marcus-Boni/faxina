@@ -15,7 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ### Fixed
 
-- If the saved settings cannot be read, Faxina says so, selects nothing and offers only projects idle for a year, until you check them or the file opens again. Before, it went on as if no folder were protected.
+- If the saved settings cannot be read, Faxina says so, selects nothing and offers only projects idle for a year, until you confirm that you checked them. If the file cannot even be opened, it does not clean. Before, it went on as if no folder were protected.
 - Changing a setting no longer selects again a safe item you had left out.
 
 ## [0.4.0] - 2026-12-26

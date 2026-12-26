@@ -264,13 +264,18 @@ fn note(what: &'static str, color: rune::Color) -> El {
 }
 
 fn not_saved(s: &State, k: &Kit) -> El {
-    note(
+    let what = if s.unread_settings {
+        s.lang.t(
+            "Esta lista não foi gravada: os ajustes guardados não abriram. Feche e abra o Faxina.",
+            "This list was not saved: your saved settings could not be opened. Close and open Faxina.",
+        )
+    } else {
         s.lang.t(
             "Não deu para gravar esta lista. Ela vale até você fechar o Faxina.",
             "This list could not be saved. It works until you close Faxina.",
-        ),
-        k.c.danger.fg,
-    )
+        )
+    };
+    note(what, k.c.danger.fg)
 }
 
 /// O prazo de uma linha de "Prazo por pasta".

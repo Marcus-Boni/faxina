@@ -1004,21 +1004,18 @@ fn unreadable_settings_offer_less_until_checked() {
         assert!(!open().lost_settings, "{text}");
         assert_eq!(open().limits.len(), 1);
     }
-    // Refazer só uma das listas não conta que a outra também se perdeu.
-    let redo: [fn(&mut State, &mut rune::Tx); 2] = [
-        |s, tx| s.set_protected(vec![r"C:\meu".into()], tx),
-        |s, tx| s.set_limits(vec![(r"C:\meu".into(), 90)], tx),
-    ];
-    for one in redo {
-        std::fs::write(&file, "{ quebrado").unwrap();
-        let mut rt = Runtime::new(open(), view, (1080.0, 740.0), Env::new(true, 1.0));
-        rt.update(one);
-        assert!(open().lost_settings);
-    }
+    // Refazer as listas não é confirmar: falta conferir o resto, e o aviso continua na próxima abertura.
+    std::fs::write(&file, "{ quebrado").unwrap();
+    let mut rt = Runtime::new(open(), view, (1080.0, 740.0), Env::new(true, 1.0));
+    rt.update(|s, tx| s.set_protected(vec![r"C:\meu".into()], tx));
+    assert!(open().lost_settings);
+    rt.update(|s, tx| s.set_limits(vec![(r"C:\meu".into(), 90)], tx));
+    assert!(open().lost_settings);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Um arquivo que outro programa segura pode estar bom: o Faxina oferece menos e não grava uma lista por cima da antiga.
+/// Um arquivo que outro programa segura pode estar bom: o Faxina não limpa sem saber o que era protegido, nem grava
+/// uma lista por cima da antiga.
 #[test]
 fn settings_held_by_another_program_are_never_written_over() {
     use std::os::windows::fs::OpenOptionsExt;
@@ -1041,6 +1038,14 @@ fn settings_held_by_another_program_are_never_written_over() {
     rt.update(|s, tx| s.set_roots(vec![r"C:\outra".into()], tx));
     rt.update(|s, tx| s.detect_roots(tx));
     assert!(rt.state.unsaved && rt.state.unsaved_limits);
+    rt.state.screen = crate::state::Screen::Settings;
+    rt.frame(1.0);
+    let shown = format!("{:?}", rt.elements());
+    assert!(shown.contains("os ajustes guardados não abriram"));
+    assert!(!shown.contains("Ela vale até você fechar"));
+    scenes::results(&mut rt.state);
+    rt.state.toggle("temp");
+    assert!(rt.state.chosen().count() == 1 && !rt.state.can_simulate());
     // A posição da janela é gravada em toda saída, sem tocar no resto.
     rt.state.save("janela", &1u32);
     let s = State::new(Prefs::at(&file), Lang::Pt);
@@ -1227,13 +1232,46 @@ fn another_limit_never_selects_again_what_was_left_out() {
     assert!(has(&rt, "temp") && has(&rt, "p2"));
 }
 
+/// "Tentar de novo" guarda só o que faltou. Mudar um ajuste ali não pode trazer de volta escolhas de antes da limpeza.
+#[test]
+fn a_setting_changed_while_trying_again_starts_a_new_list() {
+    let mut rt = show(scenes::results, (1080.0, 740.0), true);
+    let temp = rt.state.items.iter().find(|i| i.id == "temp").unwrap();
+    let temp = Box::new(temp.clone());
+    rt.state.toggle("temp");
+    rt.state.toggle("temp");
+    rt.update(|s, tx| s.finish(Default::default(), tx));
+    (rt.state.partial, rt.state.again) = (true, true);
+    rt.state.flow = Flow::Pick;
+    rt.state.checked.insert("temp".into());
+    rt.update(|s, tx| s.set_days(60, tx));
+    rt.state.forget(true);
+    assert!(rt.state.checked.is_empty());
+    rt.state.on_analyze(AnalyzeEvent::Item(temp));
+    assert!(rt.state.checked.contains("temp"));
+}
+
 #[test]
 fn a_ready_choice_with_nothing_to_select_says_why() {
     let mut rt = show(scenes::results, (1080.0, 740.0), true);
     let why = "Nada na lista pode ser marcado assim agora.";
     let said = |rt: &Runtime<State>| format!("{:?}", rt.elements()).contains(why);
     assert!(!said(&rt));
-    rt.state.items.iter_mut().for_each(|i| i.preselect = false);
+    // Enquanto simula, escolher não faz nada: o controle não pode parecer ativo.
+    let off = |rt: &Runtime<State>| {
+        let mut all = rt.elements().into_iter();
+        all.find(|e| e.key.as_deref() == Some("preset-0"))
+            .unwrap()
+            .disabled
+    };
+    assert!(!off(&rt));
+    rt.update(|s, _| s.flow = Flow::Simulating);
+    rt.frame(1.0);
+    assert!(off(&rt) && !said(&rt));
+    rt.update(|s, _| {
+        s.flow = Flow::Pick;
+        s.items.iter_mut().for_each(|i| i.preselect = false);
+    });
     rt.frame(1.0);
     assert!(said(&rt));
 }
@@ -1516,11 +1554,11 @@ fn a_sliver_of_loose_files_stays_inside_the_map() {
 }
 
 #[test]
-fn the_map_says_when_every_folder_is_small() {
+fn folders_too_small_to_draw_become_one_block() {
     let mut rt = show(|_| {}, (1080.0, 740.0), true);
     rt.update(|s, _| mapped(s, &[1 << 20; 3000], 0));
     rt.frame(1.0);
-    assert_eq!(spoken(&rt, "m-rest"), "3.000 pastas pequenas, 2,9 GB");
+    assert_eq!(spoken(&rt, "m-rest"), "3.000 pastas, 2,9 GB");
 }
 
 /// Uma subpasta vazia sai com a pasta, mas "até 0 B dá para limpar" não diz nada.

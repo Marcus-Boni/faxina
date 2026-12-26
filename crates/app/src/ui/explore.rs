@@ -579,11 +579,7 @@ fn block(s: &State, k: &Kit, t: &Tree, b: &Block, m: &Map) -> El {
             1 => l.t("Mais 1 pasta", "1 more folder").into(),
             // Nenhuma tem tamanho para um bloco seu.
             n if m.shown == 0 => {
-                format!(
-                    "{} {}",
-                    l.count(n as u64),
-                    l.t("pastas pequenas", "small folders")
-                )
+                format!("{} {}", l.count(n as u64), l.t("pastas", "folders"))
             }
             n if l == Lang::Pt => format!("Mais {} pastas", l.count(n as u64)),
             n => format!("{} more folders", l.count(n as u64)),

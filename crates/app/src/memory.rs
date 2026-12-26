@@ -16,6 +16,8 @@ type Cleaned = BTreeMap<String, (String, String, u64, u32, String)>;
 type Last = Option<(String, Vec<String>)>;
 
 const KEY: &str = "memoria";
+/// Como começam os nomes dos itens de projeto.
+const PROJECTS: [&str; 4] = ["node_modules:", "venv:", "target:", "build-cache:"];
 /// Variação menor que isto é o dia a dia de um cache, não notícia.
 const NOTABLE: u64 = 100 << 20;
 
@@ -114,14 +116,20 @@ impl Memory {
     // ---- o que cresceu ----
 
     /// Começa uma análise. Outra pasta protegida ou outra versão mudam o que cada item mede sem que nada tenha
-    /// crescido: a comparação recomeça. O prazo só decide quais projetos aparecem.
+    /// crescido: a comparação recomeça. O prazo só muda o que entra na conta de cada projeto.
     pub fn measuring(&mut self, cfg: &Config) {
-        let mut h = DefaultHasher::new();
-        cfg.protected.hash(&mut h);
-        let mark = format!("{} {:x}", env!("CARGO_PKG_VERSION"), h.finish());
+        fn sum(v: impl Hash) -> u64 {
+            let mut h = DefaultHasher::new();
+            v.hash(&mut h);
+            h.finish()
+        }
+        let all = format!("{} {:x} ", env!("CARGO_PKG_VERSION"), sum(&cfg.protected));
+        let mark = format!("{all}{:x}", sum((cfg.stale_days, &cfg.limits)));
         if self.mark != mark {
+            let same = self.mark.starts_with(&all);
+            let project = |id: &str| PROJECTS.iter().any(|p| id.starts_with(p));
+            self.sizes.retain(|id, _| same && !project(id));
             self.mark = mark;
-            self.sizes.clear();
         }
     }
 
@@ -406,11 +414,18 @@ mod tests {
         cfg.project_roots.push("C:/dev".into());
         m.measuring(&cfg);
         assert!(m.said(900).is_some());
-        // Nem o prazo: ele só decide quais projetos aparecem.
-        cfg.stale_days = 15;
-        cfg.limits.push(("C:/testes".into(), 15));
-        m.measuring(&cfg);
-        assert!(m.said(900).is_some());
+        // O prazo decide que partes de um projeto entram na conta, e só delas.
+        let changes: [fn(&mut Config); 2] = [
+            |c| c.stale_days = 15,
+            |c| c.limits.push(("C:/testes".into(), 15)),
+        ];
+        for change in changes {
+            let line = m.sizes["a"].clone();
+            m.sizes.insert("node_modules:C:/dev/app".into(), line);
+            change(&mut cfg);
+            m.measuring(&cfg);
+            assert!(m.said(900).is_some() && m.sizes.len() == 1);
+        }
         // Com uma parte que não abriu hoje, não há o que comparar.
         let mut half = exact(900);
         half[0].unread = true;

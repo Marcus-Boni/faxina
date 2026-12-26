@@ -205,7 +205,7 @@ pub struct State {
 }
 
 /// Tudo o que o Faxina grava nas preferências.
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 11] = [
     "tema",
     "idioma",
     "dias",
@@ -216,6 +216,7 @@ const KEYS: [&str; 10] = [
     "protegidas",
     "prazos",
     "ocultos",
+    "conferido",
 ];
 
 impl State {
@@ -242,7 +243,7 @@ impl State {
         let unread_settings = there("json") && !KEYS.iter().any(|key| prefs.contains(key));
         let [a, b] = ["protegidas", "prazos"].map(|key| prefs.contains(key));
         let lost_settings = unread_settings
-            || !(a && b) && there("json.bad")
+            || !prefs.contains("conferido") && there("json.bad")
             || a && protected.is_none()
             || b && limits.is_none();
         let limits = limits.unwrap_or_default().into_iter();
@@ -551,9 +552,12 @@ impl State {
 
     // ---- simular e limpar ----
 
-    /// Basta um marcado com tamanho: o resto fica de fora e a simulação diz quantos.
+    /// Basta um marcado com tamanho: o resto fica de fora e a simulação diz quantos. Sem ler os ajustes não há como
+    /// saber o que era protegido, e o Faxina só mostra a lista.
     pub fn can_simulate(&self) -> bool {
-        matches!(self.flow, Flow::Pick) && self.chosen().count() > self.measuring()
+        matches!(self.flow, Flow::Pick)
+            && !self.unread_settings
+            && self.chosen().count() > self.measuring()
     }
     pub fn simulate(&mut self) {
         if !self.can_simulate() {
@@ -1192,11 +1196,12 @@ impl State {
             .collect();
         self.set_limits(limits, tx);
     }
-    /// A pessoa conferiu os ajustes: grava as duas listas como estão, para o aviso não voltar, e refaz a análise.
+    /// A pessoa conferiu os ajustes: grava que conferiu, com as duas listas como estão, e refaz a análise.
     pub fn settings_checked(&mut self, tx: &mut Tx) {
         self.lost_settings = false;
         self.set_limits(self.limits.clone(), tx);
         self.set_protected(self.protected.clone(), tx);
+        self.save("conferido", &true);
     }
     /// Refaz a lista com o ajuste novo, sem derrubar uma limpeza ou relatório na tela. A simulação aberta cai: apagar
     /// pelo ajuste antigo levaria um projeto que a pessoa acabou de proteger.
@@ -1204,8 +1209,8 @@ impl State {
         self.stale = true;
         self.discard();
         // Se a lista inteira vai ser refeita, o que a pessoa já escolheu continua escolhido. Depois de uma limpeza não
-        // há escolha para guardar: a lista começa de novo.
-        self.keep = self.partial && !matches!(self.flow, Flow::Done(_));
+        // há escolha para guardar, nem com a nova tentativa aberta: a lista começa de novo.
+        self.keep = self.partial && !self.again && !matches!(self.flow, Flow::Done(_));
         if matches!(self.flow, Flow::Pick) {
             self.catch_up(tx);
         }
