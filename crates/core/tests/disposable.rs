@@ -168,8 +168,9 @@ fn cleanup() {
         "Service Worker/CacheStorage/x/a",
     ];
     let caches = ["Cache/Cache_Data/a", "Code Cache/js/a", "GPUCache/a"];
+    // Menos de 10 MB nem aparece na lista.
     for f in mine.iter().chain(&caches) {
-        put(app.join(f), 1 << 20);
+        put(app.join(f), 4 << 20);
     }
 
     let cfg = Config {
@@ -215,6 +216,7 @@ fn cleanup() {
     assert!(!idle.join("node_modules").exists());
     assert!(idle.join("src/index.js").exists());
     assert!(busy.join("node_modules/x/index.js").exists());
+    assert!(report.steps.iter().any(|s| s.id.starts_with("app-cache:")));
     assert!(mine.iter().all(|f| app.join(f).exists()));
     assert!(!caches.iter().any(|f| app.join(f).exists()));
     for id in ["npm", "pip"] {
