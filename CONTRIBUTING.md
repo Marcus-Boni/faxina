@@ -33,4 +33,4 @@ The scenes are listed in `crates/app/src/scenes.rs`.
 - `crates/core`: the catalog, preview, cleanup and report.
 - `crates/app`: the interface. Colors and spacing follow `DESIGN.md`; every text exists in Portuguese and English.
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org). Add user-visible changes to `CHANGELOG.md`.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org). Add user-visible changes to `CHANGELOG.md`. After changing dependencies, run `python scripts/notices.py`.

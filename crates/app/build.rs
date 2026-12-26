@@ -5,6 +5,12 @@ fn main() {
     let mut r = winresource::WindowsResource::new();
     r.set_icon("assets/icon.ico")
         .set("ProductName", "Faxina")
-        .set("FileDescription", "Faxina");
+        .set("FileDescription", "Faxina")
+        .set("CompanyName", "Marcus Boni")
+        .set(
+            "LegalCopyright",
+            "Copyright (c) 2026 Marcus Boni. MIT License.",
+        )
+        .set("OriginalFilename", "faxina.exe");
     r.compile().expect("recursos do executável");
 }
