@@ -7,7 +7,7 @@ permissions:
 jobs:
   install:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,9 +28,24 @@ jobs:
           Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:ProgramData\Microsoft\Windows\Start Menu" -Recurse -Filter *faxina* | ForEach-Object FullName
           "--- desinstalar em Aplicativos"
           Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -like '*axina*' | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, PSPath
-          $p = Start-Process faxina -PassThru; Start-Sleep 8; $p.Refresh()
-          "aberto: $(-not $p.HasExited) janela: '$($p.MainWindowTitle)' codigo: $($p.ExitCode)"
-          if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }
+          $real = (Get-Item $cmd.Source).Target
+          "--- marca de baixado da internet"
+          foreach ($f in $cmd.Source, $real) { "$f"; Get-Content -LiteralPath $f -Stream Zone.Identifier -ErrorAction SilentlyContinue }
+          function Look($name) {
+            Start-Sleep 8
+            $q = @(Get-Process faxina -ErrorAction SilentlyContinue)
+            "${name}: processos=$($q.Count) janela='$($q.MainWindowTitle)' caminho=$($q.Path)"
+            Get-Process | Where-Object MainWindowTitle | ForEach-Object { "  janela aberta: $($_.ProcessName) '$($_.MainWindowTitle)'" }
+            $q | ForEach-Object { $_.Kill(); $null = $_.WaitForExit(5000) }
+          }
+          & faxina
+          Look 'digitando faxina no PowerShell'
+          cmd /c "faxina"
+          Look 'digitando faxina no cmd'
+          $j = Start-Job { Start-Process faxina }
+          Look 'pelo Explorer (ShellExecute)'
+          "  terminou: $($j.State)"
+          Stop-Job $j -ErrorAction SilentlyContinue
           winget list --id MarcusBoni.Faxina --accept-source-agreements --disable-interactivity
           winget uninstall --manifest winget-test --silent --disable-interactivity
           "uninstall: $LASTEXITCODE"
