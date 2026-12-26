@@ -151,16 +151,24 @@ impl Guard {
     }
 }
 
-/// O que não existe não precisa de proteção; o que existe e não abre fica protegido pelo nome.
-fn finals(paths: &[PathBuf]) -> Vec<PathBuf> {
+/// O que não existe não precisa de proteção; o que existe e não abre fica protegido pelo nome. Num disco que não
+/// responde (leitor vazio, BitLocker trancado) nada pode ser apagado, e o erro dele barraria a exclusão nos outros.
+pub(crate) fn finals(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths
         .iter()
         .filter_map(|p| match p.canonicalize() {
             Ok(real) => Some(real),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) if e.kind() == io::ErrorKind::NotFound || silent(p) => None,
             Err(_) => Some(format!(r"\\?\{}", p.display()).into()),
         })
         .collect()
+}
+
+/// O disco inteiro não responde. Sem permissão na raiz é outra coisa: o disco está lá.
+fn silent(p: &Path) -> bool {
+    let root = p.ancestors().last().unwrap_or(p);
+    root.canonicalize()
+        .is_err_and(|e| e.kind() != io::ErrorKind::PermissionDenied)
 }
 
 /// `.faxina-<16 hex>`: pasta que uma limpeza interrompida deixou para trás, já fora de uso.

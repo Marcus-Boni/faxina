@@ -22,7 +22,7 @@ fn show(scene: fn(&mut State), size: (f32, f32), dark: bool) -> Runtime<State> {
 fn every_scene_is_accessible_and_fits() {
     let mut bad = vec![];
     for (name, scene) in scenes::ALL {
-        for size in [(860.0, 560.0), (1080.0, 740.0)] {
+        for size in [(860.0, 480.0), (1080.0, 660.0)] {
             let rt = show(*scene, size, true);
             bad.extend(rt.a11y_audit().iter().map(|i| format!("{name}: {i:?}")));
             bad.extend(
@@ -63,10 +63,9 @@ fn select_all_never_picks_what_loses_data() {
     scenes::results(&mut s);
     s.checked.clear();
     let mut model = s.items.iter().find(|i| i.id == "temp").unwrap().clone();
-    for id in ["hf-model:x", "editor-biome:x"] {
-        model.id = id.into();
-        s.items.push(model.clone());
-    }
+    model.id = "model".into();
+    model.by_hand = true;
+    s.items.push(model);
     for g in [faxina_core::Group::System, faxina_core::Group::Ai] {
         s.toggle_group(g);
     }
@@ -74,8 +73,7 @@ fn select_all_never_picks_what_loses_data() {
         s.checked.contains("temp")
             && !s.checked.contains("lixeira")
             && !s.checked.contains("claude")
-            && !s.checked.contains("hf-model:x")
-            && !s.checked.contains("editor-biome:x")
+            && !s.checked.contains("model")
     );
 }
 
@@ -107,8 +105,8 @@ fn docker_space_is_not_promised_to_windows() {
 #[test]
 fn deleting_needs_the_confirmation_and_escape_backs_out() {
     let mut rt = show(scenes::review, (1080.0, 740.0), true);
-    rt.state.clean(); // sem confirmar não faz nada
-    assert!(matches!(rt.state.flow, Flow::Review(_)));
+    // Nunca `clean()` aqui: é `approved` que decide se há o que limpar.
+    assert!(rt.state.approved().is_none() && matches!(rt.state.flow, Flow::Review(_)));
     rt.click("delete");
     rt.frame(1.0 / 60.0);
     assert!(rt.state.confirm);
@@ -116,6 +114,76 @@ fn deleting_needs_the_confirmation_and_escape_backs_out() {
     rt.key(KeyEvent::from(Key::Escape));
     rt.frame(1.0 / 60.0);
     assert!(!rt.state.confirm && matches!(rt.state.flow, Flow::Review(_)));
+    // A confirmação vale uma vez, e só para a simulação que está na tela.
+    rt.state.confirm = true;
+    assert!(rt.state.approved().is_some());
+    assert!(rt.state.approved().is_none());
+    rt.state.confirm = true;
+    assert!(rt.state.approved().is_none() && !rt.state.confirm);
+}
+
+#[test]
+fn closing_waits_for_the_cleanup_to_stop() {
+    let mut s = state();
+    scenes::review(&mut s);
+    assert!(s.can_close());
+    scenes::cleaning(&mut s);
+    assert!(!s.can_close() && s.close_when_done);
+    let Flow::Cleaning(r) = &s.flow else { panic!() };
+    assert!(r.stopping);
+}
+
+#[test]
+fn space_freed_on_one_disk_is_not_credited_to_another() {
+    let mut s = state();
+    scenes::two_disks(&mut s);
+    let Flow::Cleaning(r) = &mut s.flow else {
+        panic!()
+    };
+    let project = r.steps.iter().position(|x| x.disk == Some('D')).unwrap();
+    let c = r.on('C');
+    // Vale o que a simulação garantiu, não o tamanho da pasta.
+    r.steps[project].gain = 900;
+    assert_eq!(r.on('D'), (0, 900));
+    r.results[project] = Some(faxina_core::StepResult {
+        freed: 700,
+        ..Default::default()
+    });
+    assert_eq!((r.on('D'), r.on('C')), ((700, 0), c));
+}
+
+/// A linha não sai de baixo do cursor; a ordem por tamanho vem no fim, se ninguém escolheu nada ainda.
+#[test]
+fn rows_stay_put_while_measuring() {
+    let order = |s: &State| s.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+    for touched in [false, true] {
+        let mut s = state();
+        scenes::results(&mut s);
+        let before = order(&s);
+        if touched {
+            s.toggle("temp");
+        }
+        let mut npm = s.items.iter().find(|i| i.id == "npm").unwrap().clone();
+        npm.size = Size::Exact(1 << 40);
+        s.on_analyze(AnalyzeEvent::Item(Box::new(npm)));
+        assert_eq!(order(&s), before);
+        s.on_analyzed();
+        assert_eq!(order(&s) == before, touched);
+    }
+}
+
+#[test]
+fn what_is_measured_can_be_simulated_before_the_rest() {
+    let mut s = state();
+    scenes::results(&mut s);
+    for i in &mut s.items {
+        if i.id != "temp" {
+            i.size = Size::Measuring;
+        }
+    }
+    assert!(s.measuring() > 0 && s.can_simulate());
+    s.toggle("temp");
+    assert!(!s.can_simulate());
 }
 
 /// Ninguém confirma um caminho que não pôde ver.

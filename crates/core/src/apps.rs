@@ -79,6 +79,7 @@ pub(crate) fn editors(env: &Env) -> Vec<Entry> {
                 ),
             )
             .delete(spaces.iter().map(|s| s.join("biomejs.biome")))
+            .by_hand()
             .close(&[&exe]),
         );
         out.push(
@@ -181,6 +182,7 @@ pub(crate) fn browsers(env: &Env) -> Vec<Entry> {
                 ),
             )
             .delete(profiles.iter().map(|p| p.join(r"Service Worker\CacheStorage")))
+            .by_hand()
             .close(&[exe]),
         );
     }

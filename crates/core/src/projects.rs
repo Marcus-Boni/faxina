@@ -67,6 +67,8 @@ pub(crate) struct Unit {
     modules: Vec<PathBuf>,
     targets: Vec<PathBuf>,
     caches: Vec<PathBuf>,
+    /// `.next` e `.turbo`: não saem inteiros, mas a data deles conta que o projeto está em uso.
+    signs: Vec<PathBuf>,
     /// Repositórios dentro deste, que também usam as dependências dele.
     nested: Vec<PathBuf>,
 }
@@ -122,6 +124,7 @@ fn visit(
         modules: vec![],
         targets: vec![],
         caches: vec![],
+        signs: vec![],
         nested: vec![],
     });
     if own.is_some()
@@ -139,12 +142,14 @@ fn visit(
         if let Some(u) = &mut unit {
             match name {
                 "node_modules" if npm && locked => u.modules.push(sub.clone()),
-                ".turbo" if npm => u.caches.push(sub.clone()),
-                // Em volta do cache está a versão pronta, que o `next start` serve.
-                ".next" if npm => u.caches.extend(subdirs(&sub).into_iter().filter(|p| {
-                    let n = p.file_name().and_then(OsStr::to_str).unwrap_or_default();
-                    n == "cache" || is_leftover(n)
-                })),
+                // Em volta do cache está a versão pronta, que o `next start` serve, e a configuração do Turborepo.
+                ".next" | ".turbo" if npm => {
+                    u.caches.extend(subdirs(&sub).into_iter().filter(|p| {
+                        let n = p.file_name().and_then(OsStr::to_str).unwrap_or_default();
+                        n == "cache" || is_leftover(n)
+                    }));
+                    u.signs.push(sub.clone());
+                }
                 "target" if cargo => u.targets.extend(rust_target(&sub)),
                 // Sobra de uma limpeza que parou no meio, já renomeada e fora de uso.
                 _ if (npm || cargo) && is_leftover(name) => u.modules.push(sub.clone()),
@@ -408,15 +413,10 @@ fn last_touched(
     };
     let modules = unit.modules.iter().filter(|p| !leftover(p));
     let targets = unit.targets.iter().filter(|p| !leftover(p));
-    let caches = unit.caches.iter().filter(|p| !leftover(p)).map(|p| {
-        // Do `.next\cache` interessa o `.next` inteiro.
-        let next = p.parent().filter(|_| p.ends_with("cache"));
-        built(next.unwrap_or(p), 1)
-    });
     modules
         .map(|p| built(p, 0))
         .chain(targets.map(|p| built(p, 2)))
-        .chain(caches)
+        .chain(unit.signs.iter().map(|p| built(p, 1)))
         .fold(newest, Option::max)
 }
 

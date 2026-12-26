@@ -1,5 +1,5 @@
 //! Simulação, confirmação, limpeza e relatório.
-use super::{Disk, disk, footer, heading, para, risk, scroller};
+use super::{disks, footer, heading, para, risk, scroller};
 use crate::icons;
 use crate::lang::Lang;
 use crate::state::{Run, State};
@@ -21,7 +21,6 @@ fn page(k: &Kit, key: &'static str, head: El, body: El, foot: El) -> El {
 pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
     let l = s.lang;
     let total = l.size(plan.estimate);
-    let v = s.volumes.first();
     let head = col()
         .gap(18.0)
         .child(
@@ -39,20 +38,34 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
                     } else {
                         format!("Check what will happen, in order. Estimated gain: up to {total}.")
                     },
-                )),
+                ))
+                .children((s.left_out > 0).then(|| {
+                    para(
+                        k,
+                        match (l, s.left_out) {
+                            (Lang::Pt, 1) => {
+                                "1 item ainda estava sendo medido e ficou de fora.".into()
+                            }
+                            (Lang::Pt, n) => {
+                                format!("{n} itens ainda estavam sendo medidos e ficaram de fora.")
+                            }
+                            (_, 1) => "1 item was still being measured and was left out.".into(),
+                            (_, n) => {
+                                format!("{n} items were still being measured and were left out.")
+                            }
+                        },
+                    )
+                })),
         )
-        .children(v.map(|v| {
-            disk(
-                s,
-                k,
-                &Disk {
-                    letter: v.letter,
-                    total: v.total,
-                    free: v.free,
-                    gain: s.gain_on(v.letter),
-                },
-            )
-        }));
+        .child(disks(
+            s,
+            k,
+            plan.steps.iter().filter_map(|p| p.item.disk),
+            |v| {
+                let here = plan.steps.iter().filter(|p| p.item.disk == Some(v.letter));
+                (v.free, here.map(|p| p.gain).sum())
+            },
+        ));
     let body = col().children(plan.steps.iter().enumerate().map(|(i, p)| {
         let shown = s.unfolded.get(&i).copied().unwrap_or(8);
         let more = p.lines.len().saturating_sub(shown);
@@ -265,19 +278,11 @@ pub fn cleaning(s: &State, r: &Run, k: &Kit) -> El {
                     .font(theme::num(theme::body())),
                 ),
         )
-        .children(s.volumes.first().map(|v| {
-            disk(
-                s,
-                k,
-                &Disk {
-                    letter: v.letter,
-                    total: v.total,
-                    free: r.free_before + freed,
-                    gain: r.estimate.saturating_sub(freed),
-                },
-            )
+        .child(disks(s, k, r.steps.iter().filter_map(|x| x.disk), |v| {
+            let (freed, left) = r.on(v.letter);
+            (v.free + freed, left)
         }));
-    let body = col().children(r.steps.iter().enumerate().map(|(i, (name, est))| {
+    let body = col().children(r.steps.iter().enumerate().map(|(i, step)| {
         let done = r.results[i].as_ref();
         let mark = match done {
             Some(x) => state_icon(l, k, x),
@@ -290,7 +295,7 @@ pub fn cleaning(s: &State, r: &Run, k: &Kit) -> El {
             if i == r.current {
                 r.current_freed
             } else {
-                *est
+                step.bytes
             },
             |x| x.freed,
         );
@@ -323,7 +328,7 @@ pub fn cleaning(s: &State, r: &Run, k: &Kit) -> El {
                         ),
                     )
                     .child(
-                        text(l.text(name).to_owned())
+                        text(l.text(&step.name).to_owned())
                             .font(theme::body())
                             .color(ink)
                             .truncate()
@@ -377,8 +382,12 @@ fn state_icon(l: Lang, k: &Kit, r: &StepResult) -> El {
 
 pub fn done(s: &State, r: &Report, k: &Kit) -> El {
     let l = s.lang;
-    // O número que vale é o do disco, medido antes e depois; outros programas também escrevem nele.
-    let back = r.free_after.saturating_sub(r.free_before);
+    // O número que vale é o dos discos, medidos antes e depois; outros programas também escrevem neles.
+    let back = r
+        .disks
+        .iter()
+        .map(|d| d.after.saturating_sub(d.before))
+        .sum();
     let title = if r.cancelled {
         l.t("Limpeza interrompida", "Cleanup stopped").to_owned()
     } else if l == Lang::Pt {
@@ -386,19 +395,18 @@ pub fn done(s: &State, r: &Report, k: &Kit) -> El {
     } else {
         format!("{} back", l.size(back))
     };
-    let sub = if l == Lang::Pt {
-        format!(
-            "O disco tinha {} livres e agora tem {}.",
-            l.size(r.free_before),
-            l.size(r.free_after)
-        )
-    } else {
-        format!(
-            "The disk had {} free and now has {}.",
-            l.size(r.free_before),
-            l.size(r.free_after)
-        )
-    };
+    let sub: Vec<_> = r
+        .disks
+        .iter()
+        .map(|d| {
+            let (at, before, after) = (d.letter, l.size(d.before), l.size(d.after));
+            if l == Lang::Pt {
+                format!("O disco {at}: tinha {before} livres e agora tem {after}.")
+            } else {
+                format!("Drive {at}: had {before} free and now has {after}.")
+            }
+        })
+        .collect();
     let head = col()
         .gap(18.0)
         .child(
@@ -406,19 +414,10 @@ pub fn done(s: &State, r: &Report, k: &Kit) -> El {
                 .w_full()
                 .gap(4.0)
                 .child(heading(k, title))
-                .child(para(k, sub)),
+                .child(para(k, sub.join(" "))),
         )
-        .children(s.volumes.first().map(|v| {
-            disk(
-                s,
-                k,
-                &Disk {
-                    letter: v.letter,
-                    total: v.total,
-                    free: v.free,
-                    gain: 0,
-                },
-            )
+        .child(disks(s, k, r.disks.iter().map(|d| d.letter), |v| {
+            (v.free, 0)
         }));
     let body = col().children(r.steps.iter().enumerate().map(|(i, x)| result(s, k, i, x)));
     let foot = footer(k).child(spacer()).child(

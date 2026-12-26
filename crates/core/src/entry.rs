@@ -6,7 +6,7 @@ use crate::model::*;
 use faxina_disk::lock::{Program, running_in, who_holds};
 use faxina_disk::tree::Measure;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -70,6 +70,8 @@ impl Entry {
             blocked: None,
             preselect: false,
             idle_days: None,
+            by_hand: false,
+            disk: None,
         };
         Self {
             item,
@@ -137,6 +139,10 @@ impl Entry {
         self.closed = exes.iter().map(|e| e.to_string()).collect();
         self
     }
+    pub fn by_hand(mut self) -> Self {
+        self.item.by_hand = true;
+        self
+    }
     pub fn meter(mut self, m: Meter) -> Self {
         self.meter = m;
         self
@@ -157,8 +163,16 @@ impl Entry {
             paths.clone_from(&self.what);
         }
     }
-    /// Programas abertos e marcação inicial.
+    /// Programas abertos, marcação inicial e o disco que ganha o espaço.
     pub fn settle(&mut self, env: &Env) {
+        // O caminho real: `C:\dev` pode ser um atalho para outro disco.
+        let place = self.watch.first().or(self.what.first());
+        let place = place.unwrap_or(&env.home);
+        self.item.disk = match self.item.action {
+            Action::RecycleBin { drive } => Some(drive),
+            _ if self.item.group == Group::Containers => None,
+            _ => place.canonicalize().ok().and_then(|p| letter(&p)),
+        };
         self.item.close_first = env.open_now(&self.closed);
         self.item.preselect = self.item.risk == Risk::Safe
             && self.item.blocked.is_none()
@@ -253,11 +267,24 @@ impl Entry {
     /// O que volta ao disco logo depois deste passo, sem contar o que depende de outro.
     pub fn sure(&self) -> u64 {
         match self.meter {
+            // Este passo nem vai rodar.
+            _ if self.item.blocked.is_some() || !self.item.close_first.is_empty() => 0,
             // Fica dentro do disco virtual do Docker.
             _ if self.item.group == Group::Containers => 0,
             Meter::Links => self.parts.iter().filter_map(|m| m.reclaimable).sum(),
             _ => self.item.size.bytes(),
         }
+    }
+}
+
+/// `C` de `C:\...` ou de `\\?\C:\...`; pasta de rede não tem.
+pub(crate) fn letter(p: &Path) -> Option<char> {
+    match p.components().next()? {
+        Component::Prefix(x) => match x.kind() {
+            Prefix::Disk(c) | Prefix::VerbatimDisk(c) => Some(c.to_ascii_uppercase() as char),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

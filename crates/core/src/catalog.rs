@@ -1,4 +1,5 @@
 //! O catálogo: cada coisa que pode ser limpa, onde fica e o que a pessoa perde.
+use crate::engine::volumes;
 use crate::entry::{Entry, Meter};
 use crate::env::Env;
 use crate::guard::Guard;
@@ -113,11 +114,23 @@ fn system(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
         )
         .close(&["Spotify.exe"]),
     );
-    let trash = trash().0;
-    if trash >= measure::MIN {
+    let drive = env.vars.get("SYSTEMDRIVE").map_or("C:", |s| s.as_str());
+    for v in volumes() {
+        let trash = trash(v.letter).0;
+        if trash < measure::MIN {
+            continue;
+        }
+        let name = if drive.starts_with(v.letter) {
+            Text::new("Lixeira", "Recycle Bin")
+        } else {
+            Text {
+                pt: format!("Lixeira do disco {}:", v.letter).into(),
+                en: format!("Recycle Bin of drive {}:", v.letter).into(),
+            }
+        };
         let mut e = Entry::new(
-            "recycle-bin",
-            Text::new("Lixeira", "Recycle Bin"),
+            format!("recycle-bin:{}", v.letter),
+            name,
             Group::System,
             Risk::Loss,
             Text::new(
@@ -126,11 +139,10 @@ fn system(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
             ),
         )
         .meter(Meter::Fixed(Size::Exact(trash)));
-        e.item.action = Action::RecycleBin;
+        e.item.action = Action::RecycleBin { drive: v.letter };
         e.item.logical = trash;
         out.push(e);
     }
-    let drive = env.vars.get("SYSTEMDRIVE").map_or("C:", |s| s.as_str());
     out.extend(guide(
         "hibernation",
         Text::new("Hibernação do Windows", "Windows hibernation"),
@@ -176,20 +188,25 @@ pub(crate) fn guide(
     (e.item.logical >= measure::MIN).then_some(e)
 }
 
-/// Bytes e itens na Lixeira, somando todos os discos.
-pub(crate) fn trash() -> (u64, i64) {
+/// Bytes e itens na Lixeira de um disco.
+pub(crate) fn trash(drive: char) -> (u64, i64) {
     use windows_sys::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
     let mut i = SHQUERYRBINFO {
         cbSize: size_of::<SHQUERYRBINFO>() as u32,
         ..Default::default()
     };
-    // SAFETY: nulo = todos os discos; a estrutura declara o próprio tamanho.
-    let ok = unsafe { SHQueryRecycleBinW(std::ptr::null(), &mut i) } >= 0;
+    let root = root(drive);
+    // SAFETY: o texto termina em zero; a estrutura declara o próprio tamanho.
+    let ok = unsafe { SHQueryRecycleBinW(root.as_ptr(), &mut i) } >= 0;
     if ok {
         (i.i64Size.max(0) as u64, i.i64NumItems)
     } else {
         (0, 0)
     }
+}
+
+pub(crate) fn root(drive: char) -> Vec<u16> {
+    measure::wide(Path::new(&format!(r"{drive}:\")))
 }
 
 /// Filhos diretos da pasta temporária em que ninguém mexe há um dia. O que parece projeto vai em outro item,

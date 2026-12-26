@@ -72,6 +72,7 @@ fn command_that_was_never_simulated_is_refused() {
     };
     let plan = Plan {
         steps: vec![PlanStep {
+            gain: 0,
             item,
             lines: vec![],
             warning: None,
@@ -81,13 +82,39 @@ fn command_that_was_never_simulated_is_refused() {
     assert!(lab.clean(plan).steps[0].error.is_some() && cache.exists());
 }
 
+/// Quem limpa um projeto em D: precisa ver o espaço de D:, não o do disco do Windows.
+#[test]
+fn every_disk_in_the_plan_is_measured() {
+    let lab = Lab::new();
+    lab.stale_project("code/app");
+    let here = crate::entry::letter(&lab.base).unwrap();
+    let mut plan = lab.simulate(&[lab.found()[0].item.clone()]);
+    assert_eq!(plan.steps[0].item.disk, Some(here));
+    let mut other = plan.steps[0].clone();
+    other.item.disk = Some('Q');
+    plan.steps.push(other);
+    let r = lab.clean(plan);
+    let disks: Vec<_> = r.disks.iter().map(|d| d.letter).collect();
+    assert_eq!(disks, [here, 'Q']);
+    assert!(r.disks[0].before > 0 && r.disks[0].after > 0);
+}
+
+#[test]
+fn letters() {
+    let of = |p: &str| crate::entry::letter(Path::new(p));
+    assert_eq!((of(r"c:\a"), of(r"\\?\D:\a")), (Some('C'), Some('D')));
+    assert_eq!((of(r"\\server\share\a"), of("a")), (None, None));
+}
+
 /// Nunca passa por `clean`: a Lixeira é a de verdade.
 #[test]
 fn recycle_bin_must_be_as_it_was_shown() {
-    let shown = [(Action::RecycleBin, (100, 2))];
-    assert!(clean::was_shown(&shown, &Action::RecycleBin, (100, 2)));
-    assert!(!clean::was_shown(&shown, &Action::RecycleBin, (150, 3)));
-    assert!(!clean::was_shown(&[], &Action::RecycleBin, (100, 2)));
+    let bin = |drive| Action::RecycleBin { drive };
+    let shown = [(bin('C'), (100, 2))];
+    assert!(clean::was_shown(&shown, &bin('C'), (100, 2)));
+    assert!(!clean::was_shown(&shown, &bin('C'), (150, 3)));
+    assert!(!clean::was_shown(&shown, &bin('D'), (100, 2)));
+    assert!(!clean::was_shown(&[], &bin('C'), (100, 2)));
 }
 
 /// O espaço livre do disco muda por causa de outros programas; vale o que saiu da pasta.
@@ -201,12 +228,21 @@ fn simulation_reuses_what_the_analysis_measured() {
 fn recycle_bin_as_shown_is_accepted() {
     let lab = Lab::new();
     let mut found = lab.group(Group::System);
-    found.retain(|e| e.item.action == Action::RecycleBin);
+    found.retain(|e| matches!(e.item.action, Action::RecycleBin { .. }));
     for e in &mut found {
         e.measure(&lab.env.measured, &AtomicBool::new(false));
     }
     clean::remember(&found);
     let asked = clean::ASKED.lock().unwrap();
-    let ok = clean::was_shown(&asked, &Action::RecycleBin, catalog::trash());
-    assert_eq!(ok, !found.is_empty());
+    for e in &found {
+        let Action::RecycleBin { drive } = e.item.action else {
+            unreachable!()
+        };
+        assert_eq!(e.item.disk, Some(drive));
+        assert!(clean::was_shown(
+            &asked,
+            &e.item.action,
+            catalog::trash(drive)
+        ));
+    }
 }

@@ -44,6 +44,7 @@ pub fn view(s: &State, k: &Kit) -> El {
             s,
             k,
             &Disk {
+                named: false,
                 letter: v.letter,
                 total: v.total,
                 free: v.free,
@@ -336,7 +337,7 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
     let mut lines: Vec<String> = match &it.action {
         Action::Delete { paths } => paths.iter().map(|p| shown(p)).collect(),
         Action::Command { exe, args } => vec![command(exe, args)],
-        Action::RecycleBin => vec![],
+        Action::RecycleBin { .. } => vec![],
         Action::Guide(_) => vec![],
     };
     let more = lines.len().saturating_sub(6);
@@ -369,18 +370,22 @@ pub fn command(exe: &std::path::Path, args: &[String]) -> String {
 fn bar(s: &State, k: &Kit) -> El {
     let l = s.lang;
     let n = s.chosen().count();
-    let measuring = s.chosen().any(|i| i.size == Size::Measuring);
+    let measuring = s.measuring();
     let simulating = matches!(s.flow, Flow::Simulating);
     let summary = if n == 0 {
         l.t("Marque o que quer limpar", "Select what to clean")
             .to_owned()
     } else {
-        format!(
+        let mut t = format!(
             "{} · {} {}",
             l.items(n),
             l.t("até", "up to"),
             l.size(s.chosen_bytes())
-        )
+        );
+        if measuring > 0 {
+            t += &format!(" · {} {measuring}", l.t("falta medir", "still measuring"));
+        }
+        t
     };
     footer(k)
         .child(
@@ -409,7 +414,7 @@ fn bar(s: &State, k: &Kit) -> El {
             })
             .skin(theme::primary(k))
             .control_size(ControlSize::ExtraLarge)
-            .disabled(n == 0 || measuring || simulating)
+            .disabled(!s.can_simulate())
             .on_press(|s: &mut State| s.simulate())
             .build(k)
             .key("simulate"),

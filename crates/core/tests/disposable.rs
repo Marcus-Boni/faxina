@@ -139,7 +139,9 @@ fn cleanup() {
             s.id, s.freed, s.skipped_total
         );
     }
-    println!("livre: {} -> {}", report.free_before, report.free_after);
+    for d in &report.disks {
+        println!("{}: livre {} -> {}", d.letter, d.before, d.after);
+    }
 
     assert!(!idle.join("node_modules").exists());
     assert!(idle.join("src/index.js").exists());

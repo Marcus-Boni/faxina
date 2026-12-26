@@ -270,7 +270,7 @@ fn rank(i: &Item) -> u32 {
         Action::Delete { .. } => 0,
         Action::Command { .. } if i.id.starts_with("pnpm:") => 2,
         Action::Command { .. } => 1,
-        Action::RecycleBin | Action::Guide(_) => 3,
+        Action::RecycleBin { .. } | Action::Guide(_) => 3,
     }
 }
 
@@ -299,14 +299,12 @@ pub(crate) fn plan(mut entries: Vec<Entry>) -> Plan {
         }
         had == 0 || !e.what.is_empty()
     });
-    let estimate = entries
-        .iter()
-        .filter(|e| e.item.blocked.is_none() && e.item.close_first.is_empty())
-        .map(Entry::sure)
-        .sum();
     let prunes_pnpm = entries.iter().any(|e| e.item.id.starts_with("pnpm:"));
-    let steps = entries.into_iter().map(|e| step(e, prunes_pnpm)).collect();
-    Plan { steps, estimate }
+    let steps: Vec<_> = entries.into_iter().map(|e| step(e, prunes_pnpm)).collect();
+    Plan {
+        estimate: steps.iter().map(|s| s.gain).sum(),
+        steps,
+    }
 }
 
 fn step(e: Entry, prunes_pnpm: bool) -> PlanStep {
@@ -336,8 +334,8 @@ fn step(e: Entry, prunes_pnpm: bool) -> PlanStep {
             bytes: None,
         }))
         .collect(),
-        Action::RecycleBin => vec![PlanLine {
-            what: "$Recycle.Bin".into(),
+        Action::RecycleBin { drive } => vec![PlanLine {
+            what: format!(r"{drive}:\$Recycle.Bin"),
             bytes: Some(e.item.size.bytes()),
         }],
         Action::Guide(_) => vec![],
@@ -368,6 +366,7 @@ fn step(e: Entry, prunes_pnpm: bool) -> PlanStep {
         None
     };
     PlanStep {
+        gain: e.sure(),
         item: e.item,
         lines,
         warning,

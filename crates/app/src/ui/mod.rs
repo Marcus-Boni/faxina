@@ -7,12 +7,13 @@ mod settings;
 use crate::icons;
 use crate::state::{Flow, Screen, State};
 use crate::theme;
-use faxina_core::Risk;
+use faxina_core::{Risk, Volume};
 use rune::tok::motion;
 use rune::{
     ColorScheme, Cx, El, Icon, TextStyle, Transition, Tx, col, el, icon, row, spacer, text,
 };
 use rune_kit::{Badge, BadgeVariant, Kit, RollingText, TooltipAppearance, TooltipStyle};
+use std::collections::BTreeSet;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = match s.scheme {
@@ -187,10 +188,47 @@ pub fn footer(k: &Kit) -> El {
 
 /// A barra do disco, em escala real. Azul é o espaço que volta.
 pub struct Disk {
+    /// Mostra a letra ao lado dos números.
+    pub named: bool,
     pub letter: char,
     pub total: u64,
     pub free: u64,
     pub gain: u64,
+}
+
+/// Uma barra para cada disco em que o plano mexe; `of` diz (livre, a liberar).
+pub fn disks(
+    s: &State,
+    k: &Kit,
+    touched: impl Iterator<Item = char>,
+    of: impl Fn(&Volume) -> (u64, u64),
+) -> El {
+    let touched: BTreeSet<char> = touched.collect();
+    let mut shown: Vec<&Volume> = s
+        .volumes
+        .iter()
+        .filter(|v| touched.contains(&v.letter))
+        .collect();
+    // Um pendrive não está em `volumes`: melhor nenhuma barra do que a de outro disco.
+    if touched.is_empty() {
+        shown.extend(s.volumes.first());
+    }
+    let system = s.volumes.first().map(|v| v.letter);
+    let named = shown.len() > 1 || shown.first().map(|v| v.letter) != system;
+    col().w_full().gap(16.0).children(shown.iter().map(|v| {
+        let (free, gain) = of(v);
+        disk(
+            s,
+            k,
+            &Disk {
+                named,
+                letter: v.letter,
+                total: v.total,
+                free,
+                gain,
+            },
+        )
+    }))
 }
 
 pub fn disk(s: &State, k: &Kit, d: &Disk) -> El {
@@ -223,7 +261,7 @@ pub fn disk(s: &State, k: &Kit, d: &Disk) -> El {
             .child(el().size(8.0, 8.0).radius(2.0).fill(c))
             .child(text(name).font(theme::small()).color(k.c.text_muted))
             .child(
-                RollingText::new(format!("{key}-n"), l.size(bytes))
+                RollingText::new(format!("{key}-{}", d.letter), l.size(bytes))
                     .value(bytes as f64)
                     .font(TextStyle {
                         weight: 600.0,
@@ -238,7 +276,7 @@ pub fn disk(s: &State, k: &Kit, d: &Disk) -> El {
             )
     };
     col()
-        .key("disk")
+        .key(format!("disk-{}", d.letter))
         .w_full()
         .gap(12.0)
         .child(
@@ -270,6 +308,14 @@ pub fn disk(s: &State, k: &Kit, d: &Disk) -> El {
             row()
                 .w_full()
                 .gap(24.0)
+                .children(d.named.then(|| {
+                    text(format!("{}:", d.letter))
+                        .font(TextStyle {
+                            weight: 600.0,
+                            ..theme::small()
+                        })
+                        .color(k.c.text_base)
+                }))
                 .child(legend(
                     "lg-used",
                     theme::used(k),

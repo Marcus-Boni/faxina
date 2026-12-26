@@ -1,5 +1,17 @@
 use super::*;
 
+/// Um leitor de cartão vazio não pode impedir a limpeza dos outros discos.
+#[test]
+fn a_drive_that_does_not_answer_blocks_nothing() {
+    let silent = PathBuf::from(r"\\.\NUL\.pnpm-store");
+    let kind = |p: &Path| p.canonicalize().unwrap_err().kind();
+    assert_ne!(kind(&silent), std::io::ErrorKind::NotFound);
+    let lab = Lab::new();
+    let odd = lab.at("a|b"); // o disco responde, o nome é que não abre
+    let kept = crate::guard::finals(&[silent, odd]);
+    assert_eq!(kept.len(), 1);
+}
+
 #[test]
 fn cleans_what_it_showed_and_nothing_else() {
     let lab = Lab::new();
@@ -244,6 +256,7 @@ fn claude_memory_survives() {
     };
     lab.clean(Plan {
         steps: vec![PlanStep {
+            gain: 0,
             item,
             lines: vec![],
             warning: None,
@@ -337,7 +350,8 @@ fn official_command_runs_as_shown_or_not_at_all() {
 #[test]
 fn open_program_blocks_the_step() {
     let mut lab = Lab::new();
-    let page = lab.put("local/Google/Chrome/User Data/Default/Cache/a.bin", "x");
+    let page = "local/Google/Chrome/User Data/Default/Cache/a.bin";
+    let page = lab.put(page, &"x".repeat(100_000));
     lab.put("local/Google/Chrome/User Data/Default/Preferences", "{}");
     let plan = lab.simulate(&[lab.item("browser-cache:chrome", Group::Browsers)]);
     assert!(plan.steps[0].warning.is_none() && plan.steps[0].item.preselect);
@@ -345,6 +359,9 @@ fn open_program_blocks_the_step() {
     assert!(lab.clean(plan.clone()).steps[0].error.is_some() && page.exists());
     let plan2 = lab.simulate(&[plan.steps[0].item.clone()]);
     assert!(plan2.steps[0].warning.is_some() && !plan2.steps[0].item.preselect);
+    // Quem não vai rodar não promete espaço.
+    assert!(plan.estimate > 0 && plan.steps[0].gain == plan.estimate);
+    assert_eq!((plan2.steps[0].gain, plan2.estimate), (0, 0));
     lab.env.running = Vec::new;
     lab.clean(plan);
     assert!(!page.exists());
@@ -366,7 +383,7 @@ fn analysis_shows_first_and_measures_later() {
         .into_inner()
         .unwrap()
         .into_iter()
-        .filter(|s| s.0 != "recycle-bin")
+        .filter(|s| !s.0.starts_with("recycle-bin:"))
         .collect();
     assert_eq!(seen[0], ("pip".into(), Size::Measuring));
     assert!(matches!(&seen[1], (id, Size::Exact(n)) if id == "pip" && *n >= 11_000_000));

@@ -12,7 +12,7 @@ mod ui;
 use lang::Lang;
 use rune::prefs::Prefs;
 use rune::{App, AppSpec, CloseResponse, Titlebar, WindowPlacement};
-use state::{Flow, State};
+use state::State;
 
 const APP_ID: &str = "dev.faxina.app";
 type SavedPlacement = (
@@ -52,11 +52,12 @@ fn main() {
     let (scheme, place) = (state.scheme, state.prefs.get::<SavedPlacement>("janela"));
 
     let app = App::new(AppSpec {
-        min_size: Some((860.0, 560.0)),
+        // Cabe em Full HD com escala de 200%, e o tamanho inicial, com 150%.
+        min_size: Some((860.0, 480.0)),
         families: ("Segoe UI Variable Text, Segoe UI, Inter", "ui-monospace"),
         scenes: scenes::ALL,
         on_key: Some(ui::on_key),
-        ..AppSpec::without_init("Faxina", (1080.0, 740.0), ui::view)
+        ..AppSpec::without_init("Faxina", (1080.0, 660.0), ui::view)
     });
     let (handle, ready) = (app.handle(), app.handle());
     let app = app
@@ -73,13 +74,11 @@ fn main() {
         })
         .on_ready(move |_| ready.update(|s, tx| s.analyze(tx)))
         .on_close_request(|s: &mut State, _| {
-            // Fechar no meio da limpeza: para no próximo arquivo e só então fecha.
-            if !matches!(s.flow, Flow::Cleaning(_)) {
-                return CloseResponse::Close;
+            if s.can_close() {
+                CloseResponse::Close
+            } else {
+                CloseResponse::Defer
             }
-            s.close_when_done = true;
-            s.stop();
-            CloseResponse::Defer
         })
         .on_quit(|s: &mut State, _| {
             s.stop_everything();

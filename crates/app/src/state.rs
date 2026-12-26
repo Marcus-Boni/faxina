@@ -32,16 +32,41 @@ pub enum Flow {
     Cleaning(Run),
     Done(Report),
 }
+pub struct RunStep {
+    pub name: Text,
+    pub bytes: u64,
+    /// O que a simulação garantiu; `bytes` pode ser dividido com outras pastas.
+    pub gain: u64,
+    pub disk: Option<char>,
+}
 pub struct Run {
-    pub steps: Vec<(Text, u64)>,
+    pub steps: Vec<RunStep>,
     pub results: Vec<Option<StepResult>>,
     pub current: usize,
     /// Liberado pelos passos já encerrados e pelo atual.
     pub freed: u64,
     pub current_freed: u64,
-    pub estimate: u64,
-    pub free_before: u64,
     pub stopping: bool,
+}
+impl Run {
+    /// (já liberado, ainda por liberar) em um disco.
+    pub fn on(&self, letter: char) -> (u64, u64) {
+        let (mut freed, mut left) = (0, 0);
+        for (i, s) in self.steps.iter().enumerate() {
+            if s.disk != Some(letter) {
+                continue;
+            }
+            match &self.results[i] {
+                Some(r) => freed += r.freed,
+                None if i == self.current => {
+                    freed += self.current_freed;
+                    left += s.gain.saturating_sub(self.current_freed);
+                }
+                None => left += s.gain,
+            }
+        }
+        (freed, left)
+    }
 }
 
 #[derive(Default)]
@@ -78,6 +103,8 @@ pub struct State {
     pub flow: Flow,
     /// Quantas linhas de cada passo a simulação mostra, quando a pessoa pede mais.
     pub unfolded: BTreeMap<usize, usize>,
+    /// Marcados que a simulação deixou de fora por ainda estarem sendo medidos.
+    pub left_out: usize,
     pub confirm: bool,
     working: Cancel,
     pub close_when_done: bool,
@@ -123,6 +150,7 @@ impl State {
             generation: 0,
             flow: Flow::Pick,
             unfolded: BTreeMap::new(),
+            left_out: 0,
             confirm: false,
             working: Cancel::default(),
             close_when_done: false,
@@ -157,19 +185,16 @@ impl State {
     pub fn chosen_bytes(&self) -> u64 {
         self.chosen().map(|i| i.size.bytes()).sum()
     }
-    /// Quanto do ganho cai no disco mostrado na barra. O espaço do Docker volta para o disco virtual dele, não para o Windows.
+    /// Quanto do ganho cai no disco mostrado na barra.
     pub fn gain_on(&self, letter: char) -> u64 {
         self.chosen()
-            .filter(|i| i.group != Group::Containers)
-            .filter(|i| match &i.action {
-                Action::Delete { paths } => paths
-                    .first()
-                    .and_then(|p| p.to_str()?.trim_start_matches(r"\\?\").chars().next())
-                    .is_some_and(|c| c.eq_ignore_ascii_case(&letter)),
-                _ => self.volumes.first().is_some_and(|v| v.letter == letter),
-            })
+            .filter(|i| i.disk == Some(letter))
             .map(|i| i.size.bytes())
             .sum()
+    }
+    /// Marcados que ainda não têm tamanho.
+    pub fn measuring(&self) -> usize {
+        self.chosen().filter(|i| i.size == Size::Measuring).count()
     }
     pub fn selectable(i: &Item) -> bool {
         i.blocked.is_none() && !matches!(i.action, Action::Guide(_))
@@ -186,10 +211,7 @@ impl State {
     }
     /// O que "marcar tudo" alcança: quem perde dados, modelos de IA e dados de sites só entram marcados um a um.
     pub fn in_bulk(i: &Item) -> bool {
-        let by_hand = ["hf-", "browser-sw:", "editor-biome:"]
-            .iter()
-            .any(|p| i.id.starts_with(p));
-        Self::selectable(i) && i.risk != Risk::Loss && !by_hand
+        Self::selectable(i) && i.risk != Risk::Loss && !i.by_hand
     }
     pub fn toggle_group(&mut self, g: Group) {
         let ids: Vec<String> = self
@@ -253,7 +275,7 @@ impl State {
                 });
                 h.update(move |s, tx| {
                     if s.generation == generation {
-                        s.analyzing = None;
+                        s.on_analyzed();
                         tx.announce(
                             s.lang.t("Análise pronta", "Analysis done"),
                             LiveRegion::Polite,
@@ -279,29 +301,41 @@ impl State {
                     Some(old) => *old = *it,
                     None => self.items.push(*it),
                 }
-                // Do maior para o menor dentro do grupo; o que ainda está sendo medido fica no fim.
-                self.items.sort_by(|a, b| {
-                    a.group
-                        .cmp(&b.group)
-                        .then(b.size.bytes().cmp(&a.size.bytes()))
-                        .then_with(|| a.id.cmp(&b.id))
-                });
+                // Só junta os grupos: trocar linhas de lugar a cada medida tiraria o item de baixo do cursor.
+                self.items.sort_by_key(|i| i.group);
             }
+        }
+    }
+    /// Terminou de medir: do maior para o menor dentro do grupo, se a pessoa ainda não começou a escolher.
+    pub fn on_analyzed(&mut self) {
+        self.analyzing = None;
+        if self.touched.is_empty() {
+            self.items.sort_by(|a, b| {
+                a.group
+                    .cmp(&b.group)
+                    .then(b.size.bytes().cmp(&a.size.bytes()))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
         }
     }
 
     // ---- simular e limpar ----
 
+    /// Basta um marcado com tamanho: o resto fica de fora e a simulação diz quantos.
+    pub fn can_simulate(&self) -> bool {
+        matches!(self.flow, Flow::Pick) && self.chosen().count() > self.measuring()
+    }
     pub fn simulate(&mut self) {
         let Some(h) = self.handle.clone() else { return };
+        if !self.can_simulate() {
+            return;
+        }
         let items: Vec<Item> = self
             .chosen()
             .filter(|i| i.size != Size::Measuring)
             .cloned()
             .collect();
-        if items.is_empty() || !matches!(self.flow, Flow::Pick) {
-            return;
-        }
+        self.left_out = self.measuring();
         self.flow = Flow::Simulating;
         self.working = Cancel::default();
         let (cfg, cancel) = (self.config(), self.working.clone());
@@ -336,16 +370,23 @@ impl State {
         }
     }
 
-    /// Só sai daqui quem passou pela simulação e pela confirmação.
+    /// O plano, só para quem passou pela simulação e pela confirmação.
+    pub fn approved(&mut self) -> Option<Plan> {
+        if !std::mem::take(&mut self.confirm) {
+            return None;
+        }
+        match std::mem::replace(&mut self.flow, Flow::Pick) {
+            Flow::Review(plan) => Some(plan),
+            other => {
+                self.flow = other;
+                None
+            }
+        }
+    }
+
     pub fn clean(&mut self) {
         let Some(h) = self.handle.clone() else { return };
-        if !self.confirm {
-            return;
-        }
-        self.confirm = false;
-        let Flow::Review(plan) = std::mem::replace(&mut self.flow, Flow::Pick) else {
-            return;
-        };
+        let Some(plan) = self.approved() else { return };
         // A análise em andamento leria pastas que estão sendo apagadas.
         if let Some(c) = self.analyzing.take() {
             c.store(true, Relaxed);
@@ -356,7 +397,12 @@ impl State {
         let steps: Vec<_> = plan
             .steps
             .iter()
-            .map(|p| (p.item.name.clone(), p.item.size.bytes()))
+            .map(|p| RunStep {
+                name: p.item.name.clone(),
+                bytes: p.item.size.bytes(),
+                gain: p.gain,
+                disk: p.item.disk,
+            })
             .collect();
         self.flow = Flow::Cleaning(Run {
             results: steps.iter().map(|_| None).collect(),
@@ -364,8 +410,6 @@ impl State {
             current: 0,
             freed: 0,
             current_freed: 0,
-            estimate: plan.estimate,
-            free_before: self.volumes.first().map_or(0, |v| v.free),
             stopping: false,
         });
         let (cfg, cancel) = (self.config(), self.working.clone());
@@ -431,6 +475,15 @@ impl State {
         if let Flow::Cleaning(r) = &mut self.flow {
             r.stopping = true;
         }
+    }
+    /// Fechar no meio da limpeza: para no próximo arquivo e só então fecha. Falso = ainda não.
+    pub fn can_close(&mut self) -> bool {
+        if !matches!(self.flow, Flow::Cleaning(_)) {
+            return true;
+        }
+        self.close_when_done = true;
+        self.stop();
+        false
     }
     pub fn stop_everything(&mut self) {
         self.working.store(true, Relaxed);

@@ -1,6 +1,6 @@
 //! A limpeza: um passo por vez, conferindo tudo de novo no instante de apagar.
 use crate::catalog;
-use crate::entry::{Entry, Meter, in_use};
+use crate::entry::{Entry, Meter, in_use, letter};
 use crate::env::Env;
 use crate::guard::{Guard, is_leftover};
 use crate::measure::{self, children, exists};
@@ -9,7 +9,7 @@ use crate::tools::{self, Fail};
 use faxina_disk::lock::{Program, programs, who_holds};
 use faxina_disk::remove::{Error, FileKey, Refused, Why};
 use faxina_disk::tree;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -44,12 +44,12 @@ pub(crate) fn remember(entries: &[Entry]) {
     for e in entries {
         let bin = match e.item.action {
             Action::Command { .. } => e.stamp(),
-            Action::RecycleBin => catalog::trash(),
+            Action::RecycleBin { drive } => catalog::trash(drive),
             _ => continue,
         };
         asked.retain(|a| a.0 != e.item.action);
         // Mudou entre medir e agora: o número na tela já não é o de verdade.
-        if bin.0 == e.item.logical || e.item.action != Action::RecycleBin {
+        if bin.0 == e.item.logical || !matches!(e.item.action, Action::RecycleBin { .. }) {
             asked.push((e.item.action.clone(), bin));
         }
     }
@@ -67,9 +67,18 @@ pub(crate) fn run(
     cancel: &Cancel,
     emit: &(dyn Fn(CleanEvent) + Sync),
 ) -> Report {
-    let free = || measure::space(&env.home).0;
+    let free = |letter: char| measure::space(Path::new(&format!(r"{letter}:\"))).0;
+    let mut touched: BTreeSet<char> = plan.steps.iter().filter_map(|s| s.item.disk).collect();
+    if touched.is_empty() {
+        touched.extend(letter(&env.home));
+    }
+    let disks = touched.into_iter().map(|letter| DiskChange {
+        letter,
+        before: free(letter),
+        after: 0,
+    });
     let mut report = Report {
-        free_before: free(),
+        disks: disks.collect(),
         ..Default::default()
     };
     for (index, s) in plan.steps.into_iter().enumerate() {
@@ -88,7 +97,9 @@ pub(crate) fn run(
     }
     env.measured.lock().unwrap().clear();
     report.cancelled = cancel.load(Relaxed);
-    report.free_after = free();
+    for d in &mut report.disks {
+        d.after = free(d.letter);
+    }
     report
 }
 
@@ -177,15 +188,16 @@ fn step(env: &Env, cfg: &Config, item: &Item, cancel: &Cancel, freed: &dyn Fn(u6
             }
             r.freed = before.saturating_sub(used(&AtomicBool::new(false)));
         }
-        Action::RecycleBin
-            if fresh.item.action == Action::RecycleBin
-                && was_shown(&ASKED.lock().unwrap(), &item.action, catalog::trash()) =>
+        &Action::RecycleBin { drive }
+            if fresh.item.action == item.action
+                && was_shown(&ASKED.lock().unwrap(), &item.action, catalog::trash(drive)) =>
         {
             use windows_sys::Win32::UI::Shell::SHEmptyRecycleBinW;
-            let before = catalog::trash().0;
-            // SAFETY: nulos = sem janela e todos os discos. 7 = sem confirmar, sem progresso, sem som.
-            unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), 7) };
-            r.freed = before.saturating_sub(catalog::trash().0);
+            let before = catalog::trash(drive).0;
+            let root = catalog::root(drive);
+            // SAFETY: nulo = sem janela; o texto termina em zero. 7 = sem confirmar, sem progresso, sem som.
+            unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), root.as_ptr(), 7) };
+            r.freed = before.saturating_sub(catalog::trash(drive).0);
             if r.freed == 0 {
                 r.error = Some(Text::new(
                     "O Windows não esvaziou a Lixeira.",

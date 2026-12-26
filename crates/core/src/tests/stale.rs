@@ -135,6 +135,11 @@ fn installing_or_building_today_is_work() {
     assert_eq!(lab.found().len(), 1);
     lab.put("code/app/.next/cache/a", "x");
     assert!(lab.found().is_empty());
+    // Com o cache do Turborepo em outro lugar, sobra só o registro da última compilação.
+    age(&dir, 100);
+    assert!(!lab.found().is_empty());
+    lab.put("code/app/.turbo/turbo-build.log", "x");
+    assert!(lab.found().is_empty());
 
     let lab = Lab::new();
     lab.put("code/r/Cargo.toml", "");
@@ -147,17 +152,20 @@ fn installing_or_building_today_is_work() {
 }
 const CARGO_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55";
 
-/// O `.next` também guarda a versão pronta que o `next start` serve.
+/// O `.next` também guarda a versão pronta que o `next start` serve, e o `.turbo`, a ligação com o cache da equipe.
 #[test]
-fn only_the_cache_inside_next_is_safe() {
+fn only_the_cache_inside_next_and_turbo_is_safe() {
     let lab = Lab::new();
     let build = lab.put("code/app/.next/BUILD_ID", "x");
     let cache = lab.put("code/app/.next/cache/webpack/a", "x");
+    let config = lab.put("code/app/.turbo/config.json", "{}");
+    let turbo = lab.put("code/app/.turbo/cache/a.tar.zst", "x");
     lab.stale_project("code/app");
     let found = lab.found();
     let e = found.iter().find(|e| e.item.risk == Risk::Safe).unwrap();
     lab.clean(lab.simulate(std::slice::from_ref(&e.item)));
     assert!(build.exists() && !cache.exists());
+    assert!(config.exists() && !turbo.exists());
 }
 
 /// O git não enxerga o que está em pasta ignorada: ali vale a data dos arquivos.

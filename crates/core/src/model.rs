@@ -55,15 +55,11 @@ pub enum Risk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Apagar por dentro do Faxina, com todas as travas.
-    Delete {
-        paths: Vec<PathBuf>,
-    },
+    Delete { paths: Vec<PathBuf> },
     /// Rodar o comando oficial da ferramenta.
-    Command {
-        exe: PathBuf,
-        args: Vec<String>,
-    },
-    RecycleBin,
+    Command { exe: PathBuf, args: Vec<String> },
+    /// Cada disco tem a sua.
+    RecycleBin { drive: char },
     /// O Faxina não mexe; só ensina o caminho.
     Guide(Text),
 }
@@ -108,6 +104,10 @@ pub struct Item {
     pub preselect: bool,
     /// Dias sem alteração, para projetos parados.
     pub idle_days: Option<u32>,
+    /// "Marcar tudo" pula: custa caro refazer, e a pessoa decide um a um.
+    pub by_hand: bool,
+    /// Disco do Windows que ganha o espaço. O que o Docker solta fica no disco virtual dele.
+    pub disk: Option<char>,
 }
 
 #[derive(Clone, Debug)]
@@ -135,6 +135,8 @@ pub struct PlanLine {
 }
 #[derive(Clone, Debug)]
 pub struct PlanStep {
+    /// O que este passo devolve com certeza ao disco; zero se ele não vai rodar.
+    pub gain: u64,
     pub item: Item,
     pub lines: Vec<PlanLine>,
     pub warning: Option<Text>,
@@ -180,10 +182,17 @@ pub struct StepResult {
     pub skipped_total: u64,
     pub error: Option<Text>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskChange {
+    pub letter: char,
+    /// Bytes livres.
+    pub before: u64,
+    pub after: u64,
+}
 #[derive(Clone, Debug, Default)]
 pub struct Report {
-    pub free_before: u64,
-    pub free_after: u64,
+    /// Cada disco em que o plano mexe, medido antes e depois.
+    pub disks: Vec<DiskChange>,
     pub steps: Vec<StepResult>,
     pub cancelled: bool,
 }

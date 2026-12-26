@@ -1,10 +1,10 @@
 //! Dados de mentira para ver as telas sem tocar no disco (`--scene`) e para os testes.
 use crate::lang::Lang;
-use crate::state::{Flow, Run, Screen, State};
+use crate::state::{Flow, Run, RunStep, Screen, State};
 use faxina_core::disk::tree::{BigFile, Folder, Mode, Tree};
 use faxina_core::{
-    Action, Cancel, Group, Item, Plan, PlanLine, PlanStep, Report, Risk, Size, Skipped, StepResult,
-    Text, Volume,
+    Action, Cancel, DiskChange, Group, Item, Plan, PlanLine, PlanStep, Report, Risk, Size, Skipped,
+    StepResult, Text, Volume,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,6 +29,23 @@ pub const ALL: &[Scene] = &[
     ("confirmar", confirm),
     ("limpando", cleaning),
     ("relatorio", done),
+    ("simulacao-dois-discos", |s| {
+        review(s);
+        on_two_disks(s);
+        s.left_out = 2;
+        s.flow = Flow::Review(plan(s));
+    }),
+    ("limpando-dois-discos", two_disks),
+    ("relatorio-dois-discos", |s| {
+        done(s);
+        let Flow::Done(r) = &mut s.flow else { return };
+        r.disks.push(DiskChange {
+            letter: 'D',
+            before: 334 * GB,
+            after: 338 * GB,
+        });
+        s.volumes[1].free += 4 * GB;
+    }),
     ("explorar", explore_start),
     ("varrendo", scanning),
     ("pastas", tree),
@@ -88,6 +105,8 @@ fn item(
         blocked: None,
         preselect: risk == Risk::Safe,
         idle_days: None,
+        by_hand: false,
+        disk: (group != Group::Containers).then_some('C'),
     }
 }
 fn del(p: &str) -> Action {
@@ -132,7 +151,7 @@ pub fn results(s: &mut State) {
                 "Files in the Recycle Bin can't be recovered.",
             ),
             Size::Exact(gb(0.3)),
-            Action::RecycleBin,
+            Action::RecycleBin { drive: 'C' },
         ),
         item(
             "pnpm",
@@ -277,6 +296,7 @@ pub fn results(s: &mut State) {
     for i in items {
         s.on_analyze(faxina_core::AnalyzeEvent::Item(Box::new(i)));
     }
+    s.on_analyzed();
 }
 fn measuring(s: &mut State) {
     results(s);
@@ -294,6 +314,7 @@ fn plan(s: &State) -> Plan {
     let steps: Vec<_> = s
         .chosen()
         .map(|i| PlanStep {
+            gain: i.size.bytes(),
             lines: match &i.action {
                 Action::Delete { paths } => paths
                     .iter()
@@ -355,8 +376,21 @@ fn result(p: &PlanStep) -> StepResult {
         ..Default::default()
     }
 }
+/// O projeto mora em D:, o resto em C:.
+fn on_two_disks(s: &mut State) {
+    let project = s.items.iter_mut().find(|i| i.id == "p1");
+    project.unwrap().disk = Some('D');
+}
+pub fn two_disks(s: &mut State) {
+    review(s);
+    on_two_disks(s);
+    run(s);
+}
 pub fn cleaning(s: &mut State) {
     review(s);
+    run(s);
+}
+fn run(s: &mut State) {
     let p = plan(s);
     let results: Vec<_> = p
         .steps
@@ -368,14 +402,17 @@ pub fn cleaning(s: &mut State) {
         steps: p
             .steps
             .iter()
-            .map(|x| (x.item.name.clone(), x.item.size.bytes()))
+            .map(|x| RunStep {
+                name: x.item.name.clone(),
+                bytes: x.item.size.bytes(),
+                gain: x.gain,
+                disk: x.item.disk,
+            })
             .collect(),
         freed: results.iter().flatten().map(|r| r.freed).sum(),
         results,
         current: 3,
         current_freed: gb(1.2),
-        estimate: p.estimate,
-        free_before: s.volumes[0].free,
         stopping: false,
     });
 }
@@ -393,11 +430,14 @@ fn done(s: &mut State) {
         "uv is in use by another program. Close the terminal and try again.",
     ));
     steps[1].freed = 0;
-    let free_before = s.volumes[0].free;
+    let before = s.volumes[0].free;
     s.volumes[0].free += steps.iter().map(|x| x.freed).sum::<u64>();
     s.flow = Flow::Done(Report {
-        free_before,
-        free_after: s.volumes[0].free,
+        disks: vec![DiskChange {
+            letter: 'C',
+            before,
+            after: s.volumes[0].free,
+        }],
         steps,
         cancelled: false,
     });

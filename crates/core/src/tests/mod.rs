@@ -115,7 +115,7 @@ impl Lab {
         self.put(&format!("{dir}/package-lock.json"), "{}");
         self.put(
             &format!("{dir}/.gitignore"),
-            "node_modules\ntarget\n.next\n",
+            "node_modules\ntarget\n.next\n.turbo\n",
         );
         self.put(
             &format!("{dir}/node_modules/lib/index.js"),

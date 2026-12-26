@@ -45,7 +45,8 @@ pub(crate) fn all(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
                     "It must be downloaded again, and may be several GB.",
                 ),
             )
-            .only(repo),
+            .only(repo)
+            .by_hand(),
         );
     }
     if let Some(hf) = env.which("hf").filter(|_| !old.is_empty()) {
@@ -73,7 +74,8 @@ pub(crate) fn all(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
             ),
         )
         .command(hf, words, old)
-        .meter(Meter::Fixed(Size::UpTo(size)));
+        .meter(Meter::Fixed(Size::UpTo(size)))
+        .by_hand();
         e.item.logical = size;
         e.set = Some(("HF_HUB_CACHE", hub));
         e.watch = repos;
