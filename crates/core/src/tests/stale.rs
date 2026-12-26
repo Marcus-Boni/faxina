@@ -544,7 +544,7 @@ fn python_environment_of_an_idle_project() {
 fn python_environment_that_would_not_come_back_stays() {
     // O que muda no projeto parado, e se o ambiente ainda pode sair.
     type Case = (&'static str, fn(&Lab), bool);
-    let cases: [Case; 9] = [
+    let cases: [Case; 13] = [
         ("nada", |_| {}, true),
         (
             "sem versões travadas",
@@ -569,6 +569,32 @@ fn python_environment_that_would_not_come_back_stays() {
             "biblioteca clonada no lugar da instalada",
             |l| {
                 l.put("code/py/.venv/Lib/site-packages/lib/.git/HEAD", "");
+            },
+            false,
+        ),
+        (
+            "versões travadas só na pasta de cima",
+            |l| fs::rename(l.at("code/py/uv.lock"), l.at("code/uv.lock")).unwrap(),
+            false,
+        ),
+        (
+            "pasta criada com o terminal em Scripts",
+            |l| {
+                l.put("code/py/.venv/Scripts/mysite/app.py", "");
+            },
+            false,
+        ),
+        (
+            "pasta da pessoa em Lib",
+            |l| {
+                l.put("code/py/.venv/Lib/mine/app.py", "");
+            },
+            false,
+        ),
+        (
+            "repositório bem no fundo",
+            |l| {
+                l.put("code/py/.venv/share/a/b/c/.git/HEAD", "");
             },
             false,
         ),
@@ -606,6 +632,25 @@ fn python_environment_that_would_not_come_back_stays() {
         }
         assert_eq!(!lab.found().is_empty(), offered, "{what}");
     }
+}
+
+/// Um projeto editado hoje dentro de uma pasta parada: ela pula a subpasta que tem cara de ambiente Python.
+#[test]
+fn project_in_use_inside_an_idle_ignored_folder_stays() {
+    let lab = Lab::new();
+    lab.stale_project("code/app");
+    lab.put("code/app/.gitignore", "node_modules\nlab\n");
+    lab.put("code/app/lab/uv.lock", "");
+    lab.put("code/app/lab/api/package.json", "{}");
+    lab.put("code/app/lab/api/package-lock.json", "{}");
+    lab.put("code/app/lab/api/pyvenv.cfg", "");
+    lab.put("code/app/lab/api/node_modules/x/a.js", "x");
+    age(&lab.at("code/app"), 100);
+    let offered = |lab: &Lab| lab.found().remove(0).what.len();
+    assert_eq!(offered(&lab), 2);
+    lab.put("code/app/lab/api/today.js", "");
+    set_age(&lab.at("code/app/lab/api"), 100, true);
+    assert_eq!(offered(&lab), 1);
 }
 
 /// O git não vê o que a pessoa faz numa pasta que ele ignora: ali valem os arquivos.

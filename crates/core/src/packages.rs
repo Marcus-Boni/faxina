@@ -4,7 +4,7 @@ use crate::catalog::guide;
 use crate::entry::{Entry, Meter};
 use crate::env::Env;
 use crate::guard::is_leftover;
-use crate::measure::{exists, inside, subdirs};
+use crate::measure::{inside, subdirs};
 use crate::model::*;
 use crate::pieces::{self, cache, pieces};
 use crate::tools::{self, args};
@@ -359,6 +359,14 @@ pub(crate) fn pnpm(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
             pt: format!("Pacotes sem uso do pnpm ({version})").into(),
             en: format!("Unused pnpm packages ({version})").into(),
         };
+        // O comando também limpa as listas de versões e as ferramentas antigas do `pnpm dlx`. O lugar vai escrito nele
+        // porque a pessoa pode ter mudado na configuração do pnpm, e a trava conferiria outro.
+        let cache = match env.dir("XDG_CACHE_HOME", PathBuf::new()) {
+            xdg if xdg.is_absolute() => xdg.join("pnpm"),
+            _ => env.local.join("pnpm-cache"),
+        };
+        let mut prune = with("prune");
+        prune.push(format!("--config.cache-dir={}", cache.display()));
         let mut e = Entry::new(
             format!("pnpm:{}", store.display()),
             title,
@@ -369,11 +377,11 @@ pub(crate) fn pnpm(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
                 "Removes only packages no project uses.",
             ),
         )
-        .command(exe, with("prune"), [files])
+        .command(exe, prune, [files])
         .meter(Meter::Unlinked);
-        // O comando também limpa as listas de versões e as ferramentas antigas do `pnpm dlx`.
-        e.reach = vec![store, env.local.join("pnpm-cache")];
-        e.reach.retain(|p| exists(p));
+        e.reach = vec![store, cache];
+        // Um atalho fica: o que vale é o lugar para onde ele leva.
+        e.reach.retain(|p| p.symlink_metadata().is_ok());
         out.push(e);
     }
     out

@@ -728,6 +728,35 @@ fn commands_that_reach_a_protected_folder_do_not_run() {
     }
 }
 
+/// O comando do pnpm também limpa o cache dele, que pode morar em outro lugar.
+#[test]
+fn pnpm_cache_moved_into_a_protected_folder_is_not_touched() {
+    let mut lab = Lab::new();
+    let store = lab.put("store/v10/files/a.bin", "x");
+    let store = store.parent().unwrap().parent().unwrap().to_owned();
+    lab.put("bin/pnpm.cmd", &format!("@echo {}\r\n", store.display()));
+    lab.put("moved/pnpm/dlx/a.js", "x");
+    lab.cfg.protected = vec![lab.at("moved")];
+    let offered = |lab: &Lab| {
+        let mut e = crate::packages::pnpm(&lab.env, &AtomicBool::new(false)).remove(0);
+        let Action::Command { args, .. } = &e.item.action else {
+            panic!()
+        };
+        // O lugar conferido é o mesmo que o comando recebe.
+        let cache = e.reach.last().unwrap().display().to_string();
+        let told = args.last().unwrap() == &format!("--config.cache-dir={cache}");
+        (Guard::new(&lab.env, &lab.cfg).admit(&mut e), told)
+    };
+    lab.put("local/pnpm-cache/dlx/a.js", "x");
+    assert_eq!(offered(&lab), (true, true));
+    lab.var("XDG_CACHE_HOME", "moved");
+    assert_eq!(offered(&lab), (false, true));
+    lab.env.vars.clear();
+    fs::rename(lab.at("local/pnpm-cache"), lab.at("old")).unwrap();
+    junction(&lab.at("local/pnpm-cache"), &lab.at("moved/pnpm"));
+    assert_eq!(offered(&lab), (false, true));
+}
+
 /// Protegida depois da simulação: a trava vale no instante de apagar, não só na tela.
 #[test]
 fn a_folder_protected_after_the_preview_stays() {

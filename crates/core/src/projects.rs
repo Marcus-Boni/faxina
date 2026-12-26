@@ -302,13 +302,32 @@ fn only_python(dir: &Path) -> bool {
         ".lock",
         "cachedir.tag",
     ];
+    let folder = |p: &PathBuf, n: &str| {
+        p.is_dir() && p.file_name().is_some_and(|x| x.eq_ignore_ascii_case(n))
+    };
     let known = |e: fs::DirEntry| {
         let name = e.file_name().to_string_lossy().to_lowercase();
         known.contains(&&*name)
     };
     dir.join("pyvenv.cfg").is_file()
         && fs::read_dir(dir).is_ok_and(|mut all| all.all(|e| e.is_ok_and(known)))
-        && !holds_clone(&dir.join(r"Lib\site-packages"))
+        // O terminal costuma estar em `Scripts` quando a pessoa cria uma pasta sem olhar onde.
+        && subdirs(&dir.join("Scripts")).iter().all(|p| folder(p, "__pycache__"))
+        && children(&dir.join("Lib")).iter().all(|p| folder(p, "site-packages"))
+}
+
+/// Um repositório em qualquer nível daqui para baixo. O que não abre conta como sim.
+fn holds_repository(dir: &Path, cancel: &AtomicBool) -> bool {
+    cancel.load(Relaxed)
+        || fs::read_dir(dir).map_or(true, |mut all| {
+            all.any(|e| {
+                let kind = e.and_then(|e| Ok((e.file_type()?, e)));
+                kind.map_or(true, |(t, e)| {
+                    e.file_name().eq_ignore_ascii_case(".git")
+                        || t.is_dir() && holds_repository(&e.path(), cancel)
+                })
+            })
+        })
 }
 
 /// Uma biblioteca clonada dentro de node_modules para ser mexida ali mesmo.
@@ -332,6 +351,7 @@ pub(crate) fn entries(env: &Env, cfg: &Config, mut unit: Unit, cancel: &AtomicBo
         return vec![];
     }
     unit.modules.retain(|m| !holds_clone(m));
+    unit.venvs.retain(|v| !holds_repository(v, cancel));
     let name = unit
         .root
         .file_name()
@@ -380,8 +400,8 @@ pub(crate) fn entries(env: &Env, cfg: &Config, mut unit: Unit, cancel: &AtomicBo
         "Python environment",
         Risk::Rebuild,
         Text::new(
-            "Para voltar ao projeto, será preciso criar o ambiente de novo. O que foi instalado à mão, fora do arquivo de versões, se perde.",
-            "You must create the environment again to work on it. Anything installed by hand, outside the lock file, is lost.",
+            "Para voltar ao projeto, será preciso criar o ambiente de novo. O que você instalou ou mudou nele à mão se perde.",
+            "You must create the environment again to work on it. Anything you installed or changed in it by hand is lost.",
         ),
         unit.venvs,
     )
@@ -478,11 +498,12 @@ fn last_touched(
         ] {
             list.retain(|p| {
                 let inside = p.ancestors().skip(1).take_while(|a| *a != root);
-                let hidden = inside.filter(|a| {
+                let mut hidden = inside.filter(|a| {
                     let mut marks = MARKS.iter().chain(&PYTHON_LOCKS);
                     marks.any(|m| exists(&a.join(m))) && !sees(&names, &root, a)
                 });
-                hidden.last().is_none_or(|top| {
+                // Todos no caminho, e não só o de fora: `plain` pula subpastas que parecem geradas.
+                hidden.all(|top| {
                     *judged.entry(top.to_path_buf()).or_insert_with(|| {
                         idle(top, &mut newest) && !recent(&|p| p.starts_with(top))
                     })
