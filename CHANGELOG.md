@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+### Added
+
+- Caches of apps made with Electron or WebView2, found by the shape of the folder: Notion, Discord, Teams, Outlook, WhatsApp and others. Logins, messages and settings stay. Content stored for offline use is a separate item and never comes selected.
+- Update installers kept by apps, pnpm version lists, NVIDIA shader cache in `LocalLow`, the `next dev` cache, and browsers used by agents through Playwright and idle for over 14 days.
+- Old Node (nvm) and Rust (rustup) versions appear with the command that removes them. Faxina does not remove them.
+
 ## [0.1.1] - 2026-12-26
 
 ### Added

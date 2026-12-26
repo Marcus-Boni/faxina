@@ -1,5 +1,6 @@
 //! Caches de gerenciadores de pacotes. O comando oficial tem preferência; a pasta sai direto quando ele não resolve.
 use crate::apps;
+use crate::catalog::guide;
 use crate::entry::{Entry, Meter};
 use crate::env::Env;
 use crate::guard::is_leftover;
@@ -26,6 +27,21 @@ pub(crate) fn all(env: &Env) -> Vec<Entry> {
     let mut out = node(env);
     out.extend(python(env));
     out.extend(others(env));
+    let rustup = env.dir("RUSTUP_HOME", env.home.join(".rustup"));
+    out.extend(versions(
+        "rust-versions",
+        Text::new("Versões do Rust instaladas pelo rustup", "Rust versions installed by rustup"),
+        Text::new(
+            "Projetos que pedem a versão removida a baixam de novo na próxima compilação.",
+            "Projects that need the removed version download it again on the next build.",
+        ),
+        Text::new(
+            "Veja as versões com rustup toolchain list e remova a que não usa com rustup toolchain uninstall e o nome dela.",
+            "See the versions with rustup toolchain list and remove one you don't use with rustup toolchain uninstall and its name.",
+        ),
+        subdirs(&rustup.join("toolchains")),
+        r"bin\rustc.exe",
+    ));
     out
 }
 
@@ -87,7 +103,53 @@ fn node(env: &Env) -> Vec<Entry> {
         .delete(browsers.concat()),
     ];
     out.extend(apps::playwright(env));
+    // Só as listas de versões: `dlx` guarda programas inteiros.
+    let pnpm = local.join("pnpm-cache");
+    let lists = [vec![pnpm.clone()], subdirs(&pnpm)].concat();
+    let mut lists: Vec<PathBuf> = lists.iter().flat_map(|d| subdirs(d)).collect();
+    lists.retain(|p| {
+        p.file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("metadata"))
+    });
+    out.push(
+        safe(
+            "pnpm-metadata",
+            "Listas de versões do pnpm",
+            "pnpm version lists",
+        )
+        .delete(lists),
+    );
+    out.extend(versions(
+        "node-versions",
+        Text::new("Versões do Node instaladas pelo nvm", "Node versions installed by nvm"),
+        Text::new(
+            "Projetos que pedem a versão removida deixam de rodar até você instalar de novo.",
+            "Projects that need the removed version stop working until you install it again.",
+        ),
+        Text::new(
+            "Veja as versões com nvm list e remova a que não usa com nvm uninstall e o número dela.",
+            "See the versions with nvm list and remove one you don't use with nvm uninstall and its number.",
+        ),
+        subdirs(&env.dir("NVM_HOME", env.roaming.join("nvm"))),
+        "node.exe",
+    ));
     out
+}
+
+/// Ferramenta com mais de uma versão instalada: quem sabe qual ainda serve é a pessoa.
+fn versions(
+    id: &str,
+    name: Text,
+    consequence: Text,
+    how: Text,
+    mut found: Vec<PathBuf>,
+    proof: &str,
+) -> Option<Entry> {
+    found.retain(|p| p.join(proof).is_file());
+    if found.len() < 2 {
+        return None;
+    }
+    guide(id, name, Group::Packages, consequence, how, &found)
 }
 
 fn python(env: &Env) -> Vec<Entry> {

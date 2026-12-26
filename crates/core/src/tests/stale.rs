@@ -160,12 +160,15 @@ fn only_the_cache_inside_next_and_turbo_is_safe() {
     let cache = lab.put("code/app/.next/cache/webpack/a", "x");
     let config = lab.put("code/app/.turbo/config.json", "{}");
     let turbo = lab.put("code/app/.turbo/cache/a.tar.zst", "x");
+    let (dev, server) = ("code/app/.next/dev/cache/a", "code/app/.next/dev/server/a");
+    let (dev, server) = (lab.put(dev, "x"), lab.put(server, "x"));
     lab.stale_project("code/app");
     let found = lab.found();
     let e = found.iter().find(|e| e.item.risk == Risk::Safe).unwrap();
     lab.clean(lab.simulate(std::slice::from_ref(&e.item)));
     assert!(build.exists() && !cache.exists());
     assert!(config.exists() && !turbo.exists());
+    assert!(server.exists() && !dev.exists());
 }
 
 /// O git não enxerga o que está em pasta ignorada: ali vale a data dos arquivos.

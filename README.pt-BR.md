@@ -20,7 +20,7 @@ Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde fica
 
 ## O que ele faz
 
-- **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, navegadores, editores e agentes de código, além de `node_modules` e `target` de projetos parados. Cada item diz o que acontece depois de apagar.
+- **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, navegadores, editores, agentes de código e aplicativos como Notion, Discord e Teams, além de `node_modules` e `target` de projetos parados. Cada item diz o que acontece depois de apagar.
 - **Simulação antes de tudo:** você vê os caminhos e os comandos exatos, na ordem em que vão rodar. Nada é apagado sem passar por ela e por uma confirmação.
 - **Relatório:** compara o espaço livre antes e depois. Arquivo em uso não é apagado, e o relatório mostra qual programa está com ele aberto.
 - **Explorar:** mostra as maiores pastas e arquivos do disco. Conta uma vez só o arquivo que aparece em várias pastas, por isso o número pode ser menor que o do Explorer.

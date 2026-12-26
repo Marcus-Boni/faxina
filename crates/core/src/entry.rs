@@ -6,6 +6,7 @@ use crate::model::*;
 use faxina_disk::lock::{Program, running_in, who_holds};
 use faxina_disk::tree::Measure;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -39,6 +40,8 @@ pub(crate) struct Entry {
     pub gone: Vec<String>,
     /// Programas que precisam estar fechados.
     pub closed: Vec<String>,
+    /// Arquivo que o programa mantém trancado enquanto está aberto, e o nome dele para a pessoa.
+    pub locks: Vec<(PathBuf, String)>,
     /// Quem está rodando de dentro do item agora.
     pub busy: Vec<String>,
     /// Conferido de novo logo antes de apagar cada caminho.
@@ -82,6 +85,7 @@ impl Entry {
             watch: vec![],
             gone: vec![],
             closed: vec![],
+            locks: vec![],
             busy: vec![],
             min_age: None,
             project: None,
@@ -174,6 +178,11 @@ impl Entry {
             _ => place.canonicalize().ok().and_then(|p| letter(&p)),
         };
         self.item.close_first = env.open_now(&self.closed);
+        let locked = self.locks.iter().filter(|(file, _)| is_locked(file));
+        self.item
+            .close_first
+            .extend(locked.map(|(_, name)| name.clone()));
+        self.item.close_first.dedup();
         self.item.preselect = self.item.risk == Risk::Safe
             && self.item.blocked.is_none()
             && self.item.close_first.is_empty()
@@ -286,6 +295,15 @@ pub(crate) fn letter(p: &Path) -> Option<char> {
         },
         _ => None,
     }
+}
+
+/// Outro programa está com este arquivo aberto para gravar.
+fn is_locked(file: &Path) -> bool {
+    const SHARING_VIOLATION: i32 = 32;
+    const SHARE_READ_DELETE: u32 = 1 | 4;
+    let mut read = std::fs::OpenOptions::new();
+    let opened = read.read(true).share_mode(SHARE_READ_DELETE).open(file);
+    opened.is_err_and(|e| e.raw_os_error() == Some(SHARING_VIOLATION))
 }
 
 pub(crate) fn in_use(by: &[String]) -> Text {

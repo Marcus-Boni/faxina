@@ -6,6 +6,7 @@ mod runner;
 mod safety;
 mod stale;
 mod temp;
+mod web;
 
 use crate::entry::{Entry, Meter};
 use crate::env::Env;

@@ -18,9 +18,18 @@ pub(crate) fn group(env: &Env, g: Group, cancel: &AtomicBool) -> Vec<Entry> {
         Group::Packages => packages::all(env),
         Group::Projects => vec![],
         Group::Editors => apps::editors(env),
-        Group::Browsers => apps::browsers(env),
+        Group::Browsers => {
+            let mut all = apps::browsers(env);
+            all.extend(apps::web_apps(env));
+            all.push(apps::updaters(env));
+            all
+        }
         Group::Containers => docker::disk(env).into_iter().collect(),
-        Group::Ai => ai::all(env, cancel),
+        Group::Ai => {
+            let mut all = ai::all(env, cancel);
+            all.push(apps::agent_browsers(env, cancel));
+            all
+        }
         Group::Mobile => mobile(env),
     };
     all.retain(|e| !e.what.is_empty() || matches!(e.meter, Meter::Fixed(_)));
@@ -77,7 +86,17 @@ fn system(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
                 "Rebuilds itself. Games and apps may open a little slower once.",
             ),
         )
-        .delete(shaders.iter().flat_map(|d| inside(&env.local.join(d)))),
+        .delete(
+            shaders
+                .iter()
+                .map(|d| env.local.join(d))
+                // A NVIDIA também usa `AppData\LocalLow`, onde costuma estar a maior parte.
+                .chain(
+                    [r"NVIDIA\DXCache", r"NVIDIA\PerDriverVersion\DXCache"]
+                        .map(|d| env.local.with_file_name("LocalLow").join(d)),
+                )
+                .flat_map(|d| inside(&d)),
+        ),
         Entry::new(
             "crash-dumps",
             Text::new("Registros de programas que travaram", "Crash dumps"),

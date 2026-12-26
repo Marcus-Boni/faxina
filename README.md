@@ -22,7 +22,7 @@ To remove it, delete the extracted folder and `%APPDATA%\dev.faxina.app`, where 
 
 ## What it does
 
-- **Clean up:** looks for caches from npm, pnpm, uv, cargo, NuGet, Gradle, browsers, editors and coding agents, plus `node_modules` and `target` in idle projects. Each item says what happens after you delete it.
+- **Clean up:** looks for caches from npm, pnpm, uv, cargo, NuGet, Gradle, browsers, editors, coding agents and apps such as Notion, Discord and Teams, plus `node_modules` and `target` in idle projects. Each item says what happens after you delete it.
 - **Preview first:** you see the exact paths and commands, in the order they will run. Nothing is deleted without the preview and a confirmation.
 - **Report:** compares free space before and after. Files in use are kept, and the report names the program holding them.
 - **Explore:** shows the largest folders and files. A file that appears in several folders counts once, so the number can be lower than in File Explorer.

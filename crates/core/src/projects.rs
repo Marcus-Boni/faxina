@@ -148,6 +148,9 @@ fn visit(
                         let n = p.file_name().and_then(OsStr::to_str).unwrap_or_default();
                         n == "cache" || is_leftover(n)
                     }));
+                    // O Next 16 separa o que `next dev` gera.
+                    let dev = sub.join(r"dev\cache");
+                    u.caches.extend(dev.is_dir().then_some(dev));
                     u.signs.push(sub.clone());
                 }
                 "target" if cargo => u.targets.extend(rust_target(&sub)),
