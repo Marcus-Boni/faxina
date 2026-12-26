@@ -20,7 +20,7 @@ Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde fica
 
 ## O que ele faz
 
-- **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, navegadores, editores, agentes de código e aplicativos como Notion, Discord e Teams, além de `node_modules` e `target` de projetos parados. Cada item diz o que acontece depois de apagar.
+- **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, navegadores, editores, agentes de código e aplicativos como Notion, Discord e Teams, além de `node_modules`, `target` e ambientes Python de projetos parados. Cada item diz o que acontece depois de apagar. Dá para buscar, ordenar, ocultar grupos ou pedir 10, 20 ou 30 GB e deixar que ele marque a partir do mais seguro.
 - **Simulação antes de tudo:** você vê os caminhos e os comandos exatos, na ordem em que vão rodar. Nada é apagado sem passar por ela e por uma confirmação.
 - **Relatório:** compara o espaço livre antes e depois. Arquivo em uso não é apagado, e o relatório mostra qual programa está com ele aberto.
 - **Explorar:** mostra as maiores pastas e arquivos do disco. Conta uma vez só o arquivo que aparece em várias pastas, por isso o número pode ser menor que o do Explorer.
@@ -30,6 +30,7 @@ O Faxina só roda quando você abre. Não fica na bandeja nem envia dados para l
 ## Segurança
 
 - A exclusão é **permanente**: os arquivos não vão para a Lixeira.
+- As pastas que você protege em Ajustes nunca são tocadas. A lista é conferida de novo no instante de apagar. Não vale para a Lixeira e o Docker.
 - Itens que perdem dados (conversas antigas, Lixeira) nunca vêm marcados, e "marcar tudo" não os inclui.
 - Windows, Arquivos de Programas, discos virtuais do Docker e do Android e a loja do pnpm nunca são apagados direto.
 - A permissão de administrador só é pedida na varredura turbo, por um processo separado que lê o índice do disco e fecha.

@@ -6,6 +6,8 @@
 ## Peça central
 A **barra do disco**, na largura do conteúdo e em escala real: usado, a liberar (azul) e livre. Marcar um item faz o azul crescer na hora. Depois da limpeza, o azul vira espaço livre. É o único momento de animação ensaiada; o resto é resposta curta.
 
+O disco do Windows vem primeiro, com a barra inteira. Cada outro disco com algo na lista ganha uma barra fina, numa linha só, mesmo sem nada marcado.
+
 ## Cor (neutros do shadcn)
 | Papel | Escuro | Claro |
 |---|---|---|
@@ -30,6 +32,8 @@ Uma família sem serifa. Escala fixa: 12, 13, 14, 16, 20, 28. Tamanhos em GB usa
 
 ## Forma
 Raio 8. Borda **ou** sombra, nunca as duas. Listas são linhas com divisória, não grade de cartões. Sem cartão dentro de cartão.
+
+Na lista compacta, o nome e a consequência ficam na mesma linha: o que se perde nunca some, só encurta, e a frase inteira aparece ao passar o mouse e no detalhe.
 
 ## Movimento
 | O quê | Como |

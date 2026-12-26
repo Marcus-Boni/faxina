@@ -22,7 +22,7 @@ To remove it, delete the extracted folder and `%APPDATA%\dev.faxina.app`, where 
 
 ## What it does
 
-- **Clean up:** looks for caches from npm, pnpm, uv, cargo, NuGet, Gradle, browsers, editors, coding agents and apps such as Notion, Discord and Teams, plus `node_modules` and `target` in idle projects. Each item says what happens after you delete it.
+- **Clean up:** looks for caches from npm, pnpm, uv, cargo, NuGet, Gradle, browsers, editors, coding agents and apps such as Notion, Discord and Teams, plus `node_modules`, `target` and Python environments in idle projects. Each item says what happens after you delete it. Search, sort or hide groups, or ask for 10, 20 or 30 GB and let it select from the safest up.
 - **Preview first:** you see the exact paths and commands, in the order they will run. Nothing is deleted without the preview and a confirmation.
 - **Report:** compares free space before and after. Files in use are kept, and the report names the program holding them.
 - **Explore:** shows the largest folders and files. A file that appears in several folders counts once, so the number can be lower than in File Explorer.
@@ -32,6 +32,7 @@ Faxina runs only while it is open. It does not stay in the tray or send data any
 ## Safety
 
 - Deletion is **permanent**: files do not go to the Recycle Bin.
+- Folders you protect in Settings are never touched. The list is checked again at the moment of deletion. It does not cover the Recycle Bin or Docker.
 - Items that lose data, such as old chats or the Recycle Bin, never come selected, and "select all" leaves them out.
 - Windows, Program Files, Docker and Android virtual disks, and the pnpm store are never deleted directly.
 - Administrator permission is requested only for the turbo scan, by a separate process that reads the disk index and exits.

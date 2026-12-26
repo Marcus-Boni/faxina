@@ -7,7 +7,7 @@ Desenvolvedores no Windows 11 cujo SSD enche de cache toda semana: Node, Python,
 Mostrar em segundos o que ocupa o disco e devolver espaço sem quebrar nada. Sucesso: abrir, entender, limpar e fechar em menos de dois minutos, sabendo exatamente o que foi apagado.
 
 ## Principles
-- **Nada some sem ser mostrado antes.** Sempre: simulação, confirmação, limpeza, relatório.
+- **Nada some sem ser mostrado antes.** Sempre: simulação, confirmação, limpeza, relatório. O que a pessoa oculta na lista também fica fora da limpeza.
 - **O tamanho é o tamanho de verdade.** Espaço físico no disco; hard link conta uma vez. Estimativa é chamada de estimativa.
 - **Cada item diz o que você perde.** "Será baixado de novo" é diferente de "o histórico de conversas some".
 - **Na dúvida, não apaga.** A lista do que nunca pode ser apagado vale no momento da exclusão, não só na tela.
