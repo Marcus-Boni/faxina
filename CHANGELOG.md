@@ -20,7 +20,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 ### Changed
 
 - The analysis is faster: a recent `node_modules` or `target` rules a project out before git runs, each folder is listed once, and the uv cache no longer waits for the projects.
-- Changing the idle time or the project folders only looks at the projects again and keeps your other selections.
+- Changing the idle time or the project folders only looks at the projects again and keeps your other selections. An open preview closes, so nothing is deleted by the old setting.
 - While a command's result is being measured, the screen says so.
 - Explore keeps the scan of each disk, shows real progress, notices disks that come and go, and lists loose files by size among the folders.
 - Keyboard focus follows each stage instead of getting lost, and empty checkboxes have a stronger outline.

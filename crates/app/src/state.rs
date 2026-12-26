@@ -119,7 +119,7 @@ pub struct State {
     pub asked: Vec<Item>,
     /// A lista tem só o que está sendo tentado de novo.
     pub partial: bool,
-    /// Um ajuste mudou com a simulação na tela: a lista de trás ficou velha.
+    /// Um ajuste mudou ou uma análise falhou: a lista ficou velha.
     pub stale: bool,
     /// Com que ajustes a simulação foi feita. A limpeza usa os mesmos.
     previewed: Option<Config>,
@@ -455,11 +455,18 @@ impl State {
         }
     }
 
+    /// Desfaz a simulação aberta. Falso = não havia.
+    fn discard(&mut self) -> bool {
+        if !matches!(self.flow, Flow::Simulating | Flow::Review(_)) {
+            return false;
+        }
+        self.working.store(true, Relaxed);
+        self.confirm = false;
+        self.flow = Flow::Pick;
+        true
+    }
     pub fn back(&mut self, tx: &mut Tx) {
-        if matches!(self.flow, Flow::Simulating | Flow::Review(_)) {
-            self.working.store(true, Relaxed);
-            self.confirm = false;
-            self.flow = Flow::Pick;
+        if self.discard() {
             tx.focus("simulate", tx.focus_visible());
             self.catch_up(tx);
         }
@@ -919,9 +926,11 @@ impl State {
         self.save("dias", &days);
         self.refresh(tx);
     }
-    /// Refaz a lista com o ajuste novo, sem derrubar uma simulação, limpeza ou relatório na tela.
+    /// Refaz a lista com o ajuste novo, sem derrubar uma limpeza ou relatório na tela. A simulação aberta cai: apagar
+    /// pelo ajuste antigo levaria um projeto que a pessoa acabou de proteger.
     fn refresh(&mut self, tx: &mut Tx) {
         self.stale = true;
+        self.discard();
         if matches!(self.flow, Flow::Pick) {
             self.catch_up(tx);
         }

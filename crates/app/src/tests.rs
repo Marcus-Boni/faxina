@@ -379,6 +379,10 @@ fn backspace_edits_the_filter_instead_of_leaving_the_folder() {
     rt.frame(1.0 / 60.0);
     press(&mut rt, Key::Backspace, false);
     assert_eq!(rt.state.explore.find.text, "hiber");
+    // A lista troca a cada letra, e o campo continua com o foco.
+    press(&mut rt, Key::Backspace, false);
+    assert_eq!(rt.state.explore.find.text, "hibe");
+    assert_eq!(focus(&rt), "find");
     assert_eq!(rt.state.explore.at, 1);
 }
 
@@ -452,7 +456,7 @@ fn text_size_does_not_flicker() {
     }
 }
 
-/// Um ajuste só pode refazer tudo se a lista estiver pela metade, e nunca se perde com a simulação aberta.
+/// Um ajuste só pode refazer tudo se a lista estiver pela metade, e fecha a simulação aberta com o ajuste antigo.
 #[test]
 fn a_setting_changed_at_any_moment_reaches_the_list() {
     let mut s = state();
@@ -474,8 +478,11 @@ fn a_setting_changed_at_any_moment_reaches_the_list() {
     assert!(!s.partial && !s.outdated());
 
     let mut rt = show(scenes::review, (1080.0, 740.0), true);
-    rt.update(|s, tx| s.set_days(7, tx));
-    assert!(matches!(rt.state.flow, Flow::Review(_)) && rt.state.outdated());
+    rt.state.confirm = true;
+    rt.update(|s, tx| s.set_days(90, tx));
+    assert!(matches!(rt.state.flow, Flow::Pick) && rt.state.outdated());
+    // Nada sai pelo ajuste antigo, nem com a confirmação já aberta.
+    assert!(!rt.state.confirm && rt.state.approved().is_none());
 }
 
 #[test]
