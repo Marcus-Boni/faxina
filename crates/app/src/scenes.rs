@@ -1,11 +1,11 @@
 //! Dados de mentira para ver as telas sem tocar no disco (`--scene`) e para os testes.
 use crate::lang::Lang;
 use crate::memory::Trouble;
-use crate::state::{Flow, Preset, Run, RunStep, Screen, State};
+use crate::state::{Flow, Preset, Run, RunStep, Screen, Show, State};
 use faxina_core::disk::tree::{BigFile, Folder, Mode, Tree};
 use faxina_core::{
-    Action, Cancel, DiskChange, Group, Item, Plan, PlanLine, PlanStep, Report, Risk, Size, Skipped,
-    StepResult, Text, Volume,
+    Action, Cancel, DiskChange, Group, Item, Place, Plan, PlanLine, PlanStep, Report, Risk, Size,
+    Skipped, StepResult, Text, Volume,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -132,18 +132,33 @@ pub const ALL: &[Scene] = &[
     ("explorar", explore_start),
     ("varrendo", scanning),
     ("pastas", tree),
+    ("pastas-limpaveis", |s| painted(s, 7, Show::Folders)),
+    ("mapa", |s| painted(s, 7, Show::Map)),
+    ("mapa-en", |s| {
+        painted(s, 7, Show::Map);
+        s.lang = Lang::En;
+    }),
+    ("mapa-pasta", |s| painted(s, 9, Show::Map)),
+    ("mapa-raiz", |s| painted(s, 0, Show::Map)),
+    ("mapa-inteira", |s| painted(s, 12, Show::Map)),
+    ("mapa-muitas", |s| many_folders(s, 300)),
+    ("mapa-antigo", |s| {
+        painted(s, 0, Show::Map);
+        s.explore.old = true;
+        s.paint();
+    }),
     ("arquivos", |s| {
         tree(s);
-        s.explore.files = true;
+        s.show = Show::Files;
     }),
     ("arquivos-filtro", |s| {
         tree(s);
-        s.explore.files = true;
+        s.show = Show::Files;
         s.explore.find = rune::TextEdit::new("hiber");
     }),
     ("arquivos-nenhum", |s| {
         tree(s);
-        s.explore.files = true;
+        s.show = Show::Files;
         s.explore.find = rune::TextEdit::new("xyz");
     }),
     ("contraste", |s| {
@@ -152,6 +167,10 @@ pub const ALL: &[Scene] = &[
     }),
     ("contraste-pastas", |s| {
         tree(s);
+        s.forced = Some(night_sky());
+    }),
+    ("contraste-mapa", |s| {
+        painted(s, 9, Show::Map);
         s.forced = Some(night_sky());
     }),
     ("contraste-relatorio", |s| {
@@ -231,6 +250,10 @@ fn item(
     size: Size,
     action: Action,
 ) -> Item {
+    let places = match &action {
+        Action::Delete { paths } => paths.iter().map(|p| place(p, size.bytes())).collect(),
+        _ => vec![],
+    };
     Item {
         id: id.into(),
         name,
@@ -239,6 +262,7 @@ fn item(
         consequence,
         note: None,
         action,
+        places,
         size,
         logical: size.bytes(),
         unread: false,
@@ -249,6 +273,13 @@ fn item(
         idle_limit: None,
         by_hand: false,
         disk: (group != Group::Containers).then_some('C'),
+    }
+}
+fn place(path: &std::path::Path, bytes: u64) -> Place {
+    Place {
+        path: path.into(),
+        bytes,
+        whole: true,
     }
 }
 fn del(p: &str) -> Action {
@@ -708,8 +739,16 @@ pub fn tree(s: &mut State) {
         f(Some(0), "ProgramData", 21.0, 21.0, vec![]),
         f(Some(1), "ana", 281.0, 340.0, vec![7, 8]),
         f(Some(1), "Public", 0.1, 0.1, vec![]),
-        f(Some(5), "AppData", 146.0, 160.0, vec![]),
-        f(Some(5), "projetos", 92.0, 130.0, vec![]),
+        f(Some(5), "AppData", 146.0, 160.0, vec![9, 10, 11]),
+        f(Some(5), "projetos", 92.0, 130.0, vec![15]),
+        f(Some(7), "Local", 104.0, 116.0, vec![13, 12, 14]),
+        f(Some(7), "Roaming", 38.0, 38.0, vec![]),
+        f(Some(7), "LocalLow", 1.2, 1.2, vec![]),
+        f(Some(9), "Temp", 12.4, 12.4, vec![16]),
+        f(Some(9), "Docker", 68.0, 72.0, vec![]),
+        f(Some(9), "Microsoft", 9.6, 9.6, vec![]),
+        f(Some(8), "api-pagamentos", 12.0, 12.0, vec![]),
+        f(Some(12), "npm-cache", 12.4, 12.4, vec![]),
     ];
     let big = vec![
         BigFile {
@@ -733,6 +772,33 @@ pub fn tree(s: &mut State) {
         mode: Mode::Walk,
     }));
     s.explore.at = 1;
+}
+/// Uma pasta aberta com a lista da Limpeza já pronta.
+fn painted(s: &mut State, at: u32, show: Show) {
+    results(s);
+    tree(s);
+    (s.explore.at, s.show) = (at, show);
+    s.paint();
+}
+/// Uma pasta com mais subpastas do que cabem no mapa.
+pub fn many_folders(s: &mut State, n: u32) {
+    tree(s);
+    s.show = Show::Map;
+    let t = Arc::make_mut(s.explore.tree.as_mut().unwrap());
+    let from = t.folders.len() as u32;
+    t.folders[2].children = (from..from + n).collect();
+    for i in 0..n {
+        let bytes = 38 * GB / u64::from(n + i * i / 8);
+        t.folders.push(Folder {
+            parent: Some(2),
+            name: format!("servico-{i}").into(),
+            physical: bytes,
+            logical: bytes,
+            files: 10,
+            children: vec![],
+        });
+    }
+    s.explore.at = 2;
 }
 pub fn settings(s: &mut State) {
     disks(s);

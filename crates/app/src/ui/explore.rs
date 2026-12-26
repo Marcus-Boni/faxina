@@ -1,7 +1,9 @@
 //! O que ocupa o disco, pasta por pasta. Só mostra; quem apaga é a tela de Limpeza.
 use super::{heading, para};
 use crate::icons;
-use crate::state::{ROW, State, loose};
+use crate::lang::Lang;
+use crate::map::{self, Block, Map, Mark, Tile};
+use crate::state::{ROW, Show, State, loose};
 use crate::theme;
 use faxina_core::disk::tree::Tree;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, spacer, text};
@@ -191,6 +193,7 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                 link.role("button")
                     .focusable(true)
                     .label(name)
+                    .min_w(24.0)
                     .px(4.0)
                     .py(2.0)
                     .radius(4.0)
@@ -198,7 +201,7 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                     .on_press(move |s: &mut State, tx: &mut Tx| s.open_folder(id, tx))
             }])
         });
-    let files = e.files;
+    let files = s.show == Show::Files;
     let found = if files {
         matching(t, &e.find.text)
     } else {
@@ -260,6 +263,7 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                             Line {
                                 name: f.name.to_string(),
                                 under: None,
+                                mark: mark_of(s, t, Tile::Folder(id), 0),
                                 physical: f.physical,
                                 logical: f.logical,
                                 of: here.physical,
@@ -280,6 +284,7 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                                 )
                                 .into(),
                             under: None,
+                            mark: mark_of(s, t, Tile::Loose, loose),
                             physical: loose,
                             logical: loose,
                             of: here.physical,
@@ -305,13 +310,16 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                     SegmentedControl::new(
                         &[
                             l.t("Pastas", "Folders"),
+                            l.t("Mapa", "Map"),
                             l.t("Maiores arquivos", "Largest files"),
                         ],
-                        Some(files as usize),
+                        Show::ALL.iter().position(|x| *x == s.show),
                     )
+                    .segment_key(1, "tab-map")
                     .label(l.t("Mostrar", "Show"))
-                    .fit()
-                    .on_pick(|s: &mut State, i, _tx| s.explore.files = i == 1)
+                    // Cada aba do tamanho do próprio texto: o caminho ao lado precisa do lugar.
+                    .width(Some(260.0))
+                    .on_pick(|s: &mut State, i, _tx| s.show = Show::ALL[i])
                     .build(k)
                     .key("tab"),
                 )
@@ -346,7 +354,19 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                 ),
         )
         .children(empty)
-        .child(k.scroll_bar(list))
+        .child(match s.show {
+            Show::Map => blocks(s, k, t),
+            _ => k.scroll_bar(list),
+        })
+        .children(legend(s, k, t).map(|t| {
+            text(t)
+                .key("legend")
+                .role("status")
+                .min_h(16.0)
+                .font(theme::small())
+                .color(k.c.text_muted)
+                .wrap()
+        }))
         .children((t.unread > 0).then(|| {
             text(format!(
                 "{} {}",
@@ -359,8 +379,254 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
             .font(theme::small())
             .color(k.c.text_muted)
             .wrap()
-            .pb(12.0)
         }))
+        .pb(12.0)
+}
+
+/// Uma linha que diz o que o azul quer dizer nesta pasta, ou por que ainda não há azul.
+fn legend(s: &State, k: &Kit, t: &Tree) -> Option<String> {
+    let l = s.lang;
+    let e = &s.explore;
+    // Num tema de contraste, a cor é a que a pessoa escolheu no Windows.
+    let blue = if k.is_increased_contrast() {
+        l.t("destaque", "the highlight color")
+    } else {
+        l.t("azul", "blue")
+    };
+    let pt = l == Lang::Pt;
+    if e.old {
+        let said = l.t(
+            "Esta varredura é de antes da última limpeza. Varra de novo para ver os tamanhos de agora.",
+            "This scan is from before the last cleanup. Scan again to see current sizes.",
+        );
+        return Some(said.into());
+    }
+    if s.show == Show::Files {
+        return None;
+    }
+    let Some(marks) = &e.marks else {
+        return Some(match (s.analyzing.is_some(), pt) {
+            (true, true) => {
+                format!("O que dá para limpar aparece em {blue} quando a análise terminar.")
+            }
+            (true, false) => {
+                format!("What can be cleaned shows in {blue} when the analysis finishes.")
+            }
+            // Fazendo a conta: a linha guarda o lugar da frase.
+            _ if !s.items.is_empty() && !s.outdated() => String::new(),
+            (_, true) => {
+                format!("Analise de novo, em Limpeza, para ver em {blue} o que dá para limpar.")
+            }
+            _ => format!("Analyze again, in Clean up, to see in {blue} what can be cleaned."),
+        });
+    };
+    Some(match map::mark(t, marks, e.at) {
+        Some(m) if m.whole => l
+            .t(
+                "Esta pasta inteira está na lista da Limpeza.",
+                "This whole folder is on the Clean up list.",
+            )
+            .into(),
+        Some(m) if pt => format!(
+            "Em {blue}, o que a Limpeza oferece: até {} nesta pasta. O que perde dados não é marcado.",
+            l.size(m.bytes)
+        ),
+        Some(m) => format!(
+            "In {blue}, what Clean up offers: up to {} in this folder. What loses data is not marked.",
+            l.size(m.bytes)
+        ),
+        None => l
+            .t(
+                "Nenhuma pasta daqui está na lista da Limpeza.",
+                "No folder here is on the Clean up list.",
+            )
+            .into(),
+    })
+}
+
+/// "até 32,4 GB dá para limpar"
+fn offer(s: &State, m: Mark) -> String {
+    let l = s.lang;
+    let (a, b) = (l.t("até", "up to"), l.t("dá para limpar", "can be cleaned"));
+    format!("{a} {} {b}", l.size(m.bytes))
+}
+
+/// O que a Limpeza oferece em uma linha ou em um bloco com `bytes` bytes.
+fn mark_of(s: &State, t: &Tree, tile: Tile, bytes: u64) -> Option<Mark> {
+    let marks = s.explore.marks.as_ref()?;
+    match tile {
+        Tile::Folder(id) => map::mark(t, marks, id),
+        // Destes só se sabe quando a pasta inteira sai.
+        _ => map::mark(t, marks, s.explore.at)
+            .filter(|m| m.whole)
+            .map(|m| Mark { bytes, ..m }),
+    }
+}
+
+/// A pasta aberta em blocos, cada um do tamanho do que ocupa.
+fn blocks(s: &State, k: &Kit, t: &Tree) -> El {
+    let l = s.lang;
+    let area = s.map_area.get();
+    let m = map::layout(t, s.explore.at, area);
+    let label = format!(
+        "{} {}",
+        l.t("Mapa de", "Map of"),
+        super::clean::shown(&t.path(s.explore.at))
+    );
+    let told = m.blocks.iter().any(|b| b.tile == Tile::Rest);
+    let rest = m.rest.filter(|_| !told).map(|(n, bytes)| {
+        let (n, size) = (n as u64, l.size(bytes));
+        match (l, n) {
+            (Lang::Pt, 1) => format!("Pequena demais para o mapa: 1 pasta, {size}."),
+            (Lang::Pt, _) => format!(
+                "Pequenas demais para o mapa: {} pastas, {size} ao todo.",
+                l.count(n)
+            ),
+            (_, 1) => format!("Too small for the map: 1 folder, {size}."),
+            _ => format!(
+                "Too small for the map: {} folders, {size} in total.",
+                l.count(n)
+            ),
+        }
+    });
+    let nothing = m.blocks.is_empty() && m.rest.is_none();
+    let nothing = nothing.then(|| {
+        l.t(
+            "Nada aqui ocupa espaço no disco.",
+            "Nothing here takes up disk space.",
+        )
+        .to_owned()
+    });
+    col()
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .gap(6.0)
+        .child(
+            col()
+                .key("map")
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .role("group")
+                .label(label)
+                .focus_group()
+                .focus_group_wrap(false)
+                .focus_group_memory(true)
+                .children(m.blocks.iter().map(|b| block(s, k, t, b, &m))),
+        )
+        // Sempre com a altura de uma linha: se ela mudasse o mapa de tamanho, o mapa poderia mudar a linha de volta.
+        .child(
+            text(rest.or(nothing).unwrap_or_default())
+                .key("rest")
+                .font(theme::small())
+                .color(k.c.text_muted)
+                .h(16.0),
+        )
+}
+
+fn block(s: &State, k: &Kit, t: &Tree, b: &Block, m: &Map) -> El {
+    let l = s.lang;
+    let shown = m.shown;
+    let ([x, y, w, h], area) = (b.at, s.map_area.get());
+    let (wide, tall) = (w * area[0], h * area[1]);
+    // "Mais N pastas" soma o que sai de cada uma.
+    let inside = || {
+        let left = &t.folders[s.explore.at as usize].children[shown..];
+        let each = left
+            .iter()
+            .filter_map(|&c| mark_of(s, t, Tile::Folder(c), 0));
+        let bytes = each.map(|m| m.bytes).sum();
+        let whole = false;
+        (b.tile == Tile::Rest && bytes > 0).then_some(Mark { bytes, whole })
+    };
+    let mark = mark_of(s, t, b.tile, b.bytes).or_else(inside);
+    let whole = mark.is_some_and(|m| m.whole);
+    // Só contorno: não abre nada.
+    let still = b.tile == Tile::Loose && !whole;
+    let [fill, ink, soft, ring] = if whole {
+        let ink = k.c.submit_fg;
+        [k.c.bg_icon_button_contrast, ink, ink, ink]
+    } else {
+        [
+            theme::track(k),
+            k.c.text_base,
+            k.c.text_muted,
+            k.c.bg_accent,
+        ]
+    };
+    let name = match b.tile {
+        Tile::Folder(id) => t.folders[id as usize].name.to_string(),
+        Tile::Loose => l
+            .t(
+                "Arquivos soltos nesta pasta",
+                "Files directly in this folder",
+            )
+            .into(),
+        Tile::Rest => match m.rest.unwrap_or_default().0 {
+            1 => l.t("Mais 1 pasta", "1 more folder").into(),
+            n if l == Lang::Pt => format!("Mais {} pastas", l.count(n as u64)),
+            n => format!("{} more folders", l.count(n as u64)),
+        },
+    };
+    let offer = mark.map(|m| offer(s, m));
+    let full = [Some(name.clone()), Some(l.size(b.bytes)), offer.clone()];
+    let full = full.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let line = |t: String, font, ink| text(t).font(font).color(ink).truncate().w_full();
+    let part = mark.filter(|m| !m.whole).map(|m| {
+        el().pin(Some(0.0), None, None, Some(0.0))
+            .h(6.0)
+            .w_frac((m.bytes as f64 / b.bytes.max(1) as f64) as f32)
+            .min_w(4.0)
+            .fill(k.c.bg_accent)
+    });
+    let e = col()
+        .key(b.tile.key())
+        .absolute_frac(x, y)
+        .w_frac(w)
+        .h_frac(h)
+        .px(8.0)
+        .py(5.0)
+        .radius(4.0)
+        .clip_rounded(4.0)
+        .fill(if still { k.c.page } else { fill })
+        // Da cor da página, faz o espaço entre os blocos.
+        .border(
+            1.0,
+            if k.is_increased_contrast() {
+                super::edge(k)
+            } else if still {
+                fill
+            } else {
+                k.c.page
+            },
+        )
+        .label(full.clone())
+        .help(full)
+        .children((wide >= 64.0 && tall >= 32.0).then(|| line(name, theme::small(), ink)))
+        .children(
+            (wide >= 64.0 && tall >= 52.0)
+                .then(|| line(l.size(b.bytes), theme::num(theme::strong()), ink)),
+        )
+        .children(
+            offer
+                .filter(|_| wide >= 150.0 && tall >= 78.0)
+                .map(|t| line(t, theme::small(), soft)),
+        )
+        .children(part);
+    let press = |e: El| {
+        e.role("button")
+            .focusable(true)
+            .hover(theme::pointed(k, whole))
+            .focus_ring(2.0, -3.0, ring)
+    };
+    match b.tile {
+        Tile::Folder(id) => {
+            press(e).on_press(move |s: &mut State, tx: &mut Tx| s.open_folder(id, tx))
+        }
+        Tile::Rest => press(e).on_press(move |s: &mut State, tx: &mut Tx| s.list_rest(shown, tx)),
+        Tile::Loose => e.role("img"),
+    }
 }
 
 /// Quais dos maiores arquivos têm o texto no nome ou no caminho.
@@ -380,6 +646,7 @@ pub fn matching(t: &Tree, find: &str) -> Vec<usize> {
 struct Line {
     name: String,
     under: Option<String>,
+    mark: Option<Mark>,
     physical: u64,
     logical: u64,
     of: u64,
@@ -389,7 +656,9 @@ struct Line {
 
 fn line(s: &State, k: &Kit, x: Line) -> El {
     let l = s.lang;
-    let share = (x.physical as f64 / x.of.max(1) as f64) as f32;
+    let share = |b: u64| (b as f64 / x.of.max(1) as f64).clamp(0.0, 1.0) as f32;
+    let blue = x.mark.map_or(0, |m| m.bytes);
+    let offer = x.mark.map(|m| offer(s, m));
     let apparent = (x.logical > x.physical + x.physical / 10).then(|| {
         format!(
             "{} {}",
@@ -401,6 +670,7 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
         Some(x.name.clone()),
         apparent.clone(),
         Some(l.size(x.physical)),
+        offer.clone(),
     ]
     .into_iter()
     .flatten()
@@ -434,7 +704,7 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
                         .color(k.c.text_base)
                         .truncate(),
                 )
-                .children(x.under.map(|u| {
+                .children(x.under.or(offer).map(|u| {
                     text(u)
                         .font(theme::small())
                         .color(k.c.text_muted)
@@ -458,9 +728,10 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
                 .a11y_hidden()
                 .child(
                     el().h_full()
-                        .w_frac(share.clamp(0.0, 1.0))
+                        .w_frac(share(x.physical - blue.min(x.physical)))
                         .fill(theme::used(k)),
-                ),
+                )
+                .child(el().h_full().w_frac(share(blue)).fill(k.c.bg_accent)),
         )
         .child(
             row().w(84.0).justify_end().child(
@@ -528,6 +799,7 @@ fn file_row(s: &State, k: &Kit, t: &Tree, i: usize) -> El {
         Line {
             name: f.name.to_string(),
             under: Some(super::clean::shown(&folder)),
+            mark: None,
             physical: f.physical,
             logical: f.logical,
             of: t.big[0].physical,

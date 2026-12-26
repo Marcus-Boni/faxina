@@ -69,6 +69,7 @@ impl Entry {
             consequence,
             note: None,
             action: Action::Delete { paths: vec![] },
+            places: vec![],
             size: Size::Measuring,
             logical: 0,
             unread: false,
@@ -282,6 +283,13 @@ impl Entry {
         if !matches!(self.meter, Meter::Fixed(_)) {
             self.item.logical = sum(|m| m.logical);
         }
+        let whole = self.meter != Meter::Unlinked;
+        let place = |(p, m): (&PathBuf, &Measure)| Place {
+            path: p.clone(),
+            bytes: m.reclaimable.filter(|_| !whole).unwrap_or(m.physical),
+            whole,
+        };
+        self.item.places = self.what.iter().zip(&self.parts).map(place).collect();
     }
     /// O que volta ao disco logo depois deste passo, sem contar o que depende de outro.
     pub fn sure(&self) -> u64 {

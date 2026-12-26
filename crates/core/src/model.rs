@@ -94,6 +94,16 @@ impl Size {
     }
 }
 
+/// Uma pasta ou um arquivo que o item limpa.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub path: PathBuf,
+    /// No máximo isto volta.
+    pub bytes: u64,
+    /// Sai inteira. Falso: só uma parte, que a ferramenta escolhe.
+    pub whole: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Item {
     /// Estável entre análises.
@@ -106,6 +116,8 @@ pub struct Item {
     /// Observação sobre o ganho ou a ordem ("volta só depois do pnpm store prune").
     pub note: Option<Text>,
     pub action: Action,
+    /// De onde sai cada parte do tamanho. Só para mostrar: o que será apagado é `action`.
+    pub places: Vec<Place>,
     pub size: Size,
     /// Tamanho lógico, como o Explorer mostra.
     pub logical: u64,

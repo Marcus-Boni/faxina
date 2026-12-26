@@ -188,6 +188,41 @@ fn docker_on_this_computer_and_its_real_error() {
     assert!(said.unwrap().pt.contains("access denied"));
 }
 
+/// O mapa pinta só o que sai: do armazém do pnpm, os pacotes sem dono, e nunca a pasta vizinha que o comando também lê.
+#[test]
+fn places_say_how_much_can_leave_each_folder() {
+    let lab = Lab::new();
+    let big = "x".repeat(50_000);
+    let used = lab.put("local/store/usado", &big);
+    lab.put("local/store/orfao", &big);
+    fs::hard_link(used, lab.at("code/usado")).unwrap();
+    let places = |meter: Meter, tool: bool| {
+        let e = Entry::new(
+            "x",
+            Text::default(),
+            Group::Packages,
+            Risk::Safe,
+            Text::default(),
+        );
+        let store = [lab.at("local/store")];
+        let mut e = if tool {
+            e.command(lab.at("bin/x.exe"), vec![], store)
+        } else {
+            e.delete(store)
+        };
+        e.watch = vec![lab.at("local")];
+        let mut e = e.meter(meter);
+        e.measure(&Default::default(), &AtomicBool::new(false));
+        assert_eq!(e.item.places.len(), 1);
+        e.item.places.remove(0)
+    };
+    let all = places(Meter::All, false);
+    assert!(all.whole && all.path == lab.at("local/store") && all.bytes >= 100_000);
+    assert_eq!(places(Meter::Links, true), all);
+    let some = places(Meter::Unlinked, true);
+    assert!(!some.whole && some.bytes >= 50_000 && some.bytes < 100_000);
+}
+
 /// O histórico não pode chamar de crescimento o que só não deu para ler da outra vez.
 #[test]
 fn a_folder_that_did_not_open_is_told_apart_from_an_empty_one() {

@@ -142,9 +142,20 @@ pub fn track(k: &Kit) -> Color {
     h(if k.dark { "#303030" } else { "#e2e2e2" })
 }
 
+/// Bloco do mapa sob o mouse; `whole` é o azul.
+pub fn pointed(k: &Kit, whole: bool) -> Color {
+    match (k.is_increased_contrast(), whole) {
+        (true, true) => k.c.bg_icon_button_contrast,
+        (true, false) => track(k),
+        (_, true) => h(PRESSED),
+        _ => h(if k.dark { "#3a3a3a" } else { "#d4d4d4" }),
+    }
+}
+
+const PRESSED: &str = "#1d4ed8";
 /// Botão principal, chapado: uma ação azul por tela.
 pub fn primary(k: &Kit) -> ButtonSkin {
-    flat(k, k.c.bg_icon_button_contrast, h("#1d4ed8"))
+    flat(k, k.c.bg_icon_button_contrast, h(PRESSED))
 }
 
 fn flat(k: &Kit, fill: Color, hover: Color) -> ButtonSkin {

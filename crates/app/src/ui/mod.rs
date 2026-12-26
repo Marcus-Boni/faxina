@@ -49,7 +49,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             Flow::Cleaning(r) => flow::cleaning(s, r, k),
             Flow::Done(r) => flow::done(s, r, k),
         },
-        Screen::Explore => explore::view(s, k),
+        Screen::Explore => {
+            if let Some(area) = cx.layout_size("map") {
+                s.map_area.set(area);
+            }
+            explore::view(s, k)
+        }
         Screen::History => history::view(s, k),
         Screen::Settings => settings::view(s, k),
     };

@@ -4,6 +4,7 @@ use pick::Before;
 pub use pick::{GOALS, Goal, Order, Preset};
 
 use crate::lang::Lang;
+use crate::map::{self, Marks, Tile};
 use crate::memory::Memory;
 use crate::record::{self, Record};
 use faxina_core::disk::{
@@ -11,8 +12,8 @@ use faxina_core::disk::{
     walk::Stats,
 };
 use faxina_core::{
-    Action, AnalyzeEvent, Cancel, CleanEvent, Config, DiskChange, Group, Item, Plan, Report, Risk,
-    Size, StepResult, Text, Volume,
+    Action, AnalyzeEvent, Cancel, CleanEvent, Config, DiskChange, Group, Item, Place, Plan, Report,
+    Risk, Size, StepResult, Text, Volume,
 };
 use rune::prefs::Prefs;
 use rune::tok::motion;
@@ -79,13 +80,28 @@ impl Run {
     }
 }
 
+/// Como Explorar mostra o disco.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Show {
+    #[default]
+    Folders,
+    Map,
+    Files,
+}
+impl Show {
+    pub const ALL: [Show; 3] = [Show::Folders, Show::Map, Show::Files];
+}
+
 #[derive(Default)]
 pub struct Explore {
     /// Vale mais que a posição na lista: um disco pode entrar ou sair com o app aberto.
     pub letter: char,
     pub tree: Option<Arc<Tree>>,
     pub at: u32,
-    pub files: bool,
+    /// O que a Limpeza oferece em cada pasta. `None` = ainda não se sabe.
+    pub marks: Option<Marks>,
+    /// Varrido antes da última limpeza: os tamanhos já não são estes.
+    pub old: bool,
     pub scanning: Option<Cancel>,
     pub turbo: bool,
     pub seen: (u64, u64),
@@ -156,6 +172,12 @@ pub struct State {
     pub record: Option<PathBuf>,
 
     pub explore: Explore,
+    /// Fora de `Explore`: outra varredura ou outro disco não mudam o jeito de ver.
+    pub show: Show,
+    /// Tamanho do mapa na tela, em pontos.
+    pub map_area: std::cell::Cell<[f32; 2]>,
+    /// Descarta marcas feitas para uma lista ou varredura que já foi trocada.
+    paints: u64,
     /// O que já foi varrido nos outros discos.
     pub scans: BTreeMap<char, Explore>,
     /// Tema de contraste imposto por uma cena; no uso normal quem diz é o Windows.
@@ -256,6 +278,9 @@ impl State {
             trouble: false,
             record: None,
             explore: Explore::default(),
+            show: Show::default(),
+            map_area: std::cell::Cell::new([596.0, 280.0]),
+            paints: 0,
             scans: BTreeMap::new(),
             forced: None,
             roots,
@@ -442,6 +467,8 @@ impl State {
     }
 
     pub fn forget(&mut self, everything: bool) {
+        self.explore.marks = None;
+        self.paints += 1;
         self.open = None;
         self.goal = None;
         self.before = None;
@@ -495,6 +522,7 @@ impl State {
         if !self.hands_on {
             self.arrange();
         }
+        self.paint();
     }
 
     // ---- simular e limpar ----
@@ -746,6 +774,13 @@ impl State {
         };
         self.memory.today = record::today();
         self.memory.cleaned(&self.asked, &report);
+        let touched = report.steps.iter().any(|x| x.removed > 0 || x.freed > 0);
+        self.paints += 1;
+        for e in self.scans.values_mut().chain([&mut self.explore]) {
+            e.marks = None;
+            // Uma varredura em andamento viu parte do disco antes da limpeza.
+            e.old |= touched && (e.tree.is_some() || e.scanning.is_some());
+        }
         let rest = self.shortfall(&report).unwrap_or_default();
         tx.announce(format!("{title} {rest}"), LiveRegion::Polite);
         self.flow = Flow::Done(report);
@@ -878,8 +913,43 @@ impl State {
         let old = std::mem::replace(&mut self.explore, next);
         self.scans
             .extend(now.map(|c| (c, Explore { letter: c, ..old })));
+        self.paint();
     }
-    /// Abre uma pasta. O foco vai para a primeira linha ou, na volta, para a pasta de onde se saiu.
+    /// Refaz as marcas do que a Limpeza oferece. Sem a lista inteira, nenhuma marca: metade delas pareceria tudo.
+    pub fn paint(&mut self) {
+        self.paints += 1;
+        self.explore.marks = None;
+        let Some(t) = self.explore.tree.clone() else {
+            return;
+        };
+        if self.explore.old || self.items.is_empty() || self.analyzing.is_some() || self.outdated()
+        {
+            return;
+        }
+        // Azul não convida a perder dados.
+        let shown = self.visible();
+        let shown = shown.filter(|i| Self::selectable(i) && i.risk != Risk::Loss);
+        let places: Vec<Place> = shown.flat_map(|i| i.places.iter().cloned()).collect();
+        let Some(h) = self.handle.clone() else {
+            self.explore.marks = Some(map::marks(&t, &places));
+            return;
+        };
+        let turn = self.paints;
+        work(
+            "faxina-mapa",
+            h.clone(),
+            move || {
+                let marks = map::marks(&t, &places);
+                h.update(move |s, _| {
+                    if s.paints == turn {
+                        s.explore.marks = Some(marks);
+                    }
+                });
+            },
+            |_, _| {},
+        );
+    }
+    /// Abre uma pasta. O foco vai para o começo ou, na volta, para a pasta de onde se saiu.
     pub fn open_folder(&mut self, id: u32, tx: &mut Tx) {
         let from = std::mem::replace(&mut self.explore.at, id);
         let Some(t) = &self.explore.tree else { return };
@@ -889,9 +959,17 @@ impl State {
         {
             up = t.folders[c as usize].parent;
         }
+        match self.show {
+            Show::Map => self.focus_map(up, tx),
+            _ => self.focus_row(up, tx),
+        }
+    }
+    fn focus_row(&self, child: Option<u32>, tx: &mut Tx) {
+        let Some(t) = &self.explore.tree else { return };
+        let id = self.explore.at;
         let (loose, bytes) = loose(t, id);
         let kids = &t.folders[id as usize].children;
-        let row = up
+        let row = child
             .and_then(|c| kids.iter().position(|&k| k == c))
             .map_or(0, |i| i + (bytes > 0 && i >= loose) as usize);
         let list = self.explore.list();
@@ -901,10 +979,29 @@ impl State {
         }
         tx.focus_when_shown_in(list, row.to_string(), tx.focus_visible());
     }
+    fn focus_map(&self, child: Option<u32>, tx: &mut Tx) {
+        let Some(t) = &self.explore.tree else { return };
+        let m = map::layout(t, self.explore.at, self.map_area.get());
+        let tile = |want: Tile| m.blocks.iter().map(|b| b.tile).find(|t| *t == want);
+        let first = || m.blocks.iter().map(|b| b.tile).find(|t| *t != Tile::Loose);
+        // A pasta de onde se saiu pode ser uma das que não couberam.
+        let from = child.and_then(|c| tile(Tile::Folder(c)).or(tile(Tile::Rest)));
+        match from.or_else(first) {
+            Some(t) => tx.focus_when_shown_in("map", t.key(), tx.focus_visible()),
+            None => tx.focus("tab-map", tx.focus_visible()),
+        }
+    }
+    /// Do mapa para a lista, na primeira pasta que não coube nele.
+    pub fn list_rest(&mut self, shown: usize, tx: &mut Tx) {
+        let Some(t) = &self.explore.tree else { return };
+        let first = t.folders[self.explore.at as usize].children.get(shown);
+        self.show = Show::Folders;
+        self.focus_row(first.copied(), tx);
+    }
     /// Uma pasta acima. Falso = já está na raiz, ou não há pastas na tela.
     pub fn up(&mut self, tx: &mut Tx) -> bool {
         let e = &self.explore;
-        if self.screen != Screen::Explore || e.files || e.scanning.is_some() {
+        if self.screen != Screen::Explore || self.show == Show::Files || e.scanning.is_some() {
             return false;
         }
         let parent = e
@@ -992,6 +1089,7 @@ impl State {
     /// Fim de uma varredura, com pastas ou com erro. O disco pode ter saído no meio dela.
     fn scanned(&mut self, tx: &mut Tx) {
         self.explore.scanning = None;
+        self.paint();
         if !matches!(self.flow, Flow::Cleaning(_)) {
             self.drives(faxina_core::volumes());
         }
@@ -1003,6 +1101,7 @@ impl State {
             return;
         }
         match self.explore.tree {
+            Some(_) if self.show == Show::Map => self.focus_map(None, tx),
             Some(_) => tx.focus_when_shown_in(self.explore.list(), "0", tx.focus_visible()),
             None => tx.focus("go-walk", tx.focus_visible()),
         }

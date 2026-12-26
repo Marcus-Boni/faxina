@@ -1,9 +1,9 @@
 use crate::lang::Lang;
 use crate::record::Record;
 use crate::scenes;
-use crate::state::{Flow, State, loose, no_effect};
+use crate::state::{Flow, Show, State, loose, no_effect};
 use crate::ui::{explore::matching, on_key, view};
-use faxina_core::{AnalyzeEvent, CleanEvent, Plan, Size};
+use faxina_core::{AnalyzeEvent, CleanEvent, Group, Plan, Risk, Size, StepResult, Text};
 use rune::prefs::Prefs;
 use rune::{Color, Env, Key, KeyEvent, Mods, Runtime};
 
@@ -28,25 +28,36 @@ fn show(scene: fn(&mut State), size: (f32, f32), dark: bool) -> Runtime<State> {
 
 #[test]
 fn every_scene_is_accessible_and_fits() {
-    let mut bad = vec![];
-    for (name, scene) in scenes::ALL {
-        for size in [(860.0, 480.0), (1080.0, 660.0)] {
-            let rt = show(*scene, size, true);
-            bad.extend(rt.a11y_audit().iter().map(|i| format!("{name}: {i:?}")));
-            bad.extend(
-                rt.duplicate_keys()
-                    .iter()
-                    .map(|k| format!("{name}: chave repetida {k:?}")),
-            );
-            // RollingText relata 4 pontos por dentro, sem efeito na tela.
-            bad.extend(
-                rt.overflow_warnings()
-                    .iter()
-                    .map(|w| format!("{name}: {w:?}"))
-                    .filter(|w| !w.contains("/lg-")),
-            );
-        }
-    }
+    let check = |name: &str, scene: fn(&mut State), size| {
+        let rt = show(scene, size, true);
+        let issues = rt.a11y_audit();
+        let mut bad: Vec<_> = issues.iter().map(|i| format!("{name}: {i:?}")).collect();
+        let twice = rt.duplicate_keys();
+        bad.extend(
+            twice
+                .iter()
+                .map(|k| format!("{name}: chave repetida {k:?}")),
+        );
+        // RollingText relata 4 pontos por dentro, sem efeito na tela.
+        let over = rt.overflow_warnings();
+        let over = over.iter().map(|w| format!("{name}: {w:?}"));
+        bad.extend(over.filter(|w| !w.contains("/lg-")));
+        bad
+    };
+    let mut bad = std::thread::scope(|t| {
+        let all = scenes::ALL.chunks(8).map(|some| {
+            t.spawn(move || {
+                let sizes = [(860.0, 480.0), (1080.0, 660.0)];
+                let each = some.iter().flat_map(|x| sizes.map(|size| (x, size)));
+                each.flat_map(|((name, scene), size)| check(name, *scene, size))
+                    .collect::<Vec<_>>()
+            })
+        });
+        let all: Vec<_> = all.collect();
+        all.into_iter()
+            .flat_map(|x| x.join().unwrap())
+            .collect::<Vec<_>>()
+    });
     bad.sort();
     bad.dedup();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -379,7 +390,7 @@ fn folders_can_be_walked_with_the_keyboard() {
 #[test]
 fn backspace_edits_the_filter_instead_of_leaving_the_folder() {
     let mut rt = show(scenes::tree, (1080.0, 660.0), true);
-    rt.state.explore.files = true;
+    rt.state.show = Show::Files;
     rt.state.explore.find = rune::TextEdit::new("hiberx");
     rt.update(|_, tx| tx.focus("find", true));
     rt.frame(1.0 / 60.0);
@@ -522,7 +533,7 @@ fn a_new_list_starts_at_the_top() {
             f
         })
         .collect();
-    s.explore.files = true;
+    s.show = Show::Files;
     s.explore.tree = Some(std::sync::Arc::new(t));
     let mut rt = Runtime::new(s, view, (1080.0, 660.0), Env::new(true, 1.0));
     rt.frame(0.0);
@@ -1131,4 +1142,206 @@ fn a_cleanup_is_remembered_when_confirmed_and_when_it_ends() {
     assert!(freed > 0 && rt.state.memory.months().is_empty());
     rt.update(|s, tx| s.finish(r, tx));
     assert_eq!(rt.state.memory.months()[0].1, freed);
+}
+
+fn scene(name: &str) -> fn(&mut State) {
+    scenes::ALL.iter().find(|x| x.0 == name).unwrap().1
+}
+/// O que o leitor de tela diz do elemento com esta chave.
+fn spoken(rt: &Runtime<State>, key: &str) -> String {
+    let mut all = rt.elements().into_iter();
+    all.find(|e| e.key.as_deref() == Some(key))
+        .and_then(|e| e.label)
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_map_is_walked_with_the_keyboard() {
+    let mut rt = show(scene("mapa"), (1080.0, 740.0), true);
+    // Sobe de AppData: o foco fica no bloco de onde se saiu.
+    press(&mut rt, Key::Backspace, false);
+    assert_eq!((rt.state.explore.at, focus(&rt)), (5, "m-7".into()));
+    // Desce de novo: o foco vai para o maior bloco que abre, e as setas andam entre eles.
+    press(&mut rt, Key::Enter, false);
+    assert_eq!((rt.state.explore.at, focus(&rt)), (7, "m-9".into()));
+    press(&mut rt, Key::Right, false);
+    assert_eq!(focus(&rt), "m-10");
+    // Em uma pasta sem subpastas o foco não se perde.
+    press(&mut rt, Key::Enter, false);
+    assert_eq!((rt.state.explore.at, focus(&rt)), (10, "tab-map".into()));
+    press(&mut rt, Key::Left, true);
+    assert_eq!((rt.state.explore.at, focus(&rt)), (7, "m-10".into()));
+    // Outro disco e outra varredura não trocam o jeito de ver.
+    rt.state.pick_drive('D');
+    assert_eq!(rt.state.show, Show::Map);
+}
+
+#[test]
+fn the_rest_opens_the_list_where_the_map_stopped() {
+    let equal = |s: &mut State| {
+        scenes::many_folders(s, 90);
+        let t = std::sync::Arc::make_mut(s.explore.tree.as_mut().unwrap());
+        t.folders[2].physical = 90 << 20;
+        for id in t.folders[2].children.clone() {
+            t.folders[id as usize].physical = 1 << 20;
+        }
+        // Uma pasta vazia não conta, e a última que ocupa espaço está na lista da Limpeza.
+        let last = t.folders[2].children[89];
+        let mut empty = t.folders[last as usize].clone();
+        empty.physical = 0;
+        t.folders.push(empty);
+        t.folders[2].children.push(last + 1);
+        let mark = crate::map::Mark {
+            bytes: 1 << 20,
+            whole: true,
+        };
+        s.explore.marks = Some([(last, mark)].into());
+    };
+    let mut rt = show(equal, (1080.0, 740.0), true);
+    let m = crate::map::layout(
+        rt.state.explore.tree.as_ref().unwrap(),
+        2,
+        rt.state.map_area.get(),
+    );
+    assert!(m.shown > 10 && m.rest == Some((90 - m.shown, (90 - m.shown as u64) << 20)));
+    assert_eq!(
+        spoken(&rt, "m-rest"),
+        format!(
+            "Mais {0} pastas, {0} MB, até 1,0 MB dá para limpar",
+            90 - m.shown
+        )
+    );
+    rt.update(|_, tx| tx.focus("m-rest", true));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.show, Show::Folders);
+    assert_eq!(focus(&rt), m.shown.to_string());
+}
+
+/// O nome da pasta de cada marca, com quanto dela pode sair.
+fn painted(s: &State) -> Vec<(String, u64)> {
+    let t = s.explore.tree.as_ref().unwrap();
+    let all = s.explore.marks.iter().flatten();
+    let mut all: Vec<_> = all
+        .map(|(id, m)| (t.folders[*id as usize].name.to_string(), m.bytes))
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn what_loses_data_or_cannot_be_picked_has_no_mark() {
+    let mut s = state();
+    scene("mapa")(&mut s);
+    let has = |s: &State, name: &str| painted(s).iter().any(|x| x.0 == name);
+    assert!(has(&s, "Temp") && has(&s, "Microsoft") && has(&s, "Roaming"));
+    s.show_group(Group::Browsers, false);
+    assert!(has(&s, "Temp") && !has(&s, "Microsoft"));
+    s.show_all_groups();
+    for i in &mut s.items {
+        match i.id.as_str() {
+            "temp" => i.blocked = Some(Text::same("x")),
+            "biome" => i.risk = Risk::Loss,
+            _ => {}
+        }
+    }
+    s.paint();
+    assert!(has(&s, "Microsoft") && !has(&s, "Temp") && !has(&s, "Roaming"));
+}
+
+#[test]
+fn an_unfinished_list_paints_nothing() {
+    let mut s = state();
+    scene("mapa")(&mut s);
+    assert!(!painted(&s).is_empty());
+    s.forget(true);
+    assert!(s.explore.marks.is_none());
+    let mut s = state();
+    scene("mapa")(&mut s);
+    s.analyzing = Some(Default::default());
+    s.paint();
+    assert!(s.explore.marks.is_none());
+    // Quando a análise termina, a varredura que já estava aberta ganha as cores.
+    let mut s = state();
+    scenes::tree(&mut s);
+    scenes::results(&mut s);
+    assert!(!painted(&s).is_empty());
+}
+
+#[test]
+fn a_cleanup_makes_every_scan_old() {
+    let after = |freed: u64| {
+        let mut rt = show(scene("mapa"), (1080.0, 740.0), true);
+        rt.state.explore.letter = 'C';
+        rt.state.pick_drive('D');
+        scenes::tree(&mut rt.state);
+        let step = StepResult {
+            freed,
+            ..Default::default()
+        };
+        let report = faxina_core::Report {
+            steps: vec![step],
+            ..Default::default()
+        };
+        // `finish` lê os discos deste computador, e o D: pode não existir aqui.
+        rt.state.explore.scanning = Some(Default::default());
+        rt.update(|s, tx| s.finish(report, tx));
+        rt.state
+    };
+    let mut s = after(1);
+    assert!(s.explore.old && s.explore.marks.is_none() && s.scans[&'C'].old);
+    // Nem com a lista refeita: os tamanhos do mapa continuam os de antes.
+    scenes::results(&mut s);
+    assert!(s.explore.marks.is_none());
+    // Uma varredura no meio da limpeza viu parte do disco antes dela.
+    let mut rt = show(scenes::scanning, (1080.0, 740.0), true);
+    let step = StepResult {
+        removed: 1,
+        ..Default::default()
+    };
+    let report = faxina_core::Report {
+        steps: vec![step],
+        ..Default::default()
+    };
+    rt.update(|s, tx| s.finish(report, tx));
+    assert!(rt.state.explore.old);
+    // Uma limpeza que não tirou nada não muda tamanho nenhum.
+    let s = after(0);
+    assert!(!s.explore.old && !s.scans[&'C'].old);
+}
+
+#[test]
+fn the_list_says_what_the_map_paints() {
+    let at = |name: &str| show(scene(name), (1080.0, 740.0), true);
+    let (map, list) = (at("mapa"), at("pastas-limpaveis"));
+    let said = spoken(&map, "m-9");
+    assert_eq!(said, "Local, 104,0 GB, até 17,9 GB dá para limpar");
+    assert!(spoken(&list, "0").ends_with("104,0 GB, até 17,9 GB dá para limpar"));
+    // E escrito na tela, não só dito.
+    for rt in [&map, &list] {
+        let seen = format!("{:?}", rt.elements());
+        assert!(seen.contains("\"até 17,9 GB dá para limpar\""));
+    }
+    // Sem nada para limpar, nada é prometido.
+    assert_eq!(spoken(&map, "m-11"), "LocalLow, 1,2 GB");
+}
+
+#[test]
+fn the_map_can_be_read_in_both_themes() {
+    for dark in [true, false] {
+        let k = crate::theme::kit(dark);
+        let apart = |a: Color, b: Color, min: f32| {
+            let light = |c: Color| c.luminance() + 0.05;
+            let (a, b) = (light(a), light(b));
+            assert!(a.max(b) / a.min(b) >= min, "escuro: {dark}, {}", a / b);
+        };
+        let (gray, blue) = (crate::theme::track(&k), k.c.bg_icon_button_contrast);
+        for on in [blue, crate::theme::pointed(&k, true)] {
+            apart(k.c.submit_fg, on, 4.5);
+        }
+        for on in [gray, crate::theme::pointed(&k, false)] {
+            apart(k.c.text_muted, on, 4.5);
+        }
+        apart(k.c.bg_accent, gray, 3.0);
+    }
 }

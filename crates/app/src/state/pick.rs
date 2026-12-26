@@ -114,6 +114,7 @@ impl State {
         self.discard();
         let v: Vec<String> = self.hidden.iter().map(|g| format!("{g:?}")).collect();
         self.save("ocultos", &v);
+        self.paint();
     }
 
     pub fn set_compact(&mut self, on: bool) {
