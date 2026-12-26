@@ -36,6 +36,8 @@ pub(crate) struct Entry {
     pub set: Option<(&'static str, PathBuf)>,
     /// Pastas medidas antes e depois do comando, quando ele mexe em mais do que `what`.
     pub watch: Vec<PathBuf>,
+    /// Pastas em que o comando também mexe, fora das medidas acima.
+    pub reach: Vec<PathBuf>,
     /// O que o comando apaga e não está em pasta nenhuma: os contêineres parados do Docker.
     pub gone: Vec<String>,
     /// Programas que precisam estar fechados.
@@ -83,6 +85,7 @@ impl Entry {
             meter: Meter::All,
             set: None,
             watch: vec![],
+            reach: vec![],
             gone: vec![],
             closed: vec![],
             locks: vec![],

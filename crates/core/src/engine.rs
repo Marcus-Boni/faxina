@@ -115,7 +115,7 @@ pub(crate) fn analyze_in(
     if everything {
         env.measured.lock().unwrap().clear();
     }
-    let guard = Guard::new(env);
+    let guard = Guard::new(env, cfg);
     let (done, total) = (AtomicU32::new(0), AtomicU32::new(0));
     let (tx, rx) = channel::<Job>();
     let rx = Mutex::new(rx);

@@ -74,6 +74,7 @@ impl Lab {
         let cfg = Config {
             project_roots: vec![at("code")],
             stale_days: 30,
+            protected: vec![],
         };
         Self { base, env, cfg }
     }

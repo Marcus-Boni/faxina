@@ -102,7 +102,7 @@ fn protected_folder_inside_an_allowed_root_survives() {
     let plan = lab.simulate(std::slice::from_ref(&e.item));
     lab.env.personal.push(keep.parent().unwrap().into());
     let target = &e.what[0];
-    let refused = Guard::new(&lab.env).open(&e, target, key_of(target).unwrap());
+    let refused = Guard::new(&lab.env, &lab.cfg).open(&e, target, key_of(target).unwrap());
     assert!(matches!(
         refused,
         Err(Error::Refused(Refused::Protected(_)))
@@ -124,7 +124,7 @@ fn project_in_documents_is_allowed_but_not_documents() {
     lab.clean(plan);
     assert!(!lab.at("home/Documents/code/app/node_modules").exists());
     let mut e = delete_entry("x", &[&lab.at("home/Documents/code")]);
-    Guard::new(&lab.env).admit(&mut e);
+    Guard::new(&lab.env, &lab.cfg).admit(&mut e);
     assert!(e.what.is_empty());
 }
 
@@ -507,7 +507,7 @@ fn age_is_checked_again_for_each_path() {
     clean::remember(std::slice::from_ref(&e));
     // O passo já começou quando alguém voltou a usar a pasta.
     lab.put("Temp/x/a.txt", "y");
-    let (guard, mut r) = (Guard::new(&lab.env), StepResult::default());
+    let (guard, mut r) = (Guard::new(&lab.env, &lab.cfg), StepResult::default());
     clean::delete(
         &guard,
         &e,
@@ -611,7 +611,7 @@ fn a_shortcut_in_an_app_package_leads_nowhere() {
 fn a_sandbox_that_could_not_be_checked_gives_nothing() {
     let lab = Lab::new();
     // Não existe quando a trava nasce, então ela não sabe onde a pasta fica de verdade.
-    let guard = Guard::new(&lab.env);
+    let guard = Guard::new(&lab.env, &lab.cfg);
     lab.put("work/a.txt", "x");
     fs::create_dir_all(lab.at("LocalLow")).unwrap();
     junction(&lab.at("LocalLow/NVIDIA"), &lab.at("work"));
@@ -653,4 +653,111 @@ fn projects_alone_can_be_looked_at_again() {
     assert!(all.contains(&Group::Packages) && all.contains(&Group::Projects));
     let some = seen(false);
     assert!(!some.is_empty() && some.iter().all(|g| *g == Group::Projects));
+}
+
+/// A pasta escolhida vale mesmo onde as proteções do Faxina abrem exceção: projeto em Documentos e armazém do pnpm.
+#[test]
+fn a_folder_the_person_protected_is_never_offered() {
+    let mut lab = Lab::new();
+    lab.stale_project("code/app");
+    lab.stale_project("code/app2");
+    lab.stale_project("home/Documents/code/doc");
+    lab.cfg.project_roots = vec![lab.at("code"), lab.at("home/Documents/code")];
+    let offered = |lab: &Lab| {
+        let ids = ["code/app", "code/app2", "home/Documents/code/doc"];
+        let items = ids.map(|p| {
+            let id = format!("node_modules:{}", lab.at(p).display());
+            lab.item(&id, Group::Projects)
+        });
+        let plan = lab.simulate(&items);
+        let root = |s: &PlanStep| s.item.id.rsplit('\\').next().unwrap().to_owned();
+        plan.steps.iter().map(root).collect::<Vec<_>>()
+    };
+    assert_eq!(offered(&lab), ["app", "app2", "doc"]);
+    // Vizinho de nome parecido continua na lista, e o Windows não distingue maiúsculas.
+    let shouted = lab.at("code/app").display().to_string().to_uppercase();
+    lab.cfg.protected = vec![shouted.into(), lab.at("home/Documents")];
+    assert_eq!(offered(&lab), ["app2"]);
+    // Uma pasta lá no fundo segura a que está em volta dela.
+    lab.cfg.protected = vec![lab.at("code/app2/node_modules/lib")];
+    assert_eq!(offered(&lab), ["app", "doc"]);
+    // Só o que se pediu: proteger o código não segura as dependências ao lado.
+    lab.put("code/app/src/a.js", "");
+    age(&lab.at("code/app/src"), 100);
+    lab.git("code/app", &["add", "."]);
+    lab.git("code/app", &["commit", "-qm", "b"]);
+    age(&lab.at("code/app"), 100);
+    lab.cfg.protected = vec![lab.at("code/app/src"), lab.at("does-not-exist")];
+    assert_eq!(offered(&lab), ["app", "app2", "doc"]);
+}
+
+#[test]
+fn commands_that_reach_a_protected_folder_do_not_run() {
+    let mut lab = Lab::new();
+    let store = lab.put("store/v10/files/a.bin", "x");
+    let store = store.parent().unwrap().parent().unwrap().to_owned();
+    lab.put("store/v10/index/a.json", "{}");
+    lab.put("local/pnpm-cache/dlx/a.js", "x");
+    lab.put("bin/pnpm.cmd", &format!("@echo {}\r\n", store.display()));
+    lab.put("local/pip/cache/a.bin", "x");
+    lab.put("bin/pip.cmd", "@exit /b 0\r\n");
+    let offered = |lab: &Lab| {
+        let pnpm = crate::packages::pnpm(&lab.env, &AtomicBool::new(false));
+        let pip = lab.group(Group::Packages);
+        let mut all: Vec<_> = pnpm.into_iter().chain(pip).collect();
+        all.retain(|e| ["pip", "pnpm"].contains(&e.item.id.split(':').next().unwrap()));
+        assert_eq!(all.len(), 2);
+        let guard = Guard::new(&lab.env, &lab.cfg);
+        all.retain_mut(|e| guard.admit(e));
+        all.iter()
+            .map(|e| e.item.name.pt.clone())
+            .collect::<Vec<_>>()
+    };
+    let (pnpm, pip) = ("Pacotes sem uso do pnpm (v10)", "Cache do pip");
+    assert_eq!(offered(&lab), [pnpm, pip]);
+    for (folder, left) in [
+        ("store", pip),
+        ("store/v10/files", pip),
+        ("store/v10/index", pip),
+        ("local/pnpm-cache/dlx", pip),
+        ("local/pip", pnpm),
+        ("local/pip/cache", pnpm),
+    ] {
+        lab.cfg.protected = vec![lab.at(folder)];
+        assert_eq!(offered(&lab), [left], "{folder}");
+    }
+}
+
+/// Protegida depois da simulação: a trava vale no instante de apagar, não só na tela.
+#[test]
+fn a_folder_protected_after_the_preview_stays() {
+    let mut lab = Lab::new();
+    let modules = lab.stale_project("code/app").join("node_modules");
+    let cache = lab.put("local/pip/cache/a.bin", "x");
+    lab.put("bin/pip.cmd", &format!("@del \"{}\"\r\n", cache.display()));
+    let project = lab.found()[0].item.clone();
+    let plan = lab.simulate(&[project, lab.item("pip", Group::Packages)]);
+    assert_eq!(plan.steps.len(), 2);
+    let e = lab.found().remove(0);
+    let key = key_of(&modules).unwrap();
+
+    lab.cfg.protected = vec![lab.at("code"), lab.at("local/pip/cache")];
+    let refused = Guard::new(&lab.env, &lab.cfg).open(&e, &modules, key);
+    assert!(matches!(
+        refused,
+        Err(Error::Refused(Refused::Protected(_)))
+    ));
+    let report = lab.clean(plan.clone());
+    assert!(
+        report
+            .steps
+            .iter()
+            .all(|s| s.error.is_some() && s.freed == 0)
+    );
+    assert!(modules.join("lib/index.js").exists() && cache.exists());
+
+    // Sem a proteção, o mesmo plano apaga: foi ela que segurou.
+    lab.cfg.protected.clear();
+    lab.clean(plan);
+    assert!(!modules.exists() && !cache.exists());
 }

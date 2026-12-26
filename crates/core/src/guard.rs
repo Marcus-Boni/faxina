@@ -2,7 +2,7 @@
 use crate::entry::{Entry, Meter};
 use crate::env::Env;
 use crate::measure::subdirs;
-use crate::model::Action;
+use crate::model::{Action, Config};
 use faxina_disk::remove::{self, Error, FileKey, Target, What};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,8 @@ pub(crate) fn is_cloud(name: &str) -> bool {
 
 /// Caminhos reais, já resolvidos.
 pub(crate) struct Guard {
+    /// As que a pessoa escolheu: nenhuma exceção vale para elas.
+    chosen: Vec<PathBuf>,
     always: Vec<PathBuf>,
     personal: Vec<PathBuf>,
     /// Onde programas isolados, sem acesso às pastas da pessoa, escrevem: como se chama e como é de verdade.
@@ -36,7 +38,7 @@ pub(crate) struct Guard {
 }
 
 impl Guard {
-    pub fn new(env: &Env) -> Self {
+    pub fn new(env: &Env, cfg: &Config) -> Self {
         let (home, local, roaming) = (&env.home, &env.local, &env.roaming);
         let vars = [
             "SYSTEMROOT",
@@ -85,6 +87,7 @@ impl Guard {
                 // Se ela não abre, fica um lugar que nunca confere, e nada dali sai.
                 .map(|d| (d.clone(), d.canonicalize().unwrap_or_default()))
                 .collect(),
+            chosen: finals(&cfg.protected),
             always: finals(&always),
             personal: finals(&env.personal),
         }
@@ -116,8 +119,9 @@ impl Guard {
         // Um projeto pode morar em Documentos; nada mais dali pode ser tocado.
         let lifted = |p: &&PathBuf| e.project.is_none() || !root.starts_with(p);
         let protected = self
-            .always
+            .chosen
             .iter()
+            .chain(&self.always)
             .chain(self.personal.iter().filter(lifted))
             .cloned()
             .collect();
@@ -127,10 +131,13 @@ impl Guard {
     /// Só o que passaria pela trava aparece na tela. Falso = não sobrou nada para oferecer.
     pub fn admit(&self, e: &mut Entry) -> bool {
         let had = !e.what.is_empty();
-        // Um comando esvazia tudo ou nada. O do pnpm só tira pacotes sem uso, de um armazém que mora em lugar protegido.
-        if matches!(e.item.action, Action::Command { .. }) && e.meter != Meter::Unlinked {
-            let mut all = self.always.iter().chain(&self.personal);
-            let folders = e.what.iter().chain(&e.watch);
+        // Um comando esvazia tudo ou nada.
+        if matches!(e.item.action, Action::Command { .. }) {
+            // O do pnpm só tira pacotes sem uso, de um armazém que mora em lugar protegido.
+            let ours = self.always.iter().chain(&self.personal);
+            let ours = ours.filter(|_| e.meter != Meter::Unlinked);
+            let mut all = self.chosen.iter().chain(ours);
+            let folders = e.what.iter().chain(&e.watch).chain(&e.reach);
             let Ok(reals) = folders
                 .map(|p| p.canonicalize())
                 .collect::<Result<Vec<_>, _>>()

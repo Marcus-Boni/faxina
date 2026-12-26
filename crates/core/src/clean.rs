@@ -139,7 +139,7 @@ fn step(
     }
     match &item.action {
         Action::Delete { paths } if matches!(fresh.item.action, Action::Delete { .. }) => {
-            let guard = Guard::new(env);
+            let guard = Guard::new(env, cfg);
             let (mut open, mut at) = (programs(), Instant::now());
             for p in paths {
                 if cancel.load(Relaxed) {

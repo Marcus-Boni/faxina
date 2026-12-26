@@ -461,7 +461,7 @@ fn repository_pointing_to_another_computer_is_not_read() {
 #[test]
 fn projects_inside_a_cloud_folder_stay() {
     let lab = Lab::new();
-    let guard = Guard::new(&lab.env);
+    let guard = Guard::new(&lab.env, &lab.cfg);
     for (dir, offered) in [
         ("code/Dropbox (Eu)/app", false),
         ("code/dropbox-clone", true),

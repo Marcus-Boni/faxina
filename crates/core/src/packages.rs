@@ -4,7 +4,7 @@ use crate::catalog::guide;
 use crate::entry::{Entry, Meter};
 use crate::env::Env;
 use crate::guard::is_leftover;
-use crate::measure::{inside, subdirs};
+use crate::measure::{exists, inside, subdirs};
 use crate::model::*;
 use crate::pieces::{self, cache, pieces};
 use crate::tools::{self, args};
@@ -359,20 +359,22 @@ pub(crate) fn pnpm(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
             pt: format!("Pacotes sem uso do pnpm ({version})").into(),
             en: format!("Unused pnpm packages ({version})").into(),
         };
-        out.push(
-            Entry::new(
-                format!("pnpm:{}", store.display()),
-                title,
-                Group::Packages,
-                Risk::Safe,
-                Text::new(
-                    "Remove só pacotes que nenhum projeto usa.",
-                    "Removes only packages no project uses.",
-                ),
-            )
-            .command(exe, with("prune"), [files])
-            .meter(Meter::Unlinked),
-        );
+        let mut e = Entry::new(
+            format!("pnpm:{}", store.display()),
+            title,
+            Group::Packages,
+            Risk::Safe,
+            Text::new(
+                "Remove só pacotes que nenhum projeto usa.",
+                "Removes only packages no project uses.",
+            ),
+        )
+        .command(exe, with("prune"), [files])
+        .meter(Meter::Unlinked);
+        // O comando também limpa as listas de versões e as ferramentas antigas do `pnpm dlx`.
+        e.reach = vec![store, env.local.join("pnpm-cache")];
+        e.reach.retain(|p| exists(p));
+        out.push(e);
     }
     out
 }

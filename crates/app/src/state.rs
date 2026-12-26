@@ -213,6 +213,7 @@ impl State {
         Config {
             project_roots: self.roots().to_vec(),
             stale_days: self.stale_days,
+            protected: vec![],
         }
     }
 

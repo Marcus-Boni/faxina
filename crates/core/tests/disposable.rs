@@ -110,6 +110,7 @@ fn recycle_bin() {
     let cfg = Config {
         project_roots: vec![],
         stale_days: 30,
+        protected: vec![],
     };
     let bins = || -> Vec<Item> {
         let mut all = analyzed(&cfg);
@@ -176,6 +177,7 @@ fn cleanup() {
     let cfg = Config {
         project_roots: vec![root.clone()],
         stale_days: 30,
+        protected: vec![],
     };
     let cancel = Cancel::default();
     let items = analyzed(&cfg);

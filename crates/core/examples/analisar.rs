@@ -33,6 +33,7 @@ fn main() {
         Config {
             project_roots,
             stale_days,
+            protected: vec![],
         },
         Cancel::default(),
     );

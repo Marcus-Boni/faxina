@@ -60,7 +60,7 @@ pub(crate) fn lookup(
         _ if item.group == Group::Projects => projects::lookup(env, cfg, &item.id, cancel),
         _ => pick(memo.groups[item.group as usize].get_or_init(|| group(env, item.group, cancel))),
     }?;
-    if !Guard::new(env).admit(&mut e) {
+    if !Guard::new(env, cfg).admit(&mut e) {
         return None;
     }
     e.settle(env);

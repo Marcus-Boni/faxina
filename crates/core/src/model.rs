@@ -115,6 +115,8 @@ pub struct Config {
     /// Pastas onde procurar projetos.
     pub project_roots: Vec<PathBuf>,
     pub stale_days: u32,
+    /// Pastas que a pessoa mandou nunca tocar, nem o que está dentro nem o que está em volta.
+    pub protected: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
