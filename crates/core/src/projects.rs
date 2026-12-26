@@ -580,7 +580,7 @@ fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
             }
         }
     }
-    if has_link(&common) || !dir.starts_with(&common) && has_link(&dir) {
+    if has_link(&common) || dir != common && has_link(&dir) {
         return Err(());
     }
     // Objetos emprestados de outro repositório, que pode emprestar de um terceiro.

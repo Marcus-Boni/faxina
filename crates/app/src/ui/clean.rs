@@ -78,7 +78,17 @@ pub fn view(s: &State, k: &Kit) -> El {
                         .child(spacer())
                         .children(busy.then(|| analyzing(s, k))),
                 )
-                .children(head),
+                .children(head)
+                .children(s.trouble.then(|| {
+                    text(l.t(
+                        "O Faxina falhou e parou no meio. Nada foi apagado. Clique em Analisar de novo; se repetir, os detalhes estão na pasta de registros, em Ajustes.",
+                        "Faxina failed and stopped halfway. Nothing was deleted. Click Analyze again; if it repeats, the details are in the records folder, under Settings.",
+                    ))
+                    .key("trouble")
+                    .font(theme::small())
+                    .color(k.c.danger.fg)
+                    .wrap()
+                })),
         )
         .child(scroller(
             k,

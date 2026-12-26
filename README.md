@@ -16,7 +16,7 @@ Get the zip from [Releases](https://github.com/Marcus-Boni/faxina/releases), ext
 gh attestation verify faxina-v0.1.1-windows-x64.zip --repo Marcus-Boni/faxina
 ```
 
-To remove it, delete the extracted folder and `%APPDATA%\dev.faxina.app`, where the settings are. The graphics cache in `%LOCALAPPDATA%\rune\pipeline-cache` is small and shared with other apps made with Rune.
+To remove it, delete the extracted folder and `%APPDATA%\dev.faxina.app`, where the settings and the cleanup records are. The graphics cache in `%LOCALAPPDATA%\rune\pipeline-cache` is small and shared with other apps made with Rune.
 
 ![Cleanup screen, light theme](docs/cleanup-light.png)
 

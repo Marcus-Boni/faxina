@@ -126,6 +126,36 @@ pub fn view(s: &State, k: &Kit) -> El {
                         .key("add"),
                 ),
         )
+        .children(s.roots.is_some().then(|| {
+            row()
+                .key("auto")
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(
+                    text(if s.roots().is_empty() {
+                        l.t(
+                            "Sem pastas, os projetos parados não são procurados.",
+                            "With no folders, idle projects are not searched.",
+                        )
+                    } else {
+                        l.t("Lista escolhida por você.", "List chosen by you.")
+                    })
+                    .font(theme::small())
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+                )
+                .child(
+                    Button::new(l.t("Detectar sozinho", "Detect automatically"))
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Large)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.detect_roots(tx))
+                        .build(k)
+                        .key("detect"),
+                )
+        }))
         .children(s.roots().iter().enumerate().map(|(i, p)| {
             let shown = super::clean::shown(p);
             row()
@@ -160,6 +190,19 @@ pub fn view(s: &State, k: &Kit) -> El {
                         .key("rm"),
                 )
         }));
+    let records = Button::new(l.t("Abrir pasta", "Open folder"))
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Large)
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            let Some(dir) = s.records() else { return };
+            // Antes da primeira limpeza ela ainda não existe.
+            let _ = std::fs::create_dir_all(&dir);
+            if let Err(e) = tx.open_path(&dir) {
+                eprintln!("registros: {e:?}");
+            }
+        })
+        .build(k)
+        .key("records");
     super::page("settings").child(scroller(
         k,
         "settings-list",
@@ -181,6 +224,15 @@ pub fn view(s: &State, k: &Kit) -> El {
             ))
             .child(roots)
             .child(Divider::horizontal().build(k))
+            .child(setting(
+                "log",
+                l.t("Registros", "Records"),
+                Some(l.t(
+                    "O que cada limpeza apagou fica anotado só neste computador. As últimas 50 são guardadas.",
+                    "What each cleanup deleted is written down on this computer only. The last 50 are kept.",
+                )),
+                records,
+            ))
             .child(
                 text(format!("Faxina {} · MIT", env!("CARGO_PKG_VERSION")))
                     .font(theme::small())

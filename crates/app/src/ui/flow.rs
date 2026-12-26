@@ -4,7 +4,7 @@ use crate::icons;
 use crate::lang::Lang;
 use crate::state::{Run, State};
 use crate::theme;
-use faxina_core::{Plan, Report, Risk, StepResult};
+use faxina_core::{Item, Plan, Report, Risk, StepResult};
 use rune::tok::motion;
 use rune::{El, Transition, Tx, col, icon, row, spacer, text};
 use rune_kit::{
@@ -149,7 +149,7 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
             Button::new(l.t("Voltar", "Back"))
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::ExtraLarge)
-                .on_press(|s: &mut State| s.back())
+                .on_press(|s: &mut State, tx: &mut Tx| s.back(tx))
                 .build(k)
                 .key("back"),
         )
@@ -422,22 +422,90 @@ pub fn done(s: &State, r: &Report, k: &Kit) -> El {
                 .w_full()
                 .gap(4.0)
                 .child(heading(k, title))
-                .child(para(k, sub.join(" "))),
+                .child(para(k, sub.join(" ")))
+                .children(s.shortfall(r).map(|t| {
+                    text(t)
+                        .font(theme::strong())
+                        .color(k.c.text_base)
+                        .wrap()
+                        .pt(4.0)
+                })),
         )
         .child(disks(s, k, r.disks.iter().map(|d| d.letter), |v| {
             (v.free, 0)
         }));
-    let body = col().children(r.steps.iter().enumerate().map(|(i, x)| result(s, k, i, x)));
-    let foot = footer(k).child(spacer()).child(
-        Button::new(l.t("Analisar de novo", "Analyze again"))
-            .skin(theme::primary(k))
-            .control_size(ControlSize::ExtraLarge)
-            .icon(&icons::REFRESH)
-            .on_press(|s: &mut State, tx: &mut Tx| s.analyze(tx))
-            .build(k)
-            .key("again"),
-    );
+    let never = s.asked.iter().skip(r.steps.len()).enumerate();
+    let body = col()
+        .children(r.steps.iter().enumerate().map(|(i, x)| result(s, k, i, x)))
+        .children(never.map(|(i, x)| not_run(s, k, i, x)));
+    let foot = footer(k)
+        .children(s.record.as_ref().map(|_| {
+            Button::new(l.t("Abrir registro", "Open record"))
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::ExtraLarge)
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    if let Some(p) = &s.record
+                        && let Err(e) = tx.open_path(p)
+                    {
+                        eprintln!("registro: {e:?}");
+                    }
+                })
+                .build(k)
+                .key("record")
+        }))
+        .child(spacer())
+        .children((!s.unfinished(r).is_empty()).then(|| {
+            Button::new(l.t("Tentar de novo o que faltou", "Retry what is left"))
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::ExtraLarge)
+                .on_press(|s: &mut State| s.retry())
+                .build(k)
+                .key("retry")
+        }))
+        .child(
+            Button::new(l.t("Analisar de novo", "Analyze again"))
+                .skin(theme::primary(k))
+                .control_size(ControlSize::ExtraLarge)
+                .icon(&icons::REFRESH)
+                .on_press(|s: &mut State, tx: &mut Tx| s.analyze(tx))
+                .build(k)
+                .key("again"),
+        );
     page(k, "done", head, body, foot)
+}
+
+fn not_run(s: &State, k: &Kit, i: usize, x: &Item) -> El {
+    let l = s.lang;
+    let row = row()
+        .w_full()
+        .py(12.0)
+        .gap(14.0)
+        .center_y()
+        .child(
+            row().w(18.0).center().child(
+                icon(&glyphs::MINUS, 14.0)
+                    .color(k.c.text_faint)
+                    .a11y_hidden(),
+            ),
+        )
+        .child(
+            text(l.text(&x.name).to_owned())
+                .font(theme::strong())
+                .color(k.c.text_muted)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            text(l.t("Não chegou a rodar", "Did not run"))
+                .font(theme::small())
+                .color(k.c.text_muted),
+        );
+    col()
+        .key(format!("n-{i}"))
+        .w_full()
+        .child(Divider::horizontal().build(k))
+        .child(row)
 }
 
 fn result(s: &State, k: &Kit, i: usize, x: &StepResult) -> El {

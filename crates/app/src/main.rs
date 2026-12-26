@@ -2,6 +2,7 @@
 //! Faxina: devolve o espaço que as ferramentas de desenvolvimento ocupam no disco.
 mod icons;
 mod lang;
+mod record;
 mod scenes;
 mod state;
 #[cfg(test)]
@@ -48,6 +49,9 @@ fn main() {
         Lang::from_system(&rune::system_languages())
     };
     let state = State::new(prefs, system);
+    if let Some(dir) = state.records() {
+        record::log_crashes(dir);
+    }
     state::system_labels(state.lang);
     let (scheme, place) = (state.scheme, state.prefs.get::<SavedPlacement>("janela"));
 

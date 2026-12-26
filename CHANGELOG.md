@@ -9,6 +9,23 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Caches of apps made with Electron or WebView2, found by the shape of the folder: Notion, Discord, Teams, Outlook, WhatsApp and others. Logins, messages and settings stay. Content stored for offline use is a separate item and never comes selected.
 - Update installers kept by apps, pnpm version lists, NVIDIA shader cache in `LocalLow`, the `next dev` cache, and browsers used by agents through Playwright and idle for over 14 days.
 - Old Node (nvm) and Rust (rustup) versions appear with the command that removes them. Faxina does not remove them.
+- Each cleanup writes a text record on this computer: what was confirmed, before anything is deleted, and the result of each item. The last 50 are kept. Open it from the report or from Settings.
+- The report sums up what failed, what was kept and what did not run, and "Retry what is left" takes only that back to the preview.
+- "Detect automatically" brings back the automatic search for project folders.
+
+### Changed
+
+- The analysis is faster: a recent `node_modules` or `target` rules a project out before git runs, each folder is listed once, and the uv cache no longer waits for the projects.
+- Changing the idle time or the project folders only looks at the projects again and keeps your other selections.
+- While a command's result is being measured, the screen says so.
+
+### Fixed
+
+- An internal failure no longer leaves the window stuck. The screen says what happened and the details go to the records folder.
+
+### Security
+
+- A link created inside `LocalLow` or an app package, where sandboxed apps can write, cannot lead a cleanup to another folder.
 
 ## [0.1.1] - 2026-12-26
 

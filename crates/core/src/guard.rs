@@ -31,8 +31,8 @@ pub(crate) fn is_cloud(name: &str) -> bool {
 pub(crate) struct Guard {
     always: Vec<PathBuf>,
     personal: Vec<PathBuf>,
-    /// `AppData\LocalLow`, como se escreve e como é de verdade.
-    low: (PathBuf, PathBuf),
+    /// Onde programas isolados, sem acesso às pastas da pessoa, escrevem: como se chama e como é de verdade.
+    sandboxed: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Guard {
@@ -78,9 +78,12 @@ impl Guard {
             .dir("CLAUDE_CONFIG_DIR", home.join(".claude"))
             .join("projects");
         always.extend(subdirs(&claude).into_iter().map(|p| p.join("memory")));
-        let low = local.with_file_name("LocalLow");
+        let sandboxed = [local.with_file_name("LocalLow"), local.join("Packages")];
         Self {
-            low: (low.clone(), low.canonicalize().unwrap_or_default()),
+            sandboxed: sandboxed
+                .into_iter()
+                .filter_map(|d| Some((d.clone(), d.canonicalize().ok()?)))
+                .collect(),
             always: finals(&always),
             personal: finals(&env.personal),
         }
@@ -93,13 +96,14 @@ impl Guard {
             None => {
                 let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
                 let real = dir.canonicalize()?;
-                // Um programa isolado, sem acesso às pastas da pessoa, escreve em `LocalLow`: um atalho criado ali faria o
-                // Faxina apagar outra coisa por ele.
-                if let Ok(rel) = dir.strip_prefix(&self.low.0)
-                    && !real
-                        .as_os_str()
-                        .eq_ignore_ascii_case(self.low.1.join(rel).as_os_str())
-                {
+                // Um atalho criado ali por um programa isolado faria o Faxina apagar outra coisa por ele.
+                let moved = |(named, base): &(PathBuf, PathBuf)| {
+                    dir.strip_prefix(named).is_ok_and(|rel| {
+                        let expected = base.join(rel);
+                        !real.as_os_str().eq_ignore_ascii_case(expected.as_os_str())
+                    })
+                };
+                if self.sandboxed.iter().any(moved) {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }
                 real

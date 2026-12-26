@@ -586,7 +586,27 @@ fn playwright_browsers_need_proof_that_nobody_uses_them() {
     assert!(offered());
 }
 
-/// `LocalLow` aceita escrita de programas isolados: um atalho ali não pode levar a limpeza para outro lugar.
+/// Programas isolados escrevem em `Packages` e `LocalLow`: um atalho ali não pode levar a limpeza para outro lugar.
+#[test]
+fn a_shortcut_in_an_app_package_leads_nowhere() {
+    let lab = Lab::new();
+    let app = "local/Packages/1.Chat_a/LocalCache/Local/Chat/EBWebView";
+    lab.put(&format!("{app}/Local State"), "{}");
+    lab.put(&format!("{app}/Default/Preferences"), "{}");
+    let work = lab.put("work/book/Code Cache/novel.txt", "x");
+    let found = || {
+        let all = lab.group(Group::Browsers);
+        let cache = all.iter().find(|e| e.item.id.starts_with("app-cache:"));
+        !names(&lab.simulate(&[cache.unwrap().item.clone()])).is_empty()
+    };
+    let link = lab.at(&format!("{app}/Partitions"));
+    junction(&link, &lab.at("work"));
+    assert!(!found() && work.exists());
+    fs::remove_dir(&link).unwrap();
+    fs::rename(lab.at("work"), &link).unwrap();
+    assert!(found());
+}
+
 #[test]
 fn a_shortcut_in_local_low_leads_nowhere() {
     let lab = Lab::new();

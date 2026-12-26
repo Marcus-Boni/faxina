@@ -1,8 +1,9 @@
 use crate::lang::Lang;
+use crate::record::Record;
 use crate::scenes;
 use crate::state::{Flow, State};
 use crate::ui::view;
-use faxina_core::{AnalyzeEvent, CleanEvent, Size};
+use faxina_core::{AnalyzeEvent, CleanEvent, Plan, Size};
 use rune::prefs::Prefs;
 use rune::{Env, Key, KeyEvent, Runtime};
 
@@ -249,4 +250,87 @@ fn changing_project_settings_keeps_the_other_choices() {
     assert!(!s.checked.contains(&project));
     let after: Vec<bool> = other.iter().map(|id| s.checked.contains(id)).collect();
     assert!(after == before && before.contains(&true));
+}
+
+#[test]
+fn the_report_says_what_was_left_and_offers_only_that() {
+    let mut s = state();
+    scenes::done(&mut s);
+    let Flow::Done(r) = &s.flow else { panic!() };
+    let said = s.shortfall(r).unwrap();
+    assert_eq!(said, "1 item falhou, 12 arquivos ficaram.");
+    let left: Vec<&str> = s.unfinished(r).iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(left, [&*s.asked[0].id, &*s.asked[1].id]);
+
+    let mut r = r.clone();
+    r.steps.truncate(3);
+    assert_eq!(s.unfinished(&r).len(), s.asked.len() - 1);
+    assert!(s.shortfall(&r).unwrap().contains("não cheg"));
+    for x in &mut r.steps {
+        (x.error, x.skipped_total) = (None, 0);
+    }
+    s.asked.truncate(3);
+    assert!(s.shortfall(&r).is_none() && s.unfinished(&r).is_empty());
+}
+
+/// Uma falha interna no meio da limpeza não pode prender a tela nem esconder o que já saiu.
+#[test]
+fn a_crash_while_cleaning_becomes_a_report() {
+    let mut s = state();
+    scenes::cleaning(&mut s);
+    s.asked = s.chosen().cloned().collect();
+    let mut now = s.volumes.clone();
+    now[0].free += 5 << 30;
+    let r = s.broken(now);
+    assert_eq!(r.steps.len(), 4);
+    assert!(r.steps[..3].iter().all(|x| x.error.is_none()));
+    assert!(r.steps[3].error.is_some() && r.steps[3].freed > 0);
+    assert_eq!(r.disks[0].after - r.disks[0].before, 5 << 30);
+    assert_eq!(s.unfinished(&r).len(), s.asked.len() - 3);
+    assert!(matches!(s.flow, Flow::Pick) && s.can_close());
+}
+
+#[test]
+fn every_cleanup_leaves_a_record() {
+    let dir = std::env::temp_dir().join(format!("faxina-registro-{}", std::process::id()));
+    let mut s = state();
+    scenes::review(&mut s);
+    let Flow::Review(plan) = &s.flow else {
+        panic!()
+    };
+    let mut r = Record::start(&dir, Lang::Pt, plan).unwrap();
+    // O plano já está no disco antes de qualquer resultado.
+    let text = std::fs::read_to_string(&r.path).unwrap();
+    let lines = || plan.steps.iter().flat_map(|p| &p.lines);
+    assert!(lines().count() > 0 && lines().all(|l| text.contains(&l.what)));
+    assert!(!text.contains("Fim da limpeza"));
+
+    scenes::done(&mut s);
+    let Flow::Done(report) = &s.flow else {
+        panic!()
+    };
+    report.steps.iter().for_each(|x| r.step(x).unwrap());
+    r.end(report).unwrap();
+    let text = std::fs::read_to_string(&r.path).unwrap();
+    for part in ["chroma.exe", "bun.exe", "uv está em uso", "Fim da limpeza"] {
+        assert!(text.contains(part), "{part}");
+    }
+
+    std::fs::write(dir.join("minhas-notas.txt"), "x").unwrap();
+    for n in 0..60 {
+        std::fs::write(dir.join(format!("limpeza-2020-01-01-{n:06}-0.txt")), "x").unwrap();
+    }
+    let last = Record::start(
+        &dir,
+        Lang::Pt,
+        &Plan {
+            steps: vec![],
+            estimate: 0,
+        },
+    )
+    .unwrap();
+    let left = std::fs::read_dir(&dir).unwrap().count();
+    assert!(left == 51 && r.path.exists() && last.path.exists());
+    drop((r, last));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

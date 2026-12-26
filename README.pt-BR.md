@@ -14,7 +14,7 @@ Baixe o zip em [Releases](https://github.com/Marcus-Boni/faxina/releases), extra
 gh attestation verify faxina-v0.1.1-windows-x64.zip --repo Marcus-Boni/faxina
 ```
 
-Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde ficam os ajustes. O cache gráfico em `%LOCALAPPDATA%\rune\pipeline-cache` é pequeno e dividido com outros programas feitos em Rune.
+Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde ficam os ajustes e os registros das limpezas. O cache gráfico em `%LOCALAPPDATA%\rune\pipeline-cache` é pequeno e dividido com outros programas feitos em Rune.
 
 ![Tela de limpeza no tema escuro](docs/limpeza-dark.png)
 

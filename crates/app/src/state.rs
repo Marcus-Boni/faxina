@@ -1,18 +1,20 @@
 //! Estado do app e tudo que roda fora da thread da tela.
 use crate::lang::Lang;
+use crate::record::Record;
 use faxina_core::disk::{
     tree::{self, Tree},
     walk::Stats,
 };
 use faxina_core::{
-    Action, AnalyzeEvent, Cancel, CleanEvent, Config, Group, Item, Plan, Report, Risk, Size,
-    StepResult, Text, Volume,
+    Action, AnalyzeEvent, Cancel, CleanEvent, Config, DiskChange, Group, Item, Plan, Report, Risk,
+    Size, StepResult, Text, Volume,
 };
 use rune::prefs::Prefs;
 use rune::tok::motion;
 use rune::{AppHandle, ColorScheme, LiveRegion, Tx, WindowPlacement};
 use rune_kit::Kit;
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
@@ -110,6 +112,14 @@ pub struct State {
     pub confirm: bool,
     working: Cancel,
     pub close_when_done: bool,
+    /// O que a última limpeza ia fazer, para saber o que faltou.
+    pub asked: Vec<Item>,
+    /// A lista tem só o que está sendo tentado de novo.
+    partial: bool,
+    /// Uma falha do próprio Faxina interrompeu a análise ou a simulação.
+    pub trouble: bool,
+    /// Arquivo com o registro da última limpeza.
+    pub record: Option<PathBuf>,
 
     pub explore: Explore,
     /// `None` = detectar sozinho.
@@ -156,6 +166,10 @@ impl State {
             confirm: false,
             working: Cancel::default(),
             close_when_done: false,
+            asked: vec![],
+            partial: false,
+            trouble: false,
+            record: None,
             explore: Explore::default(),
             roots,
             detected: vec![],
@@ -167,6 +181,11 @@ impl State {
         if let Err(e) = self.prefs.set(key, v) {
             eprintln!("preferências: {e}");
         }
+    }
+
+    /// Pasta dos registros, ao lado das preferências.
+    pub fn records(&self) -> Option<PathBuf> {
+        Some(self.prefs.path()?.parent()?.join("registros"))
     }
 
     pub fn roots(&self) -> &[PathBuf] {
@@ -249,6 +268,7 @@ impl State {
         }
         self.flow = Flow::Pick;
         self.forget(everything);
+        self.trouble = false;
         self.progress = (0, 0);
         self.volumes = faxina_core::volumes();
         self.generation += 1;
@@ -259,9 +279,10 @@ impl State {
             LiveRegion::Polite,
         );
         let detect = self.roots.is_none();
-        let spawned = std::thread::Builder::new()
-            .name("faxina-analise".into())
-            .spawn(move || {
+        let started = work(
+            "faxina-analise",
+            h.clone(),
+            move || {
                 if detect {
                     cfg.project_roots = faxina_core::default_project_roots();
                     let found = cfg.project_roots.clone();
@@ -290,14 +311,22 @@ impl State {
                         );
                     }
                 });
-            });
-        if spawned.is_err() {
+            },
+            move |s, _| {
+                if s.generation == generation {
+                    s.on_analyzed();
+                    s.trouble = true;
+                }
+            },
+        );
+        if !started {
             self.analyzing = None;
         }
     }
 
     pub fn forget(&mut self, everything: bool) {
         self.open = None;
+        self.partial = false;
         if everything {
             self.items.clear();
             self.checked.clear();
@@ -348,7 +377,6 @@ impl State {
         matches!(self.flow, Flow::Pick) && self.chosen().count() > self.measuring()
     }
     pub fn simulate(&mut self) {
-        let Some(h) = self.handle.clone() else { return };
         if !self.can_simulate() {
             return;
         }
@@ -358,12 +386,18 @@ impl State {
             .cloned()
             .collect();
         self.left_out = self.measuring();
+        self.preview(items);
+    }
+    fn preview(&mut self, items: Vec<Item>) {
+        let Some(h) = self.handle.clone() else { return };
+        self.trouble = false;
         self.flow = Flow::Simulating;
         self.working = Cancel::default();
         let (cfg, cancel) = (self.config(), self.working.clone());
-        let spawned = std::thread::Builder::new()
-            .name("faxina-simulacao".into())
-            .spawn(move || {
+        let started = work(
+            "faxina-simulacao",
+            h.clone(),
+            move || {
                 let plan = faxina_core::simulate(&cfg, &items, &cancel);
                 h.update(move |s, tx| {
                     if matches!(s.flow, Flow::Simulating) && !cancel.load(Relaxed) {
@@ -378,18 +412,80 @@ impl State {
                         );
                     }
                 });
-            });
-        if spawned.is_err() {
+            },
+            |s, _| {
+                if matches!(s.flow, Flow::Simulating) {
+                    s.flow = Flow::Pick;
+                    s.trouble = true;
+                }
+            },
+        );
+        if !started {
             self.flow = Flow::Pick;
         }
     }
 
-    pub fn back(&mut self) {
+    pub fn back(&mut self, tx: &mut Tx) {
         if matches!(self.flow, Flow::Simulating | Flow::Review(_)) {
             self.working.store(true, Relaxed);
             self.confirm = false;
             self.flow = Flow::Pick;
+            if self.partial {
+                self.analyze(tx);
+            }
         }
+    }
+
+    /// O que a última limpeza não fez por inteiro.
+    pub fn unfinished(&self, r: &Report) -> Vec<&Item> {
+        let done = |id: &str| {
+            let mut steps = r.steps.iter().filter(|x| x.id == id);
+            steps.any(|x| x.error.is_none() && x.skipped_total == 0)
+        };
+        self.asked.iter().filter(|i| !done(&i.id)).collect()
+    }
+    /// "1 item falhou, 12 arquivos ficaram", ou nada se deu tudo certo.
+    pub fn shortfall(&self, r: &Report) -> Option<String> {
+        let l = self.lang;
+        let failed = r.steps.iter().filter(|x| x.error.is_some()).count();
+        let kept: u64 = r.steps.iter().map(|x| x.skipped_total).sum();
+        let waiting = self.asked.len().saturating_sub(r.steps.len());
+        let mut parts = vec![];
+        if failed > 0 {
+            let what = match failed {
+                1 => l.t("falhou", "failed"),
+                _ => l.t("falharam", "failed"),
+            };
+            parts.push(format!("{} {what}", l.items(failed)));
+        }
+        if waiting > 0 {
+            let what = match waiting {
+                1 => l.t("não chegou a rodar", "did not run"),
+                _ => l.t("não chegaram a rodar", "did not run"),
+            };
+            parts.push(format!("{} {what}", l.items(waiting)));
+        }
+        if kept > 0 {
+            let what = match kept {
+                1 => l.t("arquivo ficou", "file was kept"),
+                _ => l.t("arquivos ficaram", "files were kept"),
+            };
+            parts.push(format!("{} {what}", l.count(kept)));
+        }
+        (!parts.is_empty()).then(|| parts.join(", ") + ".")
+    }
+    /// Volta à simulação só com o que faltou. Nada é apagado sem passar de novo pela confirmação.
+    pub fn retry(&mut self) {
+        let Flow::Done(r) = &self.flow else { return };
+        let items: Vec<Item> = self.unfinished(r).into_iter().cloned().collect();
+        if items.is_empty() || self.handle.is_none() {
+            return;
+        }
+        self.checked = items.iter().map(|i| i.id.clone()).collect();
+        self.items = items.clone();
+        self.partial = true;
+        self.left_out = 0;
+        self.preview(items);
     }
 
     /// O plano, só para quem passou pela simulação e pela confirmação.
@@ -416,6 +512,8 @@ impl State {
         self.generation += 1;
         self.volumes = faxina_core::volumes();
         self.working = Cancel::default();
+        self.asked = plan.steps.iter().map(|p| p.item.clone()).collect();
+        self.record = None;
         let steps: Vec<_> = plan
             .steps
             .iter()
@@ -436,12 +534,23 @@ impl State {
             checking: false,
         });
         let (cfg, cancel) = (self.config(), self.working.clone());
-        let back = h.clone();
-        let spawned = std::thread::Builder::new()
-            .name("faxina-limpeza".into())
-            .spawn(move || {
+        let (dir, lang) = (self.records(), self.lang);
+        let started = work(
+            "faxina-limpeza",
+            h.clone(),
+            move || {
+                // Com o disco cheio pode não dar para gravar, e é aí que a limpeza mais faz falta: segue sem registro.
+                let record = dir.and_then(|d| Record::start(&d, lang, &plan).ok());
+                let path = record.as_ref().map(|r| r.path.clone());
+                h.update(move |s, _| s.record = path);
+                let record = Mutex::new(record);
                 let sender = Mutex::new((h.clone(), Instant::now()));
                 let report = faxina_core::clean(&cfg, plan, &cancel, &|e| {
+                    if let CleanEvent::Finished { result, .. } = &e
+                        && let Some(r) = record.lock().unwrap().as_mut()
+                    {
+                        let _ = r.step(result);
+                    }
                     let mut s = sender.lock().unwrap();
                     if matches!(e, CleanEvent::Freed { .. }) {
                         if s.1.elapsed() < Duration::from_millis(100) {
@@ -454,22 +563,67 @@ impl State {
                         tx.motion(motion::SMOOTH);
                     });
                 });
-                h.update(move |s, tx| {
-                    s.volumes = faxina_core::volumes();
-                    s.flow = Flow::Done(report);
-                    s.items.clear();
-                    s.checked.clear();
-                    tx.announce(
-                        s.lang.t("Limpeza concluída", "Cleanup finished"),
-                        LiveRegion::Polite,
-                    );
-                    if s.close_when_done {
-                        tx.close_window();
-                    }
-                });
+                if let Some(r) = record.lock().unwrap().as_mut() {
+                    let _ = r.end(&report);
+                }
+                h.update(move |s, tx| s.finish(report, tx));
+            },
+            |s, tx| {
+                let report = s.broken(faxina_core::volumes());
+                s.finish(report, tx);
+            },
+        );
+        if !started {
+            self.flow = Flow::Pick;
+        }
+    }
+    fn finish(&mut self, report: Report, tx: &mut Tx) {
+        self.volumes = faxina_core::volumes();
+        let title = if report.cancelled {
+            self.lang.t("Limpeza interrompida.", "Cleanup stopped.")
+        } else {
+            self.lang.t("Limpeza concluída.", "Cleanup finished.")
+        };
+        let rest = self.shortfall(&report).unwrap_or_default();
+        tx.announce(format!("{title} {rest}"), LiveRegion::Polite);
+        self.flow = Flow::Done(report);
+        self.items.clear();
+        self.checked.clear();
+        if self.close_when_done {
+            tx.close_window();
+        }
+    }
+    /// O Faxina falhou no meio da limpeza: o relatório vale até onde se sabe.
+    pub fn broken(&mut self, now: Vec<Volume>) -> Report {
+        let Flow::Cleaning(r) = std::mem::replace(&mut self.flow, Flow::Pick) else {
+            return Report::default();
+        };
+        let mut steps: Vec<StepResult> = r.results.into_iter().flatten().collect();
+        if let Some(i) = self.asked.get(steps.len()) {
+            steps.push(StepResult {
+                id: i.id.clone(),
+                name: i.name.clone(),
+                freed: r.current_freed,
+                error: Some(Text::new(
+                    "O Faxina falhou neste item. Parte dele pode já ter sido apagada.",
+                    "Faxina failed on this item. Part of it may already be deleted.",
+                )),
+                ..Default::default()
             });
-        if spawned.is_err() {
-            back.update(|s, _| s.flow = Flow::Pick);
+        }
+        let disks = now.iter().filter_map(|v| {
+            let was = self.volumes.iter().find(|w| w.letter == v.letter)?;
+            let touched = r.steps.iter().any(|s| s.disk == Some(v.letter));
+            touched.then_some(DiskChange {
+                letter: v.letter,
+                before: was.free,
+                after: v.free,
+            })
+        });
+        Report {
+            disks: disks.collect(),
+            steps,
+            cancelled: false,
         }
     }
 
@@ -622,6 +776,32 @@ impl State {
         self.roots = Some(roots);
         self.refresh(tx);
     }
+    /// Volta a procurar sozinho as pastas de projetos.
+    pub fn detect_roots(&mut self, tx: &mut Tx) {
+        if let Err(e) = self.prefs.remove("pastas") {
+            eprintln!("preferências: {e}");
+        }
+        self.roots = None;
+        self.refresh(tx);
+    }
+}
+
+/// Roda fora da tela. Se o trabalho falhar no meio, `broke` devolve a tela a um estado que responde.
+fn work(
+    name: &str,
+    h: AppHandle<State>,
+    job: impl FnOnce() + Send + 'static,
+    broke: impl FnOnce(&mut State, &mut Tx) + Send + 'static,
+) -> bool {
+    let run = move || {
+        if catch_unwind(AssertUnwindSafe(job)).is_err() {
+            h.update(broke);
+        }
+    };
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(run)
+        .is_ok()
 }
 
 /// Rótulos que o próprio Rune desenha (botões da janela, fechar diálogo).

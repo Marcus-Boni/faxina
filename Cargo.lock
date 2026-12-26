@@ -33,6 +33,7 @@ dependencies = [
  "faxina-core",
  "rune",
  "rune-kit",
+ "windows-sys",
  "winresource",
 ]
 

@@ -373,7 +373,7 @@ pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         rune::Key::Escape if matches!(s.flow, Flow::Review(_) | Flow::Simulating) && !s.confirm => {
-            s.back();
+            s.back(tx);
             true
         }
         _ => false,

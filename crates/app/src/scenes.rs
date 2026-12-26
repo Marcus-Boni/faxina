@@ -46,6 +46,12 @@ pub const ALL: &[Scene] = &[
         });
         s.volumes[1].free += 4 * GB;
     }),
+    ("relatorio-parado", |s| {
+        done(s);
+        let Flow::Done(r) = &mut s.flow else { return };
+        r.steps.truncate(2);
+        r.cancelled = true;
+    }),
     ("explorar", explore_start),
     ("varrendo", scanning),
     ("pastas", tree),
@@ -417,8 +423,10 @@ fn run(s: &mut State) {
         checking: false,
     });
 }
-fn done(s: &mut State) {
+pub fn done(s: &mut State) {
     review(s);
+    s.asked = plan(s).steps.into_iter().map(|p| p.item).collect();
+    s.record = Some(r"C:\registros\limpeza.txt".into());
     let mut steps: Vec<_> = plan(s).steps.iter().map(result).collect();
     steps[0].skipped_total = 12;
     steps[0].skipped = vec![Skipped {
