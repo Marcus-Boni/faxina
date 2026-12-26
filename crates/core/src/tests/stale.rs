@@ -171,6 +171,55 @@ fn only_the_cache_inside_next_and_turbo_is_safe() {
     assert!(server.exists() && !dev.exists());
 }
 
+/// Limpar o cache muda a data de `.next` e `.turbo`. O projeto segue parado, e o resto dele ainda pode sair.
+#[test]
+fn cleaning_the_build_cache_is_not_using_the_project() {
+    for git in [true, false] {
+        let lab = Lab::new();
+        for f in [
+            ".next/BUILD_ID",
+            ".next/cache/a",
+            ".next/dev/cache/a",
+            ".turbo/cache/a",
+        ] {
+            lab.put(&format!("code/app/{f}"), "x");
+        }
+        lab.stale_project("code/app");
+        if !git {
+            std::fs::remove_dir_all(lab.at("code/app/.git")).unwrap();
+            age(&lab.at("code/app"), 100);
+        }
+        let ids = |lab: &Lab| {
+            let mut all: Vec<Item> = lab.found().into_iter().map(|e| e.item).collect();
+            all.sort_by(|a, b| a.id.cmp(&b.id));
+            all
+        };
+        let both = ids(&lab);
+        assert!(both.len() == 2 && both[0].id.starts_with("build-cache"));
+        lab.clean(lab.simulate(&both[..1]));
+        assert!(!lab.at("code/app/.next/cache").exists());
+        let rest = ids(&lab);
+        assert!(rest.len() == 1 && rest[0].id == both[1].id, "git: {git}");
+
+        lab.put("code/app/.next/cache/a", "x");
+        age(&lab.at("code/app"), 100);
+        let report = lab.clean(lab.simulate(&ids(&lab)));
+        assert!(report.steps.len() == 2 && report.steps.iter().all(|s| s.error.is_none()));
+        assert!(!lab.at("code/app/node_modules").exists(), "git: {git}");
+    }
+}
+
+#[test]
+fn what_a_stopped_cleanup_left_in_next_dev_is_offered() {
+    let lab = Lab::new();
+    lab.put("code/app/.next/dev/server/a", "x");
+    lab.stale_project("code/app");
+    let left = lab.put("code/app/.next/dev/.faxina-00ab00ab00ab00ab/a", "x");
+    let found = lab.found();
+    let e = found.iter().find(|e| e.item.risk == Risk::Safe).unwrap();
+    assert_eq!(e.what, [left.parent().unwrap()]);
+}
+
 /// O git não enxerga o que está em pasta ignorada: ali vale a data dos arquivos.
 #[test]
 fn project_ignored_by_its_repository_is_judged_by_its_files() {
@@ -184,6 +233,10 @@ fn project_ignored_by_its_repository_is_judged_by_its_files() {
     age(&lab.at("code/app"), 100);
     assert_eq!(lab.found()[0].what.len(), 2);
     lab.put("code/app/playground/a/src/editing.js", "now");
+    assert_eq!(lab.found()[0].what, [lab.at("code/app/node_modules")]);
+    // Instalar e compilar lá também não é usar o repositório de fora.
+    lab.put("code/app/playground/a/node_modules/b.js", "now");
+    lab.put("code/app/playground/a/.next/server/a", "now");
     assert_eq!(lab.found()[0].what, [lab.at("code/app/node_modules")]);
 }
 

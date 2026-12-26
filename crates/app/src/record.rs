@@ -76,7 +76,13 @@ impl Record {
         t += lang.t("\nO que aconteceu:\n", "\nWhat happened:\n");
         let (path, file) = create(dir, CLEANUP)?;
         let mut r = Self { path, file, lang };
-        r.write(&t)?;
+        if let Err(e) = r.write(&t) {
+            // Sem espaço: melhor nenhum registro do que um cortado que parece inteiro.
+            let path = r.path.clone();
+            drop(r);
+            let _ = fs::remove_file(path);
+            return Err(e);
+        }
         Ok(r)
     }
     pub fn step(&mut self, x: &StepResult) -> io::Result<()> {

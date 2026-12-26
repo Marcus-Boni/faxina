@@ -158,6 +158,20 @@ fn cleanup() {
     cmd(r"set NPM_CONFIG_CACHE=%LOCALAPPDATA%\npm-cache&& npm cache add typescript@5.9.2");
     cmd("pip download --no-deps -d %RUNNER_TEMP%\\pip numpy");
 
+    // Um aplicativo feito com Electron: sai o cache, fica o que é da pessoa.
+    let app = PathBuf::from(env::var_os("APPDATA").unwrap()).join("FaxinaTeste");
+    let mine = [
+        "Preferences",
+        "Local State",
+        "Network/Cookies",
+        "Local Storage/leveldb/a.log",
+        "Service Worker/CacheStorage/x/a",
+    ];
+    let caches = ["Cache/Cache_Data/a", "Code Cache/js/a", "GPUCache/a"];
+    for f in mine.iter().chain(&caches) {
+        put(app.join(f), 1 << 20);
+    }
+
     let cfg = Config {
         project_roots: vec![root.clone()],
         stale_days: 30,
@@ -201,6 +215,8 @@ fn cleanup() {
     assert!(!idle.join("node_modules").exists());
     assert!(idle.join("src/index.js").exists());
     assert!(busy.join("node_modules/x/index.js").exists());
+    assert!(mine.iter().all(|f| app.join(f).exists()));
+    assert!(!caches.iter().any(|f| app.join(f).exists()));
     for id in ["npm", "pip"] {
         let s = report.steps.iter().find(|s| s.id == id);
         let s = s.unwrap_or_else(|| panic!("{id} não foi limpo"));

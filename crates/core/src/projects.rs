@@ -163,13 +163,15 @@ fn visit(
                 "node_modules" if npm && locked => u.modules.push(sub.clone()),
                 // Em volta do cache está a versão pronta, que o `next start` serve, e a configuração do Turborepo.
                 ".next" | ".turbo" if npm => {
-                    u.caches.extend(subdirs(&sub).into_iter().filter(|p| {
+                    // O Next 16 separa em `dev` o que `next dev` gera.
+                    let mut inside = subdirs(&sub);
+                    if let Some(dev) = inside.iter().find(|p| p.ends_with("dev")) {
+                        inside.extend(subdirs(dev));
+                    }
+                    u.caches.extend(inside.into_iter().filter(|p| {
                         let n = p.file_name().and_then(OsStr::to_str).unwrap_or_default();
                         n == "cache" || is_leftover(n)
                     }));
-                    // O Next 16 separa o que `next dev` gera.
-                    let dev = sub.join(r"dev\cache");
-                    u.caches.extend(dev.is_dir().then_some(dev));
                     u.signs.push(sub.clone());
                 }
                 "target" if cargo => u.targets.extend(rust_target(&sub)),
@@ -402,18 +404,9 @@ fn last_touched(
 ) -> Option<SystemTime> {
     // Instalar ou compilar hoje é usar o projeto, mesmo sem mudar uma linha. É barato de ver e descarta a maioria, por
     // isso vem antes do git.
-    let leftover = |p: &&PathBuf| {
-        let name = p.file_name().and_then(OsStr::to_str);
-        name.is_some_and(is_leftover)
-    };
-    let modules = unit.modules.iter().filter(|p| !leftover(p));
-    let targets = unit.targets.iter().filter(|p| !leftover(p));
-    let made = modules
-        .map(|p| built(p, 0))
-        .chain(targets.map(|p| built(p, 2)))
-        .chain(unit.signs.iter().map(|p| built(p, 1)))
-        .fold(None, Option::max);
-    if made.is_some_and(|t| age(t) < stale) {
+    // Só o que está na raiz: mais fundo pode ser de um projeto que o git ignora, e este não vale por ele.
+    let near = |p: &Path| p.parent() == Some(&unit.root);
+    if made(unit, &near).is_some_and(|t| age(t) < stale) {
         return None;
     }
     let mut newest = None;
@@ -427,7 +420,12 @@ fn last_touched(
         // O git não diz nada de um projeto que mora numa pasta ignorada: ali valem os arquivos dele.
         let root = unit.root.clone();
         let mut judged = HashMap::new();
-        for list in [&mut unit.modules, &mut unit.targets, &mut unit.caches] {
+        for list in [
+            &mut unit.modules,
+            &mut unit.targets,
+            &mut unit.caches,
+            &mut unit.signs,
+        ] {
             list.retain(|p| {
                 let inside = p.ancestors().skip(1).take_while(|a| *a != root);
                 let hidden = inside.filter(|a| {
@@ -444,7 +442,36 @@ fn last_touched(
             return None;
         }
     }
-    newest.max(made)
+    newest.max(made(unit, &|_| true))
+}
+
+fn leftover(p: &Path) -> bool {
+    let name = p.file_name().and_then(OsStr::to_str);
+    name.is_some_and(is_leftover)
+}
+
+/// Quando se instalou ou compilou pela última vez, pelas pastas geradas que passam em `which`.
+fn made(unit: &Unit, which: &dyn Fn(&Path) -> bool) -> Option<SystemTime> {
+    let counts = |p: &&PathBuf| !leftover(p) && which(p);
+    let modules = unit.modules.iter().filter(counts);
+    let targets = unit.targets.iter().filter(counts);
+    let signs = unit.signs.iter().filter(counts);
+    modules
+        .map(|p| built(p, 0))
+        .chain(targets.map(|p| built(p, 2)))
+        .chain(signs.map(|p| used(p)))
+        .fold(None, Option::max)
+}
+
+/// A data de `.next` ou `.turbo` pelo que há dentro: a da própria pasta muda quando o Faxina tira o cache dela, e isso
+/// não é usar o projeto.
+fn used(dir: &Path) -> Option<SystemTime> {
+    let kids = children(dir).into_iter().filter(|p| !leftover(p));
+    kids.map(|p| match p.ends_with("dev") {
+        true => used(&p),
+        false => built(&p, 0),
+    })
+    .fold(None, Option::max)
 }
 
 /// A data mais nova de uma pasta gerada e das subpastas dela.

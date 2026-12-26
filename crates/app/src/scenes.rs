@@ -332,7 +332,7 @@ pub fn results(s: &mut State) {
     for i in items {
         s.on_analyze(faxina_core::AnalyzeEvent::Item(Box::new(i)));
     }
-    s.on_analyzed();
+    s.on_analyzed(true);
 }
 fn measuring(s: &mut State) {
     results(s);
@@ -499,7 +499,7 @@ fn explore_start(s: &mut State) {
     disks(s);
     s.screen = Screen::Explore;
 }
-fn scanning(s: &mut State) {
+pub fn scanning(s: &mut State) {
     explore_start(s);
     s.explore.scanning = Some(Cancel::default());
     s.explore.seen = (1_284_530, 212 * GB);

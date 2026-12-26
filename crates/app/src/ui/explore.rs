@@ -45,9 +45,9 @@ pub fn view(s: &State, k: &Kit) -> El {
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Large)
                 .icon(&icons::REFRESH)
-                .on_press(|s: &mut State| {
+                .on_press(|s: &mut State, tx: &mut Tx| {
                     let t = s.explore.turbo;
-                    s.scan(t)
+                    s.scan(t, tx)
                 })
                 .build(k)
                 .key("rescan")
@@ -91,11 +91,11 @@ fn start(s: &State, k: &Kit, ntfs: bool) -> El {
         .children(ntfs.then(|| option("turbo", &icons::BOLT, l.t("Varredura turbo", "Turbo scan"),
             l.t("Lê o índice do disco de uma vez. O Windows pede permissão de administrador, usada só para ler.", "Reads the disk index at once. Windows asks for administrator permission, used only to read."),
             Button::new(l.t("Varrer com permissão", "Scan with permission")).skin(theme::primary(k)).control_size(ControlSize::ExtraLarge).icon(&icons::SHIELD)
-                .on_press(|s: &mut State| s.scan(true)).build(k).key("go-turbo"))))
+                .on_press(|s: &mut State, tx: &mut Tx| s.scan(true, tx)).build(k).key("go-turbo"))))
         .children(ntfs.then(|| rune_kit::Divider::horizontal().build(k)))
         .child(option("walk", &glyphs::FOLDER, l.t("Varredura comum", "Regular scan"),
             l.t("Abre pasta por pasta, sem permissão especial. Pode levar alguns minutos em um disco cheio.", "Opens folder by folder, with no special permission. May take a few minutes on a full disk."),
-            Button::new(l.t("Varrer", "Scan")).variant(ButtonVariant::Outline).control_size(ControlSize::ExtraLarge).on_press(|s: &mut State| s.scan(false)).build(k).key("go-walk")))
+            Button::new(l.t("Varrer", "Scan")).variant(ButtonVariant::Outline).control_size(ControlSize::ExtraLarge).on_press(|s: &mut State, tx: &mut Tx| s.scan(false, tx)).build(k).key("go-walk")))
 }
 
 fn scanning(s: &State, k: &Kit) -> El {
@@ -140,7 +140,7 @@ fn scanning(s: &State, k: &Kit) -> El {
                 Button::new(l.t("Parar", "Stop"))
                     .variant(ButtonVariant::Outline)
                     .control_size(ControlSize::ExtraLarge)
-                    .on_press(|s: &mut State| s.stop_scan())
+                    .on_press(|s: &mut State, tx: &mut Tx| s.stop_scan(tx))
                     .build(k)
                     .key("stop"),
             ),
@@ -227,9 +227,10 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
     let kit = k.clone();
     let list = col()
         .key(if files {
-            "files".to_owned()
+            // Outro filtro é outra lista, que começa do maior.
+            format!("files-{}", e.find.text)
         } else {
-            format!("at-{}", e.at)
+            e.list()
         })
         .grow(1.0)
         .min_h(0.0)

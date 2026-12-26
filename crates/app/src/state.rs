@@ -118,7 +118,13 @@ pub struct State {
     /// O que a última limpeza ia fazer, para saber o que faltou.
     pub asked: Vec<Item>,
     /// A lista tem só o que está sendo tentado de novo.
-    partial: bool,
+    pub partial: bool,
+    /// Um ajuste mudou com a simulação na tela: a lista de trás ficou velha.
+    pub stale: bool,
+    /// Com que ajustes a simulação foi feita. A limpeza usa os mesmos.
+    previewed: Option<Config>,
+    /// Zoom em vigor, que a tela precisa desfazer para saber o tamanho real da janela.
+    pub zoom: std::cell::Cell<f32>,
     /// Uma falha do próprio Faxina interrompeu a análise ou a simulação.
     pub trouble: bool,
     /// Arquivo com o registro da última limpeza.
@@ -175,6 +181,9 @@ impl State {
             close_when_done: false,
             asked: vec![],
             partial: false,
+            stale: false,
+            previewed: None,
+            zoom: std::cell::Cell::new(1.0),
             trouble: false,
             record: None,
             explore: Explore::default(),
@@ -278,6 +287,7 @@ impl State {
         self.flow = Flow::Pick;
         self.forget(everything);
         self.trouble = false;
+        self.stale = false;
         self.progress = (0, 0);
         self.volumes = faxina_core::volumes();
         self.generation += 1;
@@ -313,7 +323,7 @@ impl State {
                 });
                 h.update(move |s, tx| {
                     if s.generation == generation {
-                        s.on_analyzed();
+                        s.on_analyzed(true);
                         tx.announce(
                             s.lang.t("Análise pronta", "Analysis done"),
                             LiveRegion::Polite,
@@ -323,7 +333,7 @@ impl State {
             },
             move |s, _| {
                 if s.generation == generation {
-                    s.on_analyzed();
+                    s.on_analyzed(false);
                     s.trouble = true;
                 }
             },
@@ -335,8 +345,8 @@ impl State {
 
     pub fn forget(&mut self, everything: bool) {
         self.open = None;
-        self.partial = false;
         if everything {
+            self.partial = true;
             self.items.clear();
             self.checked.clear();
             self.touched.clear();
@@ -367,8 +377,11 @@ impl State {
         }
     }
     /// Terminou de medir: do maior para o menor dentro do grupo, se a pessoa ainda não começou a escolher.
-    pub fn on_analyzed(&mut self) {
+    pub fn on_analyzed(&mut self, whole: bool) {
         self.analyzing = None;
+        if whole {
+            self.partial = false;
+        }
         if self.touched.is_empty() {
             self.items.sort_by(|a, b| {
                 a.group
@@ -400,17 +413,22 @@ impl State {
     fn preview(&mut self, items: Vec<Item>) {
         let Some(h) = self.handle.clone() else { return };
         self.trouble = false;
+        let detect = self.roots.is_none();
         self.flow = Flow::Simulating;
         self.working = Cancel::default();
-        let (cfg, cancel) = (self.config(), self.working.clone());
+        let (mut cfg, cancel) = (self.config(), self.working.clone());
         let started = work(
             "faxina-simulacao",
             h.clone(),
             move || {
+                if cfg.project_roots.is_empty() && detect {
+                    cfg.project_roots = faxina_core::default_project_roots();
+                }
                 let plan = faxina_core::simulate(&cfg, &items, &cancel);
                 h.update(move |s, tx| {
                     if matches!(s.flow, Flow::Simulating) && !cancel.load(Relaxed) {
                         s.flow = Flow::Review(plan);
+                        s.previewed = Some(cfg);
                         tx.focus("back", tx.focus_visible());
                         s.unfolded.clear();
                         tx.announce(
@@ -441,10 +459,18 @@ impl State {
             self.confirm = false;
             self.flow = Flow::Pick;
             tx.focus("simulate", tx.focus_visible());
-            if self.partial {
-                self.analyze(tx);
-            }
+            self.catch_up(tx);
         }
+    }
+
+    /// De volta à lista: refaz o que falta nela ou o que um ajuste mudou.
+    fn catch_up(&mut self, tx: &mut Tx) {
+        if self.outdated() {
+            self.look(self.partial, tx);
+        }
+    }
+    pub fn outdated(&self) -> bool {
+        self.stale || self.partial && self.analyzing.is_none()
     }
 
     /// O que a última limpeza não fez por inteiro.
@@ -545,7 +571,8 @@ impl State {
             stopping: false,
             checking: false,
         });
-        let (cfg, cancel) = (self.config(), self.working.clone());
+        let cfg = self.previewed.take().unwrap_or_else(|| self.config());
+        let cancel = self.working.clone();
         let (dir, lang) = (self.records(), self.lang);
         let started = work(
             "faxina-limpeza",
@@ -590,7 +617,7 @@ impl State {
         }
     }
     fn finish(&mut self, report: Report, tx: &mut Tx) {
-        self.volumes = faxina_core::volumes();
+        self.drives(faxina_core::volumes());
         let title = if report.cancelled {
             self.lang.t("Limpeza interrompida.", "Cleanup stopped.")
         } else {
@@ -743,7 +770,7 @@ impl State {
         let row = up
             .and_then(|c| kids.iter().position(|&k| k == c))
             .map_or(0, |i| i + (bytes > 0 && i >= loose) as usize);
-        let list = format!("at-{id}");
+        let list = self.explore.list();
         if row > 0 {
             let y = row.saturating_sub(2) as f32 * ROW;
             tx.scroll_to_instant(list.clone(), 0.0, y);
@@ -766,7 +793,7 @@ impl State {
         parent.is_some()
     }
 
-    pub fn scan(&mut self, turbo: bool) {
+    pub fn scan(&mut self, turbo: bool, tx: &mut Tx) {
         let (Some(h), Some(v)) = (self.handle.clone(), self.drive()) else {
             return;
         };
@@ -781,6 +808,7 @@ impl State {
             turbo,
             ..Explore::default()
         };
+        tx.focus("stop", tx.focus_visible());
         let stats = Arc::new(Stats::default());
         let (ticker, tick_stats, tick_cancel) = (h.clone(), stats.clone(), cancel.clone());
         let finished = Cancel::default();
@@ -814,32 +842,51 @@ impl State {
                 let stopped = cancel.load(Relaxed);
                 h.update(move |s, tx| {
                 if stopped { return; } // quem parou já pode ter começado outra
-                s.explore.scanning = None;
                 match r {
                     Ok(Some(t)) => { s.explore.tree = Some(Arc::new(t)); tx.announce(s.lang.t("Varredura pronta", "Scan finished"), LiveRegion::Polite); }
                     Ok(None) => s.explore.error = Some(Text::new("Você não deu a permissão de administrador. A varredura comum funciona sem ela.", "Administrator permission was not granted. The regular scan works without it.")),
                     Err(e) => s.explore.error = Some(Text { pt: format!("Não consegui ler o disco: {e}. Tente a varredura comum.").into(), en: format!("Could not read the disk: {e}. Try the regular scan.").into() }),
                 }
+                s.scanned(tx);
             });
             },
-            move |s, _| {
+            move |s, tx| {
                 if broken.swap(true, Relaxed) {
                     return;
                 }
-                s.explore.scanning = None;
                 s.explore.error = Some(Text::new(
                     "O Faxina falhou ao ler o disco. Tente de novo; se repetir, os detalhes estão na pasta de registros, em Ajustes.",
                     "Faxina failed while reading the disk. Try again; if it repeats, the details are in the records folder, under Settings.",
                 ));
+                s.scanned(tx);
             },
         );
         if !started {
-            self.stop_scan();
+            self.stop_scan(tx);
         }
     }
-    pub fn stop_scan(&mut self) {
+    /// Fim de uma varredura, com pastas ou com erro. O disco pode ter saído no meio dela.
+    fn scanned(&mut self, tx: &mut Tx) {
+        self.explore.scanning = None;
+        if !matches!(self.flow, Flow::Cleaning(_)) {
+            self.drives(faxina_core::volumes());
+        }
+        self.focus_explore(tx);
+    }
+    /// O botão "Parar" sumiu, e o foco iria parar no menu.
+    pub fn focus_explore(&self, tx: &mut Tx) {
+        if self.screen != Screen::Explore {
+            return;
+        }
+        match self.explore.tree {
+            Some(_) => tx.focus_when_shown_in(self.explore.list(), "0", tx.focus_visible()),
+            None => tx.focus("go-walk", tx.focus_visible()),
+        }
+    }
+    pub fn stop_scan(&mut self, tx: &mut Tx) {
         if let Some(c) = self.explore.scanning.take() {
             c.store(true, Relaxed);
+            self.focus_explore(tx);
         }
     }
 
@@ -872,9 +919,9 @@ impl State {
     }
     /// Refaz a lista com o ajuste novo, sem derrubar uma simulação, limpeza ou relatório na tela.
     fn refresh(&mut self, tx: &mut Tx) {
+        self.stale = true;
         if matches!(self.flow, Flow::Pick) {
-            // No meio de uma análise ainda falta medir o resto.
-            self.look(self.analyzing.is_some(), tx);
+            self.catch_up(tx);
         }
     }
     pub fn set_roots(&mut self, roots: Vec<PathBuf>, tx: &mut Tx) {
@@ -890,6 +937,13 @@ impl State {
         }
         self.roots = None;
         self.refresh(tx);
+    }
+}
+
+impl Explore {
+    /// Nome da lista de pastas na tela. Cada pasta de cada disco guarda a própria rolagem.
+    pub fn list(&self) -> String {
+        format!("at-{}-{}", self.letter, self.at)
     }
 }
 

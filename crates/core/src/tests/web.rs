@@ -88,6 +88,26 @@ fn apps_lose_only_what_they_download_again() {
     }
 }
 
+/// Um perfil interno sem `Preferences` continua sendo um perfil depois que `Code Cache` sai.
+#[test]
+fn cache_and_offline_copies_leave_in_one_cleanup() {
+    let lab = Lab::new();
+    let inner = "roaming/Notion/Partitions/notion";
+    lab.put("roaming/Notion/Local State", "{}");
+    profile(&lab, "roaming/Notion");
+    profile(&lab, inner);
+    std::fs::remove_file(lab.at(&format!("{inner}/Preferences"))).unwrap();
+    let mut both = lab.group(Group::Browsers);
+    both.retain(|e| e.item.id.starts_with("app-"));
+    let both: Vec<_> = both.into_iter().map(|e| e.item).collect();
+    let report = lab.clean(lab.simulate(&both));
+    assert!(report.steps.len() == 2 && report.steps.iter().all(|s| s.error.is_none()));
+    assert_eq!(
+        (left(&lab, inner, &CACHE), left(&lab, inner, &OFFLINE)),
+        (0, 0)
+    );
+}
+
 /// O Spotify tem item próprio, a pasta do Claude guarda dados de outros programas, e uma pasta `Cache` qualquer não
 /// prova que o programa é feito com o Chromium.
 #[test]
@@ -178,6 +198,8 @@ fn pnpm_lists_go_and_programs_stay() {
         "metadata-full-v1.3/a.json",
         "v11/metadata/a.json",
         "v11/metadata-full/a.json",
+        // Sozinha na pasta, sem outra lista ao lado.
+        "v10/.faxina-00ab00ab00ab00ab/a.json",
         "v11/index/a.json",
         "dlx/tool/a.js",
     ] {
@@ -186,7 +208,12 @@ fn pnpm_lists_go_and_programs_stay() {
     let plan = lab.plan("pnpm-metadata", Group::Packages);
     assert_eq!(
         names(&plan),
-        ["metadata", "metadata-full", "metadata-full-v1.3"]
+        [
+            ".faxina-00ab00ab00ab00ab",
+            "metadata",
+            "metadata-full",
+            "metadata-full-v1.3"
+        ]
     );
 }
 

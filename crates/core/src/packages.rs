@@ -109,7 +109,8 @@ fn node(env: &Env) -> Vec<Entry> {
     let mut lists: Vec<PathBuf> = lists.iter().flat_map(|d| subdirs(d)).collect();
     lists.retain(|p| {
         p.file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with("metadata"))
+            .map(|n| n.to_string_lossy())
+            .is_some_and(|n| n.starts_with("metadata") || is_leftover(&n))
     });
     out.push(
         safe(

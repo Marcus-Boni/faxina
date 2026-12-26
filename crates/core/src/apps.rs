@@ -277,8 +277,9 @@ fn web_app(env: &Env, app: &Path, label: &str, data: &[PathBuf]) -> [Entry; 2] {
         .iter()
         .flat_map(|d| {
             let named = subdirs(d).into_iter().chain(subdirs(&d.join("Partitions")));
-            let named =
-                named.filter(|p| exists(&p.join("Preferences")) || p.join("Code Cache").is_dir());
+            // Um perfil interno às vezes não tem `Preferences`, e `Code Cache` pode ter acabado de sair.
+            let marks = ["Preferences", "Code Cache", "Service Worker", "WebStorage"];
+            let named = named.filter(move |p| marks.iter().any(|m| exists(&p.join(m))));
             [d.clone()].into_iter().chain(named)
         })
         .collect();

@@ -169,7 +169,7 @@ fn rows_stay_put_while_measuring() {
         npm.size = Size::Exact(1 << 40);
         s.on_analyze(AnalyzeEvent::Item(Box::new(npm)));
         assert_eq!(order(&s), before);
-        s.on_analyzed();
+        s.on_analyzed(true);
         assert_eq!(order(&s) == before, touched);
     }
 }
@@ -432,6 +432,102 @@ fn focus_follows_the_stages() {
     press(&mut rt, Key::Escape, false);
     assert!(matches!(rt.state.flow, Flow::Pick));
     assert_eq!(focus(&rt), "simulate");
+}
+
+/// A tela informa o próprio tamanho já dividido pelo zoom. Sem desfazer isso, ela pula entre dois tamanhos.
+#[test]
+fn text_size_does_not_flicker() {
+    for scale in [1.25, 1.5, 2.25] {
+        let mut rt = show(scenes::results, (1080.0, 660.0), true);
+        rt.set_system_text_scale(scale);
+        rt.update(|_, _| {});
+        rt.frame(1.0 / 60.0);
+        let first = rt.zoom();
+        assert!(first > 1.1, "{scale}: {first}");
+        for _ in 0..6 {
+            rt.update(|s, _| s.unfolded.clear());
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.zoom(), first, "{scale}");
+        }
+    }
+}
+
+/// Um ajuste só pode refazer tudo se a lista estiver pela metade, e nunca se perde com a simulação aberta.
+#[test]
+fn a_setting_changed_at_any_moment_reaches_the_list() {
+    let mut s = state();
+    scenes::results(&mut s);
+    assert!(!s.partial && !s.outdated());
+    // Só os projetos: uma segunda mudança no meio não refaz o resto, nem depois de uma falha.
+    s.forget(false);
+    assert!(!s.partial);
+    s.on_analyzed(false);
+    assert!(!s.partial);
+    // Tudo: até terminar bem, a lista está pela metade.
+    s.forget(true);
+    assert!(s.partial);
+    s.on_analyzed(false);
+    assert!(s.partial && s.outdated());
+    s.on_analyzed(true);
+    assert!(!s.partial && !s.outdated());
+
+    let mut rt = show(scenes::review, (1080.0, 740.0), true);
+    rt.update(|s, tx| s.set_days(7, tx));
+    assert!(matches!(rt.state.flow, Flow::Review(_)) && rt.state.outdated());
+}
+
+#[test]
+fn the_end_of_a_scan_keeps_the_focus_on_the_page() {
+    let mut rt = show(scenes::scanning, (1080.0, 660.0), true);
+    rt.update(|_, tx| tx.focus("stop", true));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focus(&rt), "stop");
+    rt.update(|s, tx| s.stop_scan(tx));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "go-walk");
+
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    rt.update(|s, tx| s.focus_explore(tx));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "0");
+}
+
+/// Outro disco e outro filtro são outras listas: começam do maior.
+#[test]
+fn a_new_list_starts_at_the_top() {
+    let mut s = state();
+    scenes::tree(&mut s);
+    let mut t = (**s.explore.tree.as_ref().unwrap()).clone();
+    let one = t.big[0].clone();
+    t.big = (0..2000)
+        .map(|n| {
+            let mut f = one.clone();
+            f.name = format!("{}-{n}.bin", ["a", "b"][n % 2]).into();
+            f
+        })
+        .collect();
+    s.explore.files = true;
+    s.explore.tree = Some(std::sync::Arc::new(t));
+    let mut rt = Runtime::new(s, view, (1080.0, 660.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.scroll_to_instant("files-", 0.0, 60_000.0));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    let top = |rt: &Runtime<State>| rt.elements().iter().any(|e| e.key.as_deref() == Some("0"));
+    assert!(!top(&rt));
+    rt.update(|s, _| s.explore.find = rune::TextEdit::new("a-"));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert!(top(&rt));
+
+    let mut s = state();
+    scenes::tree(&mut s);
+    s.explore.letter = 'C';
+    let c = s.explore.list();
+    s.explore.letter = 'D';
+    assert_ne!(s.explore.list(), c);
 }
 
 #[test]

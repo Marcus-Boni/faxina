@@ -28,6 +28,9 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Escape in Explore or Settings no longer discards a preview left open in Clean.
 - An internal failure no longer leaves the window stuck. The screen says what happened and the details go to the records folder.
 
+- Cleaning the build cache of an idle project no longer makes the project look active. Its dependencies can leave in the same cleanup, and the project stays in the list.
+- An active project inside a git-ignored folder no longer hides the idle repository around it.
+
 ### Security
 
 - A link created inside `LocalLow` or an app package, where sandboxed apps can write, cannot lead a cleanup to another folder.

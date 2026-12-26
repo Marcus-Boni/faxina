@@ -30,9 +30,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|c| theme::contrast(&c));
     let k = forced.as_ref().unwrap_or(&s.kits[dark as usize]);
     // Tamanho do texto pedido no Windows, até onde a janela ainda mostra a tela inteira.
+    // `window_size` já vem dividido pelo zoom em vigor: sem desfazer isso, a tela pularia entre dois tamanhos.
     let (w, h) = cx.window_size();
-    let room = (w / SMALLEST.0).min(h / SMALLEST.1);
-    cx.zoom(cx.system_text_scale().min(room).max(1.0));
+    let whole = |side: f32| (side * s.zoom.get()).round();
+    let room = (whole(w) / SMALLEST.0).min(whole(h) / SMALLEST.1);
+    s.zoom.set(cx.system_text_scale().min(room).max(1.0));
+    cx.zoom(s.zoom.get());
     cx.focus_ring(2.0, 2.0, k.c.bg_accent);
     cx.caption_color(k.c.text_base);
     cx.press_on_return();
