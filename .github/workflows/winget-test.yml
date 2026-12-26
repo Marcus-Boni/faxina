@@ -1,0 +1,38 @@
+name: winget test
+on:
+  push:
+    branches: [ci/winget]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install, open and remove
+        shell: pwsh
+        run: |
+          winget --version
+          winget settings --enable LocalManifestFiles
+          winget validate --manifest winget-test --disable-interactivity
+          winget install --manifest winget-test --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          "install: $LASTEXITCODE"
+          if ($LASTEXITCODE) { exit 1 }
+          $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+          $cmd = Get-Command faxina -ErrorAction Stop
+          "comando: $($cmd.Source)"; Get-Item $cmd.Source | Format-List FullName, LinkType, Target
+          "--- menu iniciar"
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:ProgramData\Microsoft\Windows\Start Menu" -Recurse -Filter *faxina* | ForEach-Object FullName
+          "--- desinstalar em Aplicativos"
+          Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -like '*axina*' | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, PSPath
+          $p = Start-Process faxina -PassThru; Start-Sleep 8; $p.Refresh()
+          "aberto: $(-not $p.HasExited) janela: '$($p.MainWindowTitle)' codigo: $($p.ExitCode)"
+          if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }
+          winget list --id MarcusBoni.Faxina --accept-source-agreements --disable-interactivity
+          winget uninstall --manifest winget-test --silent --disable-interactivity
+          "uninstall: $LASTEXITCODE"
+          if ($LASTEXITCODE) { exit 1 }
+          "sobrou: $(Test-Path $cmd.Source)"
