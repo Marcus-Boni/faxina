@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Added
 
 - Protected folders, in Settings. Faxina never offers to clean what is inside them and never runs a command that would touch them. The list is checked in the analysis, in the preview and again at the moment of deletion. It does not cover the Recycle Bin or Docker.
@@ -94,7 +96,8 @@ First release.
 - The program is not code-signed, so SmartScreen may warn on first run.
 - Compacting the Docker virtual disk is explained step by step, not automated.
 
-[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Marcus-Boni/faxina/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Marcus-Boni/faxina/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Marcus-Boni/faxina/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Marcus-Boni/faxina/compare/v0.1.0...v0.1.1
