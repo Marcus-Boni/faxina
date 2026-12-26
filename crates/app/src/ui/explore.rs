@@ -368,14 +368,22 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                 .wrap()
         }))
         .children((t.unread > 0).then(|| {
-            text(format!(
-                "{} {}",
-                l.count(t.unread),
-                l.t(
-                    "pastas não puderam ser lidas sem permissão e ficaram fora da conta.",
-                    "folders could not be read without permission and are not counted."
-                )
-            ))
+            text(match t.unread {
+                1 => l
+                    .t(
+                        "1 pasta não pôde ser lida sem permissão e ficou fora da conta.",
+                        "1 folder could not be read without permission and is not counted.",
+                    )
+                    .into(),
+                n => format!(
+                    "{} {}",
+                    l.count(n),
+                    l.t(
+                        "pastas não puderam ser lidas sem permissão e ficaram fora da conta.",
+                        "folders could not be read without permission and are not counted."
+                    )
+                ),
+            })
             .font(theme::small())
             .color(k.c.text_muted)
             .wrap()
@@ -603,7 +611,7 @@ fn block(s: &State, k: &Kit, t: &Tree, b: &Block, m: &Map) -> El {
         )
         .label(full.clone())
         .help(full)
-        .children((wide >= 64.0 && tall >= 32.0).then(|| line(name, theme::small(), ink)))
+        .children((wide >= 48.0 && tall >= 32.0).then(|| line(name, theme::small(), ink)))
         .children(
             (wide >= 64.0 && tall >= 52.0)
                 .then(|| line(l.size(b.bytes), theme::num(theme::strong()), ink)),
