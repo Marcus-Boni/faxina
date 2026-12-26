@@ -538,6 +538,19 @@ fn a_new_list_starts_at_the_top() {
     assert_ne!(s.explore.list(), c);
 }
 
+/// Só o clique abre a página, e é o navegador que acessa a internet.
+#[test]
+fn versions_open_in_the_browser_and_only_on_request() {
+    let mut rt = show(scenes::settings, (1080.0, 740.0), true);
+    assert!(rt.take_url_requests().is_empty());
+    rt.click("versions");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.take_url_requests(),
+        ["https://github.com/Marcus-Boni/faxina/releases"]
+    );
+}
+
 #[test]
 fn an_empty_checkbox_stands_out_from_the_page() {
     for dark in [true, false] {

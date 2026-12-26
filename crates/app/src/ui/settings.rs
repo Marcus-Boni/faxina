@@ -9,6 +9,7 @@ use rune_kit::{
 };
 
 const DAYS: [u32; 4] = [15, 30, 60, 90];
+const RELEASES: &str = "https://github.com/Marcus-Boni/faxina/releases";
 
 pub fn view(s: &State, k: &Kit) -> El {
     let l = s.lang;
@@ -203,6 +204,16 @@ pub fn view(s: &State, k: &Kit) -> El {
         })
         .build(k)
         .key("records");
+    let versions = Button::new(l.t("Ver versões", "See versions"))
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Large)
+        .on_press(|_: &mut State, tx: &mut Tx| {
+            if let Err(e) = tx.open_url(RELEASES) {
+                eprintln!("versões: {e:?}");
+            }
+        })
+        .build(k)
+        .key("versions");
     super::page("settings").child(scroller(
         k,
         "settings-list",
@@ -233,11 +244,14 @@ pub fn view(s: &State, k: &Kit) -> El {
                 )),
                 records,
             ))
-            .child(
-                text(format!("Faxina {} · MIT", env!("CARGO_PKG_VERSION")))
-                    .font(theme::small())
-                    .color(k.c.text_muted)
-                    .pt(16.0),
-            ),
+            .child(setting(
+                "version",
+                concat!("Faxina ", env!("CARGO_PKG_VERSION")),
+                Some(l.t(
+                    "O Faxina não acessa a internet para procurar versões novas. O botão abre a página delas no navegador.",
+                    "Faxina does not go online to look for new versions. The button opens their page in your browser.",
+                )),
+                versions,
+            )),
     ))
 }

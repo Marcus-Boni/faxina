@@ -548,7 +548,7 @@ pub fn tree(s: &mut State) {
     }));
     s.explore.at = 1;
 }
-fn settings(s: &mut State) {
+pub fn settings(s: &mut State) {
     disks(s);
     s.screen = Screen::Settings;
     s.detected = vec![

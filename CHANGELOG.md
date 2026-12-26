@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+### Added
+
+- Settings has a button that opens the page with all versions in your browser. Faxina itself still does not go online.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
