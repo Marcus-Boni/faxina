@@ -14,16 +14,18 @@ Baixe o zip em [Releases](https://github.com/Marcus-Boni/faxina/releases), extra
 gh attestation verify faxina-v0.4.0-windows-x64.zip --repo Marcus-Boni/faxina
 ```
 
-Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde ficam os ajustes e os registros das limpezas. O cache gráfico em `%LOCALAPPDATA%\rune\pipeline-cache` é pequeno e dividido com outros programas feitos em Rune.
+Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde ficam os ajustes, os registros das limpezas e o histórico. O cache gráfico em `%LOCALAPPDATA%\rune\pipeline-cache` é pequeno e dividido com outros programas feitos em Rune.
 
 ![Tela de limpeza no tema escuro](docs/limpeza-dark.png)
 
 ## O que ele faz
 
-- **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, navegadores, editores, agentes de código e aplicativos como Notion, Discord e Teams, além de `node_modules`, `target` e ambientes Python de projetos parados. Cada item diz o que acontece depois de apagar. Dá para buscar, ordenar, ocultar grupos ou pedir 10, 20 ou 30 GB e deixar que ele marque a partir do mais seguro.
+- **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, navegadores, editores, agentes de código e aplicativos como Notion, Discord e Teams, além de `node_modules`, `target` e ambientes Python de projetos parados. Cada item diz o que acontece depois de apagar. Dá para buscar, ordenar, ocultar grupos, repetir a última escolha ou pedir 10, 20 ou 30 GB e deixar que ele marque a partir do mais seguro.
 - **Simulação antes de tudo:** você vê os caminhos e os comandos exatos, na ordem em que vão rodar. Nada é apagado sem passar por ela e por uma confirmação.
 - **Relatório:** compara o espaço livre antes e depois. Arquivo em uso não é apagado, e o relatório mostra qual programa está com ele aberto.
-- **Explorar:** mostra as maiores pastas e arquivos do disco. Conta uma vez só o arquivo que aparece em várias pastas, por isso o número pode ser menor que o do Explorer.
+- **Explorar:** mostra as maiores pastas e arquivos do disco, em lista ou em mapa, com o que dá para limpar em azul. Conta uma vez só o arquivo que aparece em várias pastas, por isso o número pode ser menor que o do Explorer.
+- **Histórico:** quanto cada mês devolveu, o que enche de novo e o que mais cresceu. Fica só neste computador.
+- **Prazo por pasta:** você diz depois de quantos dias um projeto conta como parado, com um número para cada pasta.
 
 O Faxina só roda quando você abre. Não fica na bandeja nem envia dados para lugar nenhum.
 

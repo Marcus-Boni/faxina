@@ -8,6 +8,8 @@ A **barra do disco**, na largura do conteúdo e em escala real: usado, a liberar
 
 O disco do Windows vem primeiro, com a barra inteira. Cada outro disco com algo na lista ganha uma barra fina, numa linha só, mesmo sem nada marcado.
 
+No mapa e na lista de Explorar, azul é o que a Limpeza oferece. Bloco azul: sai inteiro. Faixa azul no pé: sai uma parte, na proporção. Sempre com a frase "até X dá para limpar", no bloco ou na dica dele. Bloco só com contorno não abre nada.
+
 ## Cor (neutros do shadcn)
 | Papel | Escuro | Claro |
 |---|---|---|
@@ -24,6 +26,8 @@ O disco do Windows vem primeiro, com a barra inteira. Cada outro disco com algo 
 | barra: livre | `#303030` | `#e2e2e2` |
 | perigo | `#ef4444` | `#dc2626` |
 | atenção | `#f59e0b` | `#b45309` |
+
+Texto sobre azul usa o azul do botão principal, nunca o da barra. O que já foi devolvido, no Histórico, é cinza.
 
 Cor nunca é o único sinal: risco e erro sempre têm texto ou ícone. Contraste mínimo de 4,5:1.
 

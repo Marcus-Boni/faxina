@@ -4,6 +4,19 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+### Added
+
+- History: how much each month gave back, what fills up again and what grew the most. It starts with this version and stays on this computer.
+- Items that grew say by how much and since when.
+- "Quick" and "Same as last time" select a ready-made choice. What loses data or needs your decision never comes back selected.
+- Map in Explore: folders as blocks, by size, with mouse or keyboard. The list stays.
+- Explore shows in blue what Clean up offers to delete, on the map and on the list. The size is a ceiling ("up to"), because files shared between folders give back less.
+- Limit per folder, in Settings: 15 days for tests, 90 for clients. A folder inside a project can only raise the limit of the whole project.
+
+### Fixed
+
+- If the saved settings cannot be read, Faxina says so, selects nothing and offers only projects idle for a year, until you check your protected folders and limits. Before, it went on as if no folder were protected.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

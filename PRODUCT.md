@@ -11,6 +11,7 @@ Mostrar em segundos o que ocupa o disco e devolver espaço sem quebrar nada. Suc
 - **O tamanho é o tamanho de verdade.** Espaço físico no disco; hard link conta uma vez. Estimativa é chamada de estimativa.
 - **Cada item diz o que você perde.** "Será baixado de novo" é diferente de "o histórico de conversas some".
 - **Na dúvida, não apaga.** A lista do que nunca pode ser apagado vale no momento da exclusão, não só na tela.
+- **Lembra só aqui.** O histórico fica neste computador e nunca marca sozinho o que perde dados.
 - **Nada em segundo plano.** Sem serviço, sem telemetria, sem rede.
 
 ## Constraints
