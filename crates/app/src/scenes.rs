@@ -203,9 +203,15 @@ pub const ALL: &[Scene] = &[
         s.lost_settings = true;
         results(s);
     }),
-    ("ajustes-presos", |s| {
-        (s.lost_settings, s.unread_settings) = (true, true);
-        results(s);
+    ("ajustes-presos", unread),
+    ("ajustes-presos-en", |s| {
+        unread(s);
+        s.lang = Lang::En;
+    }),
+    ("ajustes-presos-listas", |s| {
+        unread(s);
+        limits(s);
+        (s.unsaved, s.unsaved_limits) = (true, true);
     }),
     ("ajustes-na-limpeza", |s| {
         cleaning(s);
@@ -526,6 +532,11 @@ pub fn remembered(s: &mut State) {
 fn same_as_last(s: &mut State) {
     remembered(s);
     s.choose(Preset::Last);
+}
+fn unread(s: &mut State) {
+    (s.lost_settings, s.unread_settings) = (true, true);
+    results(s);
+    s.toggle("temp");
 }
 fn limits(s: &mut State) {
     settings(s);

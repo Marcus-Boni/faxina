@@ -239,11 +239,17 @@ impl State {
         let (roots, protected) = (folders("pastas"), folders("protegidas"));
         let limits = prefs.get::<Vec<(String, u32)>>("prazos");
         // `Prefs` abre vazio, sem dizer nada, o arquivo estragado, que põe de lado, e o que não conseguiu abrir.
-        let there = |ext: &str| prefs.path().is_some_and(|p| p.with_extension(ext).exists());
-        let unread_settings = there("json") && !KEYS.iter().any(|key| prefs.contains(key));
+        let aside = prefs.path().map(|p| p.with_extension("json.bad"));
+        // Vazio de verdade é um arquivo bom, de quem tirou o único ajuste que havia.
+        let empty = |p: &std::path::Path| {
+            let text = std::fs::read_to_string(p).unwrap_or_default();
+            text.split_whitespace().collect::<String>() == "{}"
+        };
+        let unread_settings = !KEYS.iter().any(|key| prefs.contains(key))
+            && prefs.path().is_some_and(|p| p.exists() && !empty(p));
         let [a, b] = ["protegidas", "prazos"].map(|key| prefs.contains(key));
         let lost_settings = unread_settings
-            || !prefs.contains("conferido") && there("json.bad")
+            || !prefs.contains("conferido") && aside.is_some_and(|p| p.exists())
             || a && protected.is_none()
             || b && limits.is_none();
         let limits = limits.unwrap_or_default().into_iter();

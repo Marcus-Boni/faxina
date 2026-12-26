@@ -1055,6 +1055,23 @@ fn settings_held_by_another_program_are_never_written_over() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Tirar o único ajuste gravado deixa o arquivo vazio, mas bom: não é motivo para deixar de limpar.
+#[test]
+fn an_empty_settings_file_is_not_an_unread_one() {
+    let dir = scratch("vazio");
+    let file = dir.join("p.json");
+    std::fs::write(&file, r#"{"pastas": ["C:\\dev"]}"#).unwrap();
+    let open = || State::new(Prefs::at(&file), Lang::Pt);
+    let mut rt = Runtime::new(open(), view, (1080.0, 740.0), Env::new(true, 1.0));
+    rt.update(|s, tx| s.detect_roots(tx));
+    assert!(file.exists());
+    let mut s = open();
+    assert!(!s.unread_settings && !s.lost_settings);
+    scenes::results(&mut s);
+    assert!(s.can_simulate());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Um prazo aceito no meio da limpeza pareceria valer para o que ainda está na fila.
 #[test]
 fn limits_do_not_change_during_a_cleanup() {
