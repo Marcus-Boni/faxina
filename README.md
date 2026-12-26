@@ -25,9 +25,9 @@ To remove it, delete the extracted folder and `%APPDATA%\dev.faxina.app`, where 
 - **Clean up:** looks for caches from npm, pnpm, uv, cargo, NuGet, Gradle, browsers, editors, coding agents and apps such as Notion, Discord and Teams, plus `node_modules`, `target` and Python environments in idle projects. Each item says what happens after you delete it. Search, sort or hide groups, repeat your last choice, or ask for 10, 20 or 30 GB and let it select from the safest up.
 - **Preview first:** you see the exact paths and commands, in the order they will run. Nothing is deleted without the preview and a confirmation.
 - **Report:** compares free space before and after. Files in use are kept, and the report names the program holding them.
-- **Explore:** shows the largest folders and files, as a list or as a map, with what can be cleaned in blue. A file that appears in several folders counts once, so the number can be lower than in File Explorer.
+- **Explore:** shows the largest folders, as a list or as a map with what can be cleaned in blue, and the largest files. A file that appears in several folders counts once, so the number can be lower than in File Explorer.
 - **History:** how much each month gave back, what fills up again and what grew the most. It stays on this computer.
-- **Limit per folder:** you say after how many idle days a project counts, with a different number for each folder.
+- **Limit per folder:** you say after how many days without changes a project counts as idle, with a different number for each folder.
 
 Faxina runs only while it is open. It does not stay in the tray or send data anywhere.
 

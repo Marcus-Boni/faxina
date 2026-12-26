@@ -23,7 +23,7 @@ Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde fica
 - **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, navegadores, editores, agentes de código e aplicativos como Notion, Discord e Teams, além de `node_modules`, `target` e ambientes Python de projetos parados. Cada item diz o que acontece depois de apagar. Dá para buscar, ordenar, ocultar grupos, repetir a última escolha ou pedir 10, 20 ou 30 GB e deixar que ele marque a partir do mais seguro.
 - **Simulação antes de tudo:** você vê os caminhos e os comandos exatos, na ordem em que vão rodar. Nada é apagado sem passar por ela e por uma confirmação.
 - **Relatório:** compara o espaço livre antes e depois. Arquivo em uso não é apagado, e o relatório mostra qual programa está com ele aberto.
-- **Explorar:** mostra as maiores pastas e arquivos do disco, em lista ou em mapa, com o que dá para limpar em azul. Conta uma vez só o arquivo que aparece em várias pastas, por isso o número pode ser menor que o do Explorer.
+- **Explorar:** mostra as maiores pastas, em lista ou em mapa, com o que dá para limpar em azul, e os maiores arquivos. Conta uma vez só o arquivo que aparece em várias pastas, por isso o número pode ser menor que o do Explorer.
 - **Histórico:** quanto cada mês devolveu, o que enche de novo e o que mais cresceu. Fica só neste computador.
 - **Prazo por pasta:** você diz depois de quantos dias um projeto conta como parado, com um número para cada pasta.
 
