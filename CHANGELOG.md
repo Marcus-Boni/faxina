@@ -4,6 +4,25 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
+### Added
+
+- `THIRD_PARTY_NOTICES.txt`, with the licenses of everything inside the program.
+- "Preview" works as soon as one selected item is measured. The preview says how many were left out.
+
+### Changed
+
+- The preview, the cleanup and the report show every fixed disk the cleanup touches, not only the Windows disk.
+- Each disk has its own Recycle Bin in the list, so you can empty one and keep the others.
+- The list no longer reorders under the cursor while it is being measured. It sorts by size at the end, if you have not selected anything yet.
+- The window opens smaller and can shrink to 860 x 480, so it fits small or scaled screens.
+
+### Fixed
+
+- An empty card reader or a locked BitLocker drive no longer blocks cleaning on the other disks.
+- Cleaning a Turborepo project removes only `.turbo\cache` and keeps `.turbo\config.json`.
+
 ## [0.1.0] - 2026-12-25
 
 First release.
@@ -22,5 +41,6 @@ First release.
 - The program is not code-signed, so SmartScreen may warn on first run.
 - Compacting the Docker virtual disk is explained step by step, not automated.
 
-[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Marcus-Boni/faxina/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Marcus-Boni/faxina/releases/tag/v0.1.0
