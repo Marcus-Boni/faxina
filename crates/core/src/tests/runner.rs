@@ -33,6 +33,15 @@ fn runner_reports_failure() {
     assert!(matches!(missing, Err(Fail::Start(_))));
 }
 
+/// O Windows termina de encerrar os filhos um instante depois do pedido.
+fn soon_free(file: &Path) {
+    let start = Instant::now();
+    while let Err(e) = fs::remove_file(file) {
+        assert!(start.elapsed() < Duration::from_secs(5), "{e}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn runner_kills_the_whole_family() {
     let lab = Lab::new();
@@ -50,7 +59,7 @@ fn runner_kills_the_whole_family() {
         &AtomicBool::new(false),
     );
     assert!(matches!(slow, Err(Fail::Timeout)));
-    fs::remove_file(lab.at("bin/held.txt")).unwrap();
+    soon_free(&lab.at("bin/held.txt"));
 
     let cancel = AtomicBool::new(false);
     std::thread::scope(|s| {
@@ -65,7 +74,7 @@ fn runner_kills_the_whole_family() {
             Err(Fail::Cancelled)
         ));
     });
-    fs::remove_file(lab.at("bin/held2.txt")).unwrap();
+    soon_free(&lab.at("bin/held2.txt"));
     assert!(start.elapsed() < Duration::from_secs(20));
 }
 
