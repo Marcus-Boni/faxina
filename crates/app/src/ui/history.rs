@@ -2,7 +2,7 @@
 use super::{heading, para, scroller};
 use crate::lang::Lang;
 use crate::memory::Trouble;
-use crate::state::State;
+use crate::state::{Flow, State};
 use crate::theme;
 use faxina_core::Size;
 use rune::{El, col, el, row, text};
@@ -33,15 +33,15 @@ pub fn view(s: &State, k: &Kit) -> El {
         None => (
             l.t("Histórico", "History").to_owned(),
             l.t(
-                "Depois da primeira limpeza, aqui aparece quanto espaço voltou e o que mais volta a encher. O que versões antigas limparam está em Ajustes, Registros.",
-                "After your first cleanup, this shows how much space came back and what fills up again. What older versions cleaned is in Settings, Records.",
+                "Depois de uma limpeza que devolva espaço, aqui aparece quanto voltou e o que mais volta a encher. O Docker não entra: o espaço dele volta para o próprio Docker. O que versões antigas limparam está em Ajustes, Registros.",
+                "After a cleanup that frees space, this shows how much came back and what fills up again. Docker is not counted: its space goes back to Docker itself. What older versions cleaned is in Settings, Records.",
             ),
         ),
     };
     let trouble = match m.trouble {
         Some(Trouble::Unread) => Some(l.t(
-            "Não deu para ler o histórico guardado. O arquivo ficou como estava, e o que aparece aqui vale só até você fechar o Faxina.",
-            "The saved history could not be read. The file was left as it was, and what you see here lasts until you close Faxina.",
+            r"Não deu para ler o histórico guardado. O arquivo ficou como estava, e o que aparece aqui vale só até você fechar o Faxina. Se isto se repetir, mude o nome de memoria.json, em %APPDATA%\dev.faxina.app, e o histórico recomeça.",
+            r"The saved history could not be read. The file was left as it was, and what you see here lasts until you close Faxina. If this keeps happening, rename memoria.json, in %APPDATA%\dev.faxina.app, and the history starts over.",
         )),
         Some(Trouble::Unsaved) => Some(l.t(
             "Não deu para gravar o histórico. O que aparece aqui vale só até você fechar o Faxina.",
@@ -60,7 +60,7 @@ pub fn view(s: &State, k: &Kit) -> El {
         let rows = refills.iter().take(REFILLS).map(|r| {
             let days = if l == Lang::Pt {
                 format!(
-                    "Limpo em {} dias · {} depois da primeira vez",
+                    "Limpo em {} dias diferentes · {} depois da primeira vez",
                     r.days,
                     l.size(r.back)
                 )
@@ -114,14 +114,27 @@ pub fn view(s: &State, k: &Kit) -> El {
             Some(l.size(i.size.bytes())),
         )
     });
+    let none = if s.analyzing.is_some() {
+        l.t(
+            "Espere a análise terminar para ver o que cresceu.",
+            "Wait for the analysis to finish to see what grew.",
+        )
+    } else if matches!(s.flow, Flow::Done(_)) || s.outdated() {
+        l.t(
+            "Analise de novo, em Limpeza, para ver o que cresceu.",
+            "Analyze again, in Clean up, to see what grew.",
+        )
+    } else {
+        l.t(
+            "Aparece quando uma análise feita em outro dia encontrar algo 100 MB maior. A comparação recomeça quando você muda as pastas protegidas e a cada versão nova.",
+            "Shows up when an analysis on another day finds something 100 MB larger. The comparison starts over when you change the protected folders and with each new version.",
+        )
+    };
     let grown = section(
         k,
         "grown",
         l.t("O que mais cresceu", "What grew the most"),
-        l.t(
-            "Aparece quando uma análise feita em outro dia encontrar algo 100 MB maior.",
-            "Shows up when an analysis on another day finds something 100 MB larger.",
-        ),
+        none,
         rows.collect(),
     );
 

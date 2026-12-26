@@ -443,12 +443,12 @@ fn legend(s: &State, k: &Kit, t: &Tree) -> Option<String> {
             "In {blue}, what Clean up offers: up to {} in this folder. What loses data is not marked.",
             l.size(m.bytes)
         ),
-        None => l
-            .t(
-                "Nenhuma pasta daqui está na lista da Limpeza.",
-                "No folder here is on the Clean up list.",
-            )
-            .into(),
+        None if pt => format!(
+            "Nada em {blue} aqui. O que perde dados ou está bloqueado aparece só em Limpeza."
+        ),
+        None => {
+            format!("Nothing in {blue} here. What loses data or is blocked shows only in Clean up.")
+        }
     })
 }
 
@@ -463,7 +463,7 @@ fn offer(s: &State, m: Mark) -> String {
 fn mark_of(s: &State, t: &Tree, tile: Tile, bytes: u64) -> Option<Mark> {
     let marks = s.explore.marks.as_ref()?;
     match tile {
-        Tile::Folder(id) => map::mark(t, marks, id),
+        Tile::Folder(id) => map::mark(t, marks, id).filter(|m| m.bytes > 0),
         // Destes só se sabe quando a pasta inteira sai.
         _ => map::mark(t, marks, s.explore.at)
             .filter(|m| m.whole)
@@ -540,13 +540,17 @@ fn block(s: &State, k: &Kit, t: &Tree, b: &Block, m: &Map) -> El {
     let (wide, tall) = (w * area[0], h * area[1]);
     // "Mais N pastas" soma o que sai de cada uma.
     let inside = || {
+        // Antes da conta: ela passa por todas as que não couberam, e cada bloco sem marca chega aqui.
+        if b.tile != Tile::Rest {
+            return None;
+        }
         let left = &t.folders[s.explore.at as usize].children[shown..];
         let each = left
             .iter()
             .filter_map(|&c| mark_of(s, t, Tile::Folder(c), 0));
         let bytes = each.map(|m| m.bytes).sum();
         let whole = false;
-        (b.tile == Tile::Rest && bytes > 0).then_some(Mark { bytes, whole })
+        (bytes > 0).then_some(Mark { bytes, whole })
     };
     let mark = mark_of(s, t, b.tile, b.bytes).or_else(inside);
     let whole = mark.is_some_and(|m| m.whole);
@@ -573,6 +577,14 @@ fn block(s: &State, k: &Kit, t: &Tree, b: &Block, m: &Map) -> El {
             .into(),
         Tile::Rest => match m.rest.unwrap_or_default().0 {
             1 => l.t("Mais 1 pasta", "1 more folder").into(),
+            // Nenhuma tem tamanho para um bloco seu.
+            n if m.shown == 0 => {
+                format!(
+                    "{} {}",
+                    l.count(n as u64),
+                    l.t("pastas pequenas", "small folders")
+                )
+            }
             n if l == Lang::Pt => format!("Mais {} pastas", l.count(n as u64)),
             n => format!("{} more folders", l.count(n as u64)),
         },
@@ -593,8 +605,9 @@ fn block(s: &State, k: &Kit, t: &Tree, b: &Block, m: &Map) -> El {
         .absolute_frac(x, y)
         .w_frac(w)
         .h_frac(h)
-        .px(8.0)
-        .py(5.0)
+        // Sem texto, sem margem: ela daria a um bloco fino uma largura que ele não tem, para fora do mapa.
+        .px(if wide >= 48.0 { 8.0 } else { 0.0 })
+        .py(if tall >= 32.0 { 5.0 } else { 0.0 })
         .radius(4.0)
         .clip_rounded(4.0)
         .fill(if still { k.c.page } else { fill })

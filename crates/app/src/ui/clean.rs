@@ -110,10 +110,17 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 
 fn lost_settings(s: &State, k: &Kit) -> El {
     let l = s.lang;
-    let what = l.t(
-        "Os ajustes guardados não puderam ser lidos. Se você usava pastas protegidas ou prazos por pasta, refaça-os em Ajustes. Até você confirmar, nada vem marcado e só entram projetos parados há 365 dias.",
-        "Your saved settings could not be read. If you used protected folders or limits per folder, redo them in Settings. Until you confirm, nothing comes selected and only projects idle for 365 days are offered.",
-    );
+    let what = if s.unread_settings {
+        l.t(
+            "Não deu para abrir os ajustes guardados: outro programa pode estar com o arquivo. Feche e abra o Faxina para tentar de novo. Até lá, nada vem marcado, só entram projetos parados há 365 dias e as listas de Ajustes não são gravadas.",
+            "Your saved settings could not be opened: another program may be holding the file. Close and open Faxina to try again. Until then, nothing comes selected, only projects idle for 365 days are offered and the lists in Settings are not saved.",
+        )
+    } else {
+        l.t(
+            "Os ajustes guardados não puderam ser lidos, e parte deles pode ter voltado ao padrão. Confira em Ajustes os prazos, as pastas de projetos e as protegidas e, em Exibir, os grupos ocultos. Até você confirmar, nada vem marcado e só entram projetos parados há 365 dias.",
+            "Your saved settings could not be read, and some may be back to the default. Check the limits, project folders and protected folders in Settings, and the hidden groups in View. Until you confirm, nothing comes selected and only projects idle for 365 days are offered.",
+        )
+    };
     row()
         .key("lost-settings")
         .w_full()
@@ -128,14 +135,14 @@ fn lost_settings(s: &State, k: &Kit) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(
+        .children((!s.unread_settings).then(|| {
             Button::new(l.t("Já conferi", "I checked"))
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Large)
                 .on_press(|s: &mut State, tx: &mut rune::Tx| s.settings_checked(tx))
                 .build(k)
-                .key("checked"),
-        )
+                .key("checked")
+        }))
 }
 
 /// Uma lista sem linhas diz por quê.
@@ -312,11 +319,18 @@ fn presets(s: &State, k: &Kit) -> El {
     .aria_disabled(busy)
     .on_pick(|s: &mut State, i, _tx| s.choose(Preset::ALL[i]));
     let last = s.memory.last();
-    if !busy && !s.can_choose(Preset::Last) {
+    if !busy && s.preset(Preset::Quick).is_empty() {
+        let why = l.t(
+            "Nada na lista pode ser marcado assim agora.",
+            "Nothing on the list can be selected this way now.",
+        );
+        pick = pick.segment_aria_disabled(0, true).help(0, why);
+    }
+    if !busy && s.preset(Preset::Last).is_empty() {
         let why = if last.is_none() {
             l.t(
-                "Aparece depois da primeira limpeza.",
-                "Available after your first cleanup.",
+                "Aparece depois da próxima limpeza.",
+                "Available after your next cleanup.",
             )
         } else {
             l.t(
@@ -329,14 +343,14 @@ fn presets(s: &State, k: &Kit) -> El {
     let said = match now {
         _ if busy => l
             .t(
-                "O que é seguro já vem marcado. Dá para trocar quando a análise terminar.",
-                "Safe items come selected. You can switch when the analysis finishes.",
+                "Dá para trocar a seleção quando a análise terminar.",
+                "You can change the selection when the analysis finishes.",
             )
             .to_owned(),
         Some(Preset::Quick) => l
             .t(
-                "Só o que se refaz sozinho, sem nada para fechar antes.",
-                "Only what rebuilds itself, with nothing to close first.",
+                "Só o que é seguro apagar, sem nada para fechar antes.",
+                "Only what is safe to delete, with nothing to close first.",
             )
             .to_owned(),
         Some(Preset::Last) => same_as_last(s),

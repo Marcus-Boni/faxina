@@ -203,6 +203,14 @@ pub const ALL: &[Scene] = &[
         s.lost_settings = true;
         results(s);
     }),
+    ("ajustes-presos", |s| {
+        (s.lost_settings, s.unread_settings) = (true, true);
+        results(s);
+    }),
+    ("ajustes-na-limpeza", |s| {
+        cleaning(s);
+        limits(s);
+    }),
     ("prazo-na-linha", |s| {
         results(s);
         s.items.retain(|i| i.idle_days.is_some());

@@ -517,6 +517,14 @@ fn the_end_of_a_scan_keeps_the_focus_on_the_page() {
     rt.frame(1.0 / 60.0);
     rt.settle_all();
     assert_eq!(focus(&rt), "0");
+
+    // A lista de arquivos não tem linhas de pasta: o foco vai para a busca dela.
+    rt.state.show = Show::Files;
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| s.focus_explore(tx));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "input");
 }
 
 /// Outro disco e outro filtro são outras listas: começam do maior.
@@ -996,7 +1004,66 @@ fn unreadable_settings_offer_less_until_checked() {
         assert!(!open().lost_settings, "{text}");
         assert_eq!(open().limits.len(), 1);
     }
+    // Refazer só uma das listas não conta que a outra também se perdeu.
+    let redo: [fn(&mut State, &mut rune::Tx); 2] = [
+        |s, tx| s.set_protected(vec![r"C:\meu".into()], tx),
+        |s, tx| s.set_limits(vec![(r"C:\meu".into(), 90)], tx),
+    ];
+    for one in redo {
+        std::fs::write(&file, "{ quebrado").unwrap();
+        let mut rt = Runtime::new(open(), view, (1080.0, 740.0), Env::new(true, 1.0));
+        rt.update(one);
+        assert!(open().lost_settings);
+    }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Um arquivo que outro programa segura pode estar bom: o Faxina oferece menos e não grava uma lista por cima da antiga.
+#[test]
+fn settings_held_by_another_program_are_never_written_over() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = scratch("presos");
+    let file = dir.join("p.json");
+    let good = r#"{"protegidas": ["C:\\meu"], "dias": 90, "pastas": ["C:\\dev"]}"#;
+    std::fs::write(&file, good).unwrap();
+    let mut alone = std::fs::OpenOptions::new();
+    let held = alone.read(true).share_mode(0).open(&file).unwrap();
+    let s = State::new(Prefs::at(&file), Lang::Pt);
+    assert!(s.unread_settings && s.lost_settings && s.config().stale_days == 365);
+    drop(held);
+
+    let mut rt = Runtime::new(s, view, (1080.0, 740.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let shown = format!("{:?}", rt.elements());
+    assert!(shown.contains("Feche e abra o Faxina") && !shown.contains("Já conferi"));
+    rt.update(|s, tx| s.set_protected(vec![r"C:\outra".into()], tx));
+    rt.update(|s, tx| s.set_limits(vec![(r"C:\outra".into(), 90)], tx));
+    rt.update(|s, tx| s.set_roots(vec![r"C:\outra".into()], tx));
+    rt.update(|s, tx| s.detect_roots(tx));
+    assert!(rt.state.unsaved && rt.state.unsaved_limits);
+    // A posição da janela é gravada em toda saída, sem tocar no resto.
+    rt.state.save("janela", &1u32);
+    let s = State::new(Prefs::at(&file), Lang::Pt);
+    assert!(!s.unread_settings && !s.lost_settings && s.limits.is_empty());
+    assert_eq!((s.stale_days, s.protected.len()), (90, 1));
+    assert!(s.protected[0].ends_with("meu") && s.roots()[0].ends_with("dev"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Um prazo aceito no meio da limpeza pareceria valer para o que ainda está na fila.
+#[test]
+fn limits_do_not_change_during_a_cleanup() {
+    let mut rt = show(scenes::cleaning, (1080.0, 740.0), true);
+    rt.state.limits = vec![(r"C:\clientes".into(), 15)];
+    rt.update(|s, tx| s.set_limits(vec![], tx));
+    assert_eq!(rt.state.limits.len(), 1);
+    rt.state.screen = crate::state::Screen::Settings;
+    rt.frame(1.0);
+    let wait = "Espere a limpeza terminar para mudar esta lista.";
+    let notes = rt.elements().into_iter();
+    // Uma nota nos prazos e outra nas pastas protegidas.
+    let notes = notes.filter(|e| format!("{e:?}").contains(wait)).count();
+    assert_eq!(notes, 2);
 }
 
 #[test]
@@ -1114,6 +1181,78 @@ fn a_preset_survives_the_list_being_redone() {
     }
     s.on_analyzed(true);
     assert!(s.checked.iter().eq(["npm", "p1"]));
+}
+
+/// O cache de compilação de um projeto vem marcado sozinho: refazer a lista por outro prazo não pode desfazer a recusa.
+#[test]
+fn another_limit_never_selects_again_what_was_left_out() {
+    let mut rt = show(scenes::results, (1080.0, 740.0), true);
+    let cache = rt.state.items.iter_mut().find(|i| i.id == "p2").unwrap();
+    (cache.risk, cache.preselect) = (faxina_core::Risk::Safe, true);
+    let items = rt.state.items.clone();
+    // Refaz a lista como a análise faria: inteira, ou só os projetos.
+    let redo = |s: &mut State, whole: bool| {
+        s.forget(whole);
+        for i in &items {
+            if whole || i.group == faxina_core::Group::Projects {
+                s.on_analyze(AnalyzeEvent::Item(Box::new(i.clone())));
+            }
+        }
+        s.on_analyzed(true);
+    };
+    let has = |rt: &Runtime<State>, id: &str| rt.state.checked.contains(id);
+    // Marcado, volta marcado.
+    rt.state.toggle("p2");
+    rt.update(|s, tx| s.set_limits(vec![(r"C:\a".into(), 60)], tx));
+    redo(&mut rt.state, false);
+    assert!(has(&rt, "p2"));
+    // Recusado, continua recusado, também para a meta de espaço.
+    rt.state.toggle("p2");
+    rt.update(|s, tx| s.set_limits(vec![(r"C:\a".into(), 90)], tx));
+    redo(&mut rt.state, false);
+    assert!(!has(&rt, "p2"));
+    rt.state.aim(30 * GB);
+    assert!(!has(&rt, "p2"));
+    rt.state.drop_goal();
+    // No meio da primeira análise, a lista toda recomeça, e as escolhas ficam.
+    assert!(has(&rt, "temp"));
+    rt.state.toggle("temp");
+    rt.state.partial = true;
+    rt.update(|s, tx| s.set_days(60, tx));
+    redo(&mut rt.state, true);
+    assert!(!has(&rt, "temp") && !has(&rt, "p2") && has(&rt, "uv"));
+    // "Analisar de novo", sim, começa do zero.
+    rt.update(|s, tx| s.set_days(30, tx));
+    redo(&mut rt.state, true);
+    assert!(has(&rt, "temp") && has(&rt, "p2"));
+}
+
+#[test]
+fn a_ready_choice_with_nothing_to_select_says_why() {
+    let mut rt = show(scenes::results, (1080.0, 740.0), true);
+    let why = "Nada na lista pode ser marcado assim agora.";
+    let said = |rt: &Runtime<State>| format!("{:?}", rt.elements()).contains(why);
+    assert!(!said(&rt));
+    rt.state.items.iter_mut().for_each(|i| i.preselect = false);
+    rt.frame(1.0);
+    assert!(said(&rt));
+}
+
+/// Medidas e escolhas guardadas não dizem nada enquanto falta analisar: a tela tem de dizer que falta.
+#[test]
+fn an_empty_growth_list_says_what_is_missing() {
+    let mut rt = show(scenes::history, (1080.0, 740.0), true);
+    let mut said = |change: fn(&mut State), what: &str| {
+        rt.update(|s, _| change(s));
+        rt.frame(1.0);
+        format!("{:?}", rt.elements()).contains(what)
+    };
+    let none = "Aparece quando uma análise feita em outro dia";
+    assert!(said(|s| s.items.clear(), none));
+    let again = "Analise de novo, em Limpeza, para ver o que cresceu.";
+    assert!(said(|s| s.partial = true, again));
+    let wait = "Espere a análise terminar para ver o que cresceu.";
+    assert!(said(|s| s.analyzing = Some(Default::default()), wait));
 }
 
 #[test]
@@ -1344,4 +1483,64 @@ fn the_map_can_be_read_in_both_themes() {
         }
         apart(k.c.bg_accent, gray, 3.0);
     }
+}
+
+/// Uma pasta com estas subpastas e o resto em arquivos soltos, aberta no mapa.
+fn mapped(s: &mut State, sizes: &[u64], loose: u64) {
+    scenes::many_folders(s, sizes.len() as u32);
+    let t = std::sync::Arc::make_mut(s.explore.tree.as_mut().unwrap());
+    t.folders[2].physical = sizes.iter().sum::<u64>() + loose;
+    for (id, bytes) in t.folders[2].children.clone().into_iter().zip(sizes) {
+        t.folders[id as usize].physical = *bytes;
+    }
+}
+
+#[test]
+fn a_sliver_of_loose_files_stays_inside_the_map() {
+    for sizes in [&[9 * GB, 5 * GB, 2 * GB][..], &[40 * GB, 3 * GB]] {
+        let rt = show(|_| {}, (1080.0, 740.0), true);
+        let mut rt = rt;
+        rt.update(|s, _| mapped(s, sizes, 3000));
+        rt.frame(1.0);
+        rt.settle_all();
+        let rect = |key: &str| {
+            let mut all = rt.elements().into_iter();
+            all.find(|e| e.key.as_deref() == Some(key)).unwrap().rect
+        };
+        let ([x, y, w, h], [mx, my, mw, mh]) = (rect("m-loose"), rect("map"));
+        assert!(
+            x + w <= mx + mw + 1.0 && y + h <= my + mh + 1.0,
+            "{sizes:?}"
+        );
+    }
+}
+
+#[test]
+fn the_map_says_when_every_folder_is_small() {
+    let mut rt = show(|_| {}, (1080.0, 740.0), true);
+    rt.update(|s, _| mapped(s, &[1 << 20; 3000], 0));
+    rt.frame(1.0);
+    assert_eq!(spoken(&rt, "m-rest"), "3.000 pastas pequenas, 2,9 GB");
+}
+
+/// Uma subpasta vazia sai com a pasta, mas "até 0 B dá para limpar" não diz nada.
+#[test]
+fn an_empty_folder_offers_nothing() {
+    let mut rt = show(scenes::tree, (1080.0, 740.0), true);
+    rt.update(|s, _| {
+        let t = std::sync::Arc::make_mut(s.explore.tree.as_mut().unwrap());
+        t.folders[16].physical = 0;
+        (s.explore.at, s.show) = (12, Show::Folders);
+        let (bytes, whole) = (12 * GB, true);
+        s.explore.marks = Some([(12, crate::map::Mark { bytes, whole })].into());
+    });
+    rt.frame(1.0);
+    let shown = format!("{:?}", rt.elements());
+    assert!(shown.contains("npm-cache") && !shown.contains("0 B dá para limpar"));
+    assert!(shown.contains("Esta pasta inteira está na lista da Limpeza."));
+    // Sem nada para apagar ali, a tela não diz que a Limpeza não conhece a pasta.
+    rt.update(|s, _| s.explore.marks = Some([].into()));
+    rt.frame(1.0);
+    let shown = format!("{:?}", rt.elements());
+    assert!(shown.contains("O que perde dados ou está bloqueado aparece só em Limpeza."));
 }

@@ -200,7 +200,23 @@ pub struct State {
     pub stray: Vec<PathBuf>,
     /// Os ajustes gravados não puderam ser lidos, e com eles podem ter ido pastas protegidas e prazos longos.
     pub lost_settings: bool,
+    /// O arquivo dos ajustes existe e não abriu, preso por outro programa ou sem permissão: pode estar bom.
+    pub unread_settings: bool,
 }
+
+/// Tudo o que o Faxina grava nas preferências.
+const KEYS: [&str; 10] = [
+    "tema",
+    "idioma",
+    "dias",
+    "ordem",
+    "compacta",
+    "janela",
+    "pastas",
+    "protegidas",
+    "prazos",
+    "ocultos",
+];
 
 impl State {
     pub fn new(prefs: Prefs, lang: Lang) -> Self {
@@ -221,10 +237,12 @@ impl State {
         };
         let (roots, protected) = (folders("pastas"), folders("protegidas"));
         let limits = prefs.get::<Vec<(String, u32)>>("prazos");
-        // `Prefs` põe de lado o arquivo que não consegue ler e abre vazio, sem dizer nada.
-        let aside = prefs.path().map(|p| p.with_extension("json.bad"));
+        // `Prefs` abre vazio, sem dizer nada, o arquivo estragado, que põe de lado, e o que não conseguiu abrir.
+        let there = |ext: &str| prefs.path().is_some_and(|p| p.with_extension(ext).exists());
+        let unread_settings = there("json") && !KEYS.iter().any(|key| prefs.contains(key));
         let [a, b] = ["protegidas", "prazos"].map(|key| prefs.contains(key));
-        let lost_settings = !a && !b && aside.is_some_and(|p| p.exists())
+        let lost_settings = unread_settings
+            || !(a && b) && there("json.bad")
             || a && protected.is_none()
             || b && limits.is_none();
         let limits = limits.unwrap_or_default().into_iter();
@@ -293,11 +311,16 @@ impl State {
             unsaved_limits: false,
             stray: vec![],
             lost_settings,
+            unread_settings,
         }
     }
 
     /// Falso = não gravou: vale só até fechar.
     pub fn save<T: rune::prefs::ToPrefsValue>(&mut self, key: &str, v: &T) -> bool {
+        // Uma lista feita sem ver a antiga a apagaria do arquivo, que pode já ter voltado a abrir.
+        if self.unread_settings && ["pastas", "protegidas", "prazos", "ocultos"].contains(&key) {
+            return false;
+        }
         let saved = self.prefs.set(key, v);
         if let Err(e) = &saved {
             eprintln!("preferências: {e}");
@@ -488,9 +511,10 @@ impl State {
         }
         self.items.retain(|i| i.group != Group::Projects);
         let left: std::collections::HashSet<&String> = self.items.iter().map(|i| &i.id).collect();
+        // O projeto que ficou de fora da escolha continua de fora quando voltar à lista.
+        self.touched
+            .retain(|id| left.contains(id) || !self.checked.contains(id));
         self.checked.retain(|id| left.contains(id));
-        self.touched.retain(|id| left.contains(id));
-        self.refused.retain(|id| left.contains(id));
     }
 
     pub fn on_analyze(&mut self, e: AnalyzeEvent) {
@@ -1102,6 +1126,7 @@ impl State {
         }
         match self.explore.tree {
             Some(_) if self.show == Show::Map => self.focus_map(None, tx),
+            Some(_) if self.show == Show::Files => tx.focus("find", tx.focus_visible()),
             Some(_) => tx.focus_when_shown_in(self.explore.list(), "0", tx.focus_visible()),
             None => tx.focus("go-walk", tx.focus_visible()),
         }
@@ -1144,6 +1169,10 @@ impl State {
         self.refresh(tx);
     }
     pub fn set_limits(&mut self, limits: Vec<(PathBuf, u32)>, tx: &mut Tx) {
+        // Uma limpeza em andamento segue com o prazo que foi confirmado.
+        if matches!(self.flow, Flow::Cleaning(_)) {
+            return;
+        }
         let v: Vec<(String, u32)> = limits
             .iter()
             .map(|(p, days)| (p.display().to_string(), *days))
@@ -1174,6 +1203,9 @@ impl State {
     fn refresh(&mut self, tx: &mut Tx) {
         self.stale = true;
         self.discard();
+        // Se a lista inteira vai ser refeita, o que a pessoa já escolheu continua escolhido. Depois de uma limpeza não
+        // há escolha para guardar: a lista começa de novo.
+        self.keep = self.partial && !matches!(self.flow, Flow::Done(_));
         if matches!(self.flow, Flow::Pick) {
             self.catch_up(tx);
         }
@@ -1186,7 +1218,9 @@ impl State {
     }
     /// Volta a procurar sozinho as pastas de projetos.
     pub fn detect_roots(&mut self, tx: &mut Tx) {
-        if let Err(e) = self.prefs.remove("pastas") {
+        if !self.unread_settings
+            && let Err(e) = self.prefs.remove("pastas")
+        {
             eprintln!("preferências: {e}");
         }
         self.roots = None;

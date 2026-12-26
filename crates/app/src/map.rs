@@ -59,6 +59,10 @@ pub fn layout(t: &Tree, at: u32, area: [f32; 2]) -> Map {
         let rest = (left.len(), left.iter().map(size).sum::<u64>());
         // Sem lugar para "Mais N pastas", elas viram uma frase embaixo do mapa.
         for tell in [true, false] {
+            // Mas só se pesam menos que as desenhadas: senão o mapa mostraria a menor parte como se fosse tudo.
+            if !tell && n > 0 && rest.1 >= size(&kids[n - 1]) {
+                continue;
+            }
             let mut tiles: Vec<(Tile, u64)> = kids[..n]
                 .iter()
                 .map(|c| (Tile::Folder(*c), size(c)))
@@ -329,6 +333,13 @@ mod tests {
         );
         assert_eq!(folders(&[9, 0, 0]).rest, None);
         assert_eq!(folders(&[1000; 60]).blocks.last().unwrap().tile, Tile::Rest);
+        // O que ficou de fora pesa mais que uma pasta desenhada: tem de estar no mapa.
+        for n in [100, 300, 1000] {
+            let sizes: Vec<u64> = (0..n).map(|i| 38_000_000 / (n + i * i / 8)).collect();
+            let m = folders(&sizes);
+            let on = m.blocks.iter().any(|b| b.tile == Tile::Rest);
+            assert!(on, "{n}: {} e {:?}", m.shown, m.rest);
+        }
     }
 
     fn at(path: impl Into<PathBuf>, bytes: u64, whole: bool) -> Place {

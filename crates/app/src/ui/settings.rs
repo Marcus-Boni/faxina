@@ -123,6 +123,16 @@ pub fn view(s: &State, k: &Kit) -> El {
             locked: false,
         },
     );
+    let locked = matches!(s.flow, Flow::Cleaning(_));
+    let wait = || {
+        note(
+            l.t(
+                "Espere a limpeza terminar para mudar esta lista.",
+                "Wait for the cleanup to finish to change this list.",
+            ),
+            k.c.text_muted,
+        )
+    };
     let limits = folders(
         s,
         k,
@@ -130,14 +140,16 @@ pub fn view(s: &State, k: &Kit) -> El {
             key: "limits",
             name: l.t("Prazo por pasta", "Limit per folder"),
             what: l.t(
-                "Dias parado para os projetos destas pastas, no lugar do prazo geral. Dentro de um projeto, uma pasta só pode aumentar o prazo dele inteiro.",
-                "Idle days for projects in these folders, instead of the general limit. A folder inside a project can only raise the limit of the whole project.",
+                "Dias parado para os projetos destas pastas, no lugar do que está em Projeto parado. Dentro de um projeto, uma pasta só pode aumentar o prazo dele inteiro.",
+                "Idle days for projects in these folders, instead of what is set in Idle project. A folder inside a project can only raise the limit of the whole project.",
             ),
             get: |s| s.limits.iter().map(|x| x.0.clone()).collect(),
             set: State::set_limit_folders,
             each: Some(limit),
             note: if s.unsaved_limits {
                 Some(not_saved(s, k))
+            } else if locked {
+                Some(wait())
             } else {
                 let lost = s.limits.iter().any(|x| s.lost.contains(&x.0));
                 lost.then(|| {
@@ -150,10 +162,9 @@ pub fn view(s: &State, k: &Kit) -> El {
                     )
                 })
             },
-            locked: false,
+            locked,
         },
     );
-    let locked = matches!(s.flow, Flow::Cleaning(_));
     let protected = folders(
         s,
         k,
@@ -170,15 +181,7 @@ pub fn view(s: &State, k: &Kit) -> El {
             note: if s.unsaved {
                 Some(not_saved(s, k))
             } else {
-                locked.then(|| {
-                    note(
-                        l.t(
-                            "Espere a limpeza terminar para mudar esta lista.",
-                            "Wait for the cleanup to finish to change this list.",
-                        ),
-                        k.c.text_muted,
-                    )
-                })
+                locked.then(wait)
             },
             locked,
         },
@@ -284,6 +287,7 @@ fn limit(s: &State, k: &Kit, i: usize) -> El {
         super::clean::shown(folder)
     ))
     .fit()
+    .aria_disabled(matches!(s.flow, Flow::Cleaning(_)))
     .on_pick(move |s: &mut State, day, tx| {
         let mut v = s.limits.clone();
         if let Some(x) = v.get_mut(i) {
@@ -382,8 +386,8 @@ fn folders(s: &State, k: &Kit, f: Folders) -> El {
                         )),
                         "limits" if s.lost.contains(p) => Some(l.t("Não encontrada", "Not found")),
                         "limits" if s.stray.contains(p) => Some(l.t(
-                            "Fora das pastas acima, sem efeito",
-                            "Outside the folders above, no effect",
+                            "Fora dos projetos, sem efeito",
+                            "Outside projects, no effect",
                         )),
                         _ => None,
                     }

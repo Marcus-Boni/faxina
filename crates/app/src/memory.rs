@@ -32,7 +32,7 @@ pub struct Memory {
     /// "2026-12-26". Quem chama diz o dia; aqui ninguém lê o relógio.
     pub today: String,
     sizes: Sizes,
-    /// Com que ajustes `sizes` foi medido: com outros, o mesmo item é outra conta.
+    /// Com que versão e pastas protegidas `sizes` foi medido: com outras, o mesmo item é outra conta.
     mark: String,
     months: Months,
     cleaned: Cleaned,
@@ -113,11 +113,11 @@ impl Memory {
 
     // ---- o que cresceu ----
 
-    /// Começa uma análise. Outro prazo, outra pasta protegida ou outra versão mudam o que cada item mede sem que nada
-    /// tenha crescido: a comparação recomeça.
+    /// Começa uma análise. Outra pasta protegida ou outra versão mudam o que cada item mede sem que nada tenha
+    /// crescido: a comparação recomeça. O prazo só decide quais projetos aparecem.
     pub fn measuring(&mut self, cfg: &Config) {
         let mut h = DefaultHasher::new();
-        (&cfg.stale_days, &cfg.limits, &cfg.protected).hash(&mut h);
+        cfg.protected.hash(&mut h);
         let mark = format!("{} {:x}", env!("CARGO_PKG_VERSION"), h.finish());
         if self.mark != mark {
             self.mark = mark;
@@ -150,6 +150,10 @@ impl Memory {
         let (Size::Exact(now), Some(today)) = (i.size, days(&self.today)) else {
             return None;
         };
+        // Faltou somar uma pasta que não abriu: nada diminuiu.
+        if i.unread {
+            return None;
+        }
         let line = self.sizes.get(&i.id)?;
         let line = &line[..line.partition_point(|(day, _)| *day < self.today)];
         let (since, was) = line.get(base(line, today))?;
@@ -188,7 +192,7 @@ impl Memory {
         // Sem o projeto, os pacotes dele ficam sem dono e estes caches "crescem" sem o disco ter crescido.
         let orphans = ids.iter().any(|id| project(id));
         self.sizes.retain(|id, _| {
-            let shared = id.starts_with("pnpm") || id.starts_with("uv");
+            let shared = id.starts_with("pnpm") || id.starts_with("uv") || id == "bun";
             !ids.contains(&id.as_str()) && !(orphans && shared)
         });
         let freed: Vec<_> = r.steps.iter().filter(|x| x.freed > 0).collect();
@@ -198,6 +202,10 @@ impl Memory {
         let month = self.months.entry(month).or_default();
         for x in freed {
             *month += x.freed;
+            // Parou no meio: o resto que sair outro dia ainda é a primeira limpeza, não algo que encheu de novo.
+            if x.error.is_some() && !self.cleaned.contains_key(&x.id) {
+                continue;
+            }
             let e = self.cleaned.entry(x.id.clone()).or_default();
             (e.0, e.1) = (x.name.pt.to_string(), x.name.en.to_string());
             if e.4 != self.today {
@@ -368,12 +376,12 @@ mod tests {
             m
         };
         let left = |m: &Memory| m.sizes.keys().cloned().collect::<Vec<_>>();
-        let mut m = seen(&["a", "b", "pnpm:x", "uv", "c"]);
+        let mut m = seen(&["a", "b", "pnpm:x", "uv", "bun", "c"]);
         // "b" saiu sem devolver espaço, e "c" nem foi mexido.
         let mut r = report(&[("a", 5), ("b", 0), ("c", 0)]);
         r.steps[1].removed = 40;
         m.cleaned(&exact(5), &r);
-        assert_eq!(left(&m), ["c", "pnpm:x", "uv"]);
+        assert_eq!(left(&m), ["bun", "c", "pnpm:x", "uv"]);
         // Limpar um projeto deixa pacotes sem dono: nada cresceu, e estes caches passariam a dizer que sim.
         let mut project = exact(5);
         project[0].group = Group::Projects;
@@ -398,20 +406,18 @@ mod tests {
         cfg.project_roots.push("C:/dev".into());
         m.measuring(&cfg);
         assert!(m.said(900).is_some());
-        let changes: [fn(&mut Config); 3] = [
-            |c| c.stale_days = 15,
-            |c| c.limits.push(("C:/testes".into(), 15)),
-            |c| c.protected.push("C:/meu".into()),
-        ];
-        for change in changes {
-            m.on("2026-12-01").saw(&exact(100));
-            assert!(m.on("2026-12-12").said(900).is_some());
-            change(&mut cfg);
-            m.measuring(&cfg);
-            assert_eq!(m.said(900), None);
-        }
-        let mut half = exact(100);
+        // Nem o prazo: ele só decide quais projetos aparecem.
+        cfg.stale_days = 15;
+        cfg.limits.push(("C:/testes".into(), 15));
+        m.measuring(&cfg);
+        assert!(m.said(900).is_some());
+        // Com uma parte que não abriu hoje, não há o que comparar.
+        let mut half = exact(900);
         half[0].unread = true;
+        assert_eq!(m.change(&half[0]), None);
+        cfg.protected.push("C:/meu".into());
+        m.measuring(&cfg);
+        assert_eq!(m.said(900), None);
         m.saw(&half);
         assert!(m.sizes.is_empty());
     }
@@ -438,6 +444,13 @@ mod tests {
             back,
             [("a", 12, 2, "2026-12-02"), ("c", 1, 2, "2027-01-01")]
         );
+        // Parou no meio e terminou outro dia: é uma limpeza só, e o mês soma as duas partes.
+        let mut half = report(&[("d", 2)]);
+        half.steps[0].error = Some(Text::new("parou", "stopped"));
+        m.on("2027-01-02").cleaned(&[], &half);
+        m.on("2027-01-03").cleaned(&[], &report(&[("d", 8)]));
+        assert!(m.refills().iter().all(|r| r.id != "d"));
+        assert_eq!(m.months()[0], ("2027-01", 11 * MB));
         // Nada liberado não vira um mês vazio.
         m.on("2027-02-01").cleaned(&[], &report(&[("a", 0)]));
         assert_eq!(m.months().len(), 3);

@@ -44,7 +44,7 @@ pub struct Missing {
 /// Uma escolha pronta, que troca a seleção inteira.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Preset {
-    /// O que já vem marcado: caches que se refazem sozinhos, sem nada para fechar antes.
+    /// O que já vem marcado: o que é seguro apagar, sem nada para fechar antes.
     Quick,
     /// Os itens da última limpeza confirmada.
     Last,
@@ -231,7 +231,7 @@ impl State {
 
     /// O que uma escolha pronta marca agora. Passa pela mesma trava de "marcar tudo": o que perde dados, o que só
     /// entra à mão e o que está oculto ou bloqueado nunca volta marcado sozinho.
-    fn preset(&self, p: Preset) -> BTreeSet<String> {
+    pub fn preset(&self, p: Preset) -> BTreeSet<String> {
         let last: BTreeSet<&String> = self.last_ids().iter().collect();
         self.visible()
             .filter(|i| Self::in_bulk(i))
@@ -316,8 +316,6 @@ impl State {
         self.unsaved = !self.save("protegidas", &v);
         self.protected = folders;
         self.partial = true;
-        // Depois de uma limpeza não há escolha para guardar: a lista começa de novo.
-        self.keep = !matches!(self.flow, Flow::Done(_));
         self.refresh(tx);
     }
 }
