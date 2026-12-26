@@ -510,3 +510,121 @@ fn commit_date_out_of_range_does_not_crash() {
     lab.git("code/app", &["update-ref", "HEAD", sha.trim()]);
     lab.found();
 }
+
+/// Projeto Python em git, parado há anos, com o ambiente dentro dele.
+fn python_project(lab: &Lab, dir: &str) -> PathBuf {
+    lab.put(&format!("{dir}/uv.lock"), "");
+    lab.put(&format!("{dir}/main.py"), "");
+    lab.put(&format!("{dir}/.gitignore"), ".venv\n");
+    lab.put(&format!("{dir}/.venv/pyvenv.cfg"), "");
+    lab.put(&format!("{dir}/.venv/Scripts/python.exe"), "x");
+    lab.put(&format!("{dir}/.venv/Lib/site-packages/lib/a.py"), "x");
+    lab.git(dir, &["init", "-q"]);
+    lab.git(dir, &["add", "."]);
+    lab.git(dir, &["commit", "-qm", "a"]);
+    age(&lab.at(dir), 100);
+    lab.at(dir)
+}
+
+#[test]
+fn python_environment_of_an_idle_project() {
+    let lab = Lab::new();
+    let dir = python_project(&lab, "code/py");
+    let e = lab.found().remove(0);
+    assert_eq!(e.what, [dir.join(".venv")]);
+    assert_eq!(e.item.id, format!("venv:{}", dir.display()));
+    assert_eq!((e.item.risk, e.item.idle_days), (Risk::Rebuild, Some(100)));
+    let plan = lab.simulate(std::slice::from_ref(&e.item));
+    assert!(!plan.steps[0].item.preselect);
+    lab.clean(plan);
+    assert!(!dir.join(".venv").exists() && dir.join("main.py").exists());
+}
+
+#[test]
+fn python_environment_that_would_not_come_back_stays() {
+    // O que muda no projeto parado, e se o ambiente ainda pode sair.
+    type Case = (&'static str, fn(&Lab), bool);
+    let cases: [Case; 9] = [
+        ("nada", |_| {}, true),
+        (
+            "sem versões travadas",
+            |l| fs::rename(l.at("code/py/uv.lock"), l.at("code/py/requirements.txt")).unwrap(),
+            false,
+        ),
+        (
+            "código da pessoa lá dentro",
+            |l| {
+                l.put("code/py/.venv/mine.py", "");
+            },
+            false,
+        ),
+        (
+            "biblioteca baixada para editar",
+            |l| {
+                l.put("code/py/.venv/src/lib/.git/HEAD", "");
+            },
+            false,
+        ),
+        (
+            "biblioteca clonada no lugar da instalada",
+            |l| {
+                l.put("code/py/.venv/Lib/site-packages/lib/.git/HEAD", "");
+            },
+            false,
+        ),
+        (
+            "só tem o nome",
+            |l| fs::remove_file(l.at("code/py/.venv/pyvenv.cfg")).unwrap(),
+            false,
+        ),
+        (
+            "ninguém mandou o git ignorar",
+            |l| {
+                l.put("code/py/.gitignore", "");
+            },
+            false,
+        ),
+        (
+            "exceção guarda um arquivo ali",
+            |l| {
+                l.put("code/py/.gitignore", ".venv/*\n!.venv/etc\n");
+                l.put("code/py/.venv/etc/mine.json", "");
+            },
+            false,
+        ),
+        ("usado há pouco", |_| {}, false),
+    ];
+    for (what, change, offered) in cases {
+        let lab = Lab::new();
+        let dir = python_project(&lab, "code/py");
+        change(&lab);
+        age(&dir, 100);
+        if what == "usado há pouco" {
+            // O pip só mexe na data de `site-packages`, não na do ambiente.
+            lab.put("code/py/.venv/Lib/site-packages/new/a.py", "");
+            set_age(&dir.join(".venv"), 100, true);
+        }
+        assert_eq!(!lab.found().is_empty(), offered, "{what}");
+    }
+}
+
+/// O git não vê o que a pessoa faz numa pasta que ele ignora: ali valem os arquivos.
+#[test]
+fn python_project_ignored_by_its_repository_is_judged_by_its_files() {
+    let lab = Lab::new();
+    lab.stale_project("code/app");
+    lab.put("code/app/.gitignore", "node_modules\nlab\n.venv\n");
+    lab.put("code/app/lab/poetry.lock", "");
+    lab.put("code/app/lab/.venv/pyvenv.cfg", "");
+    age(&lab.at("code/app"), 100);
+    let kinds = |lab: &Lab| {
+        let ids = lab.found().into_iter().map(|e| e.item.id);
+        let mut all: Vec<String> = ids.map(|i| i.split(':').next().unwrap().into()).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(kinds(&lab), ["node_modules", "venv"]);
+    lab.put("code/app/lab/today.py", "");
+    set_age(&lab.at("code/app/lab"), 100, true);
+    assert_eq!(kinds(&lab), ["node_modules"]);
+}

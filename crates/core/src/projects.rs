@@ -51,6 +51,8 @@ const LOCKS: [&str; 6] = [
     "bun.lock",
     "bun.lockb",
 ];
+/// O mesmo para Python. `requirements.txt` fica de fora: quase nunca diz a versão de tudo.
+const PYTHON_LOCKS: [&str; 4] = ["uv.lock", "poetry.lock", "Pipfile.lock", "pdm.lock"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
@@ -67,6 +69,8 @@ pub(crate) struct Unit {
     modules: Vec<PathBuf>,
     targets: Vec<PathBuf>,
     caches: Vec<PathBuf>,
+    /// Ambientes Python feitos ao lado de um arquivo de versões travadas.
+    venvs: Vec<PathBuf>,
     /// `.next` e `.turbo`: não saem inteiros, mas a data deles conta que o projeto está em uso.
     signs: Vec<PathBuf>,
     /// Repositórios dentro deste, que também usam as dependências dele.
@@ -113,6 +117,7 @@ fn visit(
             && MARKS
                 .iter()
                 .chain(&LOCKS)
+                .chain(&PYTHON_LOCKS)
                 .any(|m| name.eq_ignore_ascii_case(m))
             && (t.is_file() || e.path().is_file())
         {
@@ -121,6 +126,7 @@ fn visit(
     }
     let has = |name: &str| files.contains(&name.to_ascii_lowercase());
     let (npm, cargo) = (has("package.json"), has("Cargo.toml"));
+    let python = PYTHON_LOCKS.iter().any(|l| has(l));
     let git = dir.join(".git");
     let kind = match fs::symlink_metadata(&git) {
         Ok(m) if m.is_dir() => Some(Kind::Git),
@@ -143,6 +149,7 @@ fn visit(
         modules: vec![],
         targets: vec![],
         caches: vec![],
+        venvs: vec![],
         signs: vec![],
         nested: vec![],
     });
@@ -175,8 +182,10 @@ fn visit(
                     u.signs.push(sub.clone());
                 }
                 "target" if cargo => u.targets.extend(rust_target(&sub)),
+                ".venv" | "venv" if python && only_python(&sub) => u.venvs.push(sub.clone()),
                 // Sobra de uma limpeza que parou no meio, já renomeada e fora de uso.
                 _ if (npm || cargo) && is_leftover(name) => u.modules.push(sub.clone()),
+                _ if python && is_leftover(name) => u.venvs.push(sub.clone()),
                 _ => {}
             }
         }
@@ -187,7 +196,9 @@ fn visit(
         }
     }
     if let Some(u) = own
-        && !(u.modules.is_empty() && u.targets.is_empty() && u.caches.is_empty())
+        && ![&u.modules, &u.targets, &u.caches, &u.venvs]
+            .iter()
+            .all(|l| l.is_empty())
     {
         found(u);
     }
@@ -276,6 +287,30 @@ fn only_cargo(dir: &Path) -> bool {
     }
 }
 
+/// Um ambiente feito por uma ferramenta de Python, e nada além do que ela põe ali: há quem guarde o próprio código
+/// dentro da pasta, e o pip baixa em `src` as bibliotecas que a pessoa pediu para editar.
+fn only_python(dir: &Path) -> bool {
+    let known = [
+        "pyvenv.cfg",
+        "scripts",
+        "lib",
+        "include",
+        // O Jupyter e outros pacotes põem arquivos de apoio nestas.
+        "share",
+        "etc",
+        ".gitignore",
+        ".lock",
+        "cachedir.tag",
+    ];
+    let known = |e: fs::DirEntry| {
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        known.contains(&&*name)
+    };
+    dir.join("pyvenv.cfg").is_file()
+        && fs::read_dir(dir).is_ok_and(|mut all| all.all(|e| e.is_ok_and(known)))
+        && !holds_clone(&dir.join(r"Lib\site-packages"))
+}
+
 /// Uma biblioteca clonada dentro de node_modules para ser mexida ali mesmo.
 fn holds_clone(modules: &Path) -> bool {
     subdirs(modules).iter().any(|p| {
@@ -339,7 +374,19 @@ pub(crate) fn entries(env: &Env, cfg: &Config, mut unit: Unit, cancel: &AtomicBo
             "pnpm shares files between projects: most of it only returns after also cleaning unused pnpm packages.",
         );
     }
-    let mut out = vec![modules];
+    let venvs = make(
+        "venv",
+        "ambiente Python",
+        "Python environment",
+        Risk::Rebuild,
+        Text::new(
+            "Para voltar ao projeto, será preciso criar o ambiente de novo. O que foi instalado à mão, fora do arquivo de versões, se perde.",
+            "You must create the environment again to work on it. Anything installed by hand, outside the lock file, is lost.",
+        ),
+        unit.venvs,
+    )
+    .meter(Meter::Links);
+    let mut out = vec![modules, venvs];
     // Uma árvore de trabalho é provisória: dela só saem as dependências.
     if unit.kind != Kind::Worktree {
         out.push(make(
@@ -426,12 +473,14 @@ fn last_touched(
             &mut unit.modules,
             &mut unit.targets,
             &mut unit.caches,
+            &mut unit.venvs,
             &mut unit.signs,
         ] {
             list.retain(|p| {
                 let inside = p.ancestors().skip(1).take_while(|a| *a != root);
                 let hidden = inside.filter(|a| {
-                    MARKS.iter().any(|m| exists(&a.join(m))) && !sees(&names, &root, a)
+                    let mut marks = MARKS.iter().chain(&PYTHON_LOCKS);
+                    marks.any(|m| exists(&a.join(m))) && !sees(&names, &root, a)
                 });
                 hidden.last().is_none_or(|top| {
                     *judged.entry(top.to_path_buf()).or_insert_with(|| {
@@ -459,9 +508,12 @@ fn leftover(p: &Path) -> bool {
 fn made(unit: &Unit) -> Vec<(PathBuf, SystemTime)> {
     let modules = unit.modules.iter().map(|p| (p, built(p, 0)));
     let targets = unit.targets.iter().map(|p| (p, built(p, 2)));
+    // Instalar um pacote só muda a data de `Lib\site-packages`.
+    let venvs = unit.venvs.iter().map(|p| (p, built(p, 2)));
     let signs = unit.signs.iter().map(|p| (p, used(p)));
     modules
         .chain(targets)
+        .chain(venvs)
         .chain(signs)
         .filter(|(p, _)| !leftover(p))
         .filter_map(|(p, t)| Some((p.clone(), t?)))
@@ -693,7 +745,12 @@ fn visible(
         let name = p.file_name().and_then(OsStr::to_str);
         name.is_some_and(is_leftover) || !sees(&names, &root, p)
     };
-    for list in [&mut unit.modules, &mut unit.targets, &mut unit.caches] {
+    for list in [
+        &mut unit.modules,
+        &mut unit.targets,
+        &mut unit.caches,
+        &mut unit.venvs,
+    ] {
         list.retain(ignored);
     }
     // O `-x` acima escondeu os `node_modules` que ninguém mandou ignorar: pergunta por eles, sem entrar. Vale a pasta

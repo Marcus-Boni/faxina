@@ -144,17 +144,24 @@ fn cleanup() {
     let home = PathBuf::from(env::var_os("USERPROFILE").unwrap());
     let root = home.join("faxina-teste");
     let (idle, busy) = (root.join("parado"), root.join("em-uso"));
-    for p in [&idle, &busy] {
+    // Tão parado quanto o primeiro, mas a pessoa disse para nunca tocar nele.
+    let guarded = root.join("protegido");
+    for p in [&idle, &busy, &guarded] {
         put(p.join("package.json"), 2);
         put(p.join("package-lock.json"), 2);
         put(p.join("src/index.js"), 100);
         put(p.join("node_modules/x/index.js"), 12 << 20);
     }
-    age(&idle);
     let cmd = |line: &str| {
         let ok = Command::new("cmd").args(["/c", line]).status().unwrap();
         assert!(ok.success(), "{line}");
     };
+    // Um ambiente feito pelo Python de verdade, com o que ele põe na pasta.
+    put(idle.join("uv.lock"), 2);
+    cmd(r"python -m venv %USERPROFILE%\faxina-teste\parado\.venv");
+    put(idle.join(r".venv\Lib\site-packages\x\a.py"), 12 << 20);
+    age(&idle);
+    age(&guarded);
     // A máquina do GitHub muda a pasta do npm num arquivo de configuração; aqui vale a de costume.
     cmd(r"set NPM_CONFIG_CACHE=%LOCALAPPDATA%\npm-cache&& npm cache add typescript@5.9.2");
     cmd("pip download --no-deps -d %RUNNER_TEMP%\\pip numpy");
@@ -177,7 +184,7 @@ fn cleanup() {
     let cfg = Config {
         project_roots: vec![root.clone()],
         stale_days: 30,
-        protected: vec![],
+        protected: vec![guarded.clone()],
     };
     let cancel = Cancel::default();
     let items = analyzed(&cfg);
@@ -190,7 +197,12 @@ fn cleanup() {
     }
     let chosen: Vec<Item> = items
         .into_iter()
-        .filter(|i| i.preselect || i.id.starts_with("node_modules:"))
+        .filter(|i| {
+            i.preselect
+                || ["node_modules:", "venv:"]
+                    .iter()
+                    .any(|k| i.id.starts_with(k))
+        })
         .collect();
     let plan = simulate(&cfg, &chosen, &cancel);
     let shown: Vec<String> = plan
@@ -200,7 +212,12 @@ fn cleanup() {
         .collect();
     println!("--- simulação\n{}", shown.join("\n"));
     assert!(shown.iter().any(|l| l.contains("parado")));
-    assert!(!shown.iter().any(|l| l.contains("em-uso")));
+    assert!(shown.iter().any(|l| l.ends_with(r"parado\.venv")));
+    assert!(
+        !shown
+            .iter()
+            .any(|l| l.contains("em-uso") || l.contains("protegido"))
+    );
 
     let report = clean(&cfg, plan, &cancel, &|_| {});
     println!("--- relatório");
@@ -215,7 +232,8 @@ fn cleanup() {
         println!("{}: livre {} -> {}", d.letter, d.before, d.after);
     }
 
-    assert!(!idle.join("node_modules").exists());
+    assert!(!idle.join("node_modules").exists() && !idle.join(".venv").exists());
+    assert!(guarded.join("node_modules/x/index.js").exists());
     assert!(idle.join("src/index.js").exists());
     assert!(busy.join("node_modules/x/index.js").exists());
     assert!(report.steps.iter().any(|s| s.id.starts_with("app-cache:")));
