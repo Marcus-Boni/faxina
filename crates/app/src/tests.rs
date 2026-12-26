@@ -462,12 +462,14 @@ fn a_setting_changed_at_any_moment_reaches_the_list() {
     s.forget(false);
     assert!(!s.partial);
     s.on_analyzed(false);
-    assert!(!s.partial);
+    assert!(!s.partial && s.outdated());
+    s.stale = false;
     // Tudo: até terminar bem, a lista está pela metade.
     s.forget(true);
     assert!(s.partial);
     s.on_analyzed(false);
     assert!(s.partial && s.outdated());
+    s.stale = false;
     s.on_analyzed(true);
     assert!(!s.partial && !s.outdated());
 

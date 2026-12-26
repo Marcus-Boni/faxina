@@ -232,12 +232,40 @@ fn project_ignored_by_its_repository_is_judged_by_its_files() {
     lab.put("code/app/playground/a/src/editing.js", "");
     age(&lab.at("code/app"), 100);
     assert_eq!(lab.found()[0].what.len(), 2);
-    lab.put("code/app/playground/a/src/editing.js", "now");
-    assert_eq!(lab.found()[0].what, [lab.at("code/app/node_modules")]);
-    // Instalar e compilar lá também não é usar o repositório de fora.
-    lab.put("code/app/playground/a/node_modules/b.js", "now");
-    lab.put("code/app/playground/a/.next/server/a", "now");
-    assert_eq!(lab.found()[0].what, [lab.at("code/app/node_modules")]);
+    // Editar, instalar ou compilar lá é usar só o que está lá.
+    for f in ["src/editing.js", "node_modules/b.js", ".next/server/a"] {
+        lab.put(&format!("code/app/playground/a/{f}"), "now");
+        assert_eq!(
+            lab.found()[0].what,
+            [lab.at("code/app/node_modules")],
+            "{f}"
+        );
+        age(&lab.at("code/app"), 100);
+    }
+}
+
+/// O `node_modules` que o git enxerga nunca é oferecido, mas instalar ali hoje é usar o projeto.
+#[test]
+fn installing_where_git_ignores_nothing_is_work_too() {
+    for commit in [false, true] {
+        let lab = Lab::new();
+        lab.stale_project("code/app");
+        lab.put("code/app/.gitignore", "/node_modules\n");
+        for f in ["package.json", "package-lock.json"] {
+            lab.put(&format!("code/app/functions/{f}"), "{}");
+        }
+        lab.put("code/app/functions/node_modules/a/i.js", "x");
+        if commit {
+            lab.git("code/app", &["add", "-A"]);
+        } else {
+            lab.git("code/app", &["add", ".gitignore", "functions/*.json"]);
+        }
+        lab.git("code/app", &["commit", "-qm", "b"]);
+        age(&lab.at("code/app"), 100);
+        assert_eq!(lab.found()[0].what, [lab.at("code/app/node_modules")]);
+        lab.put("code/app/functions/node_modules/b/i.js", "x");
+        assert!(lab.found().is_empty(), "commit: {commit}");
+    }
 }
 
 /// Sem git, `bin`, `build`, `vendor`... podem ser o código da pessoa.

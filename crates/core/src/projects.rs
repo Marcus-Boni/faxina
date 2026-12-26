@@ -404,11 +404,14 @@ fn last_touched(
 ) -> Option<SystemTime> {
     // Instalar ou compilar hoje é usar o projeto, mesmo sem mudar uma linha. É barato de ver e descarta a maioria, por
     // isso vem antes do git.
-    // Só o que está na raiz: mais fundo pode ser de um projeto que o git ignora, e este não vale por ele.
-    let near = |p: &Path| p.parent() == Some(&unit.root);
-    if made(unit, &near).is_some_and(|t| age(t) < stale) {
+    let made = made(unit);
+    let recent =
+        |which: &dyn Fn(&Path) -> bool| made.iter().any(|(p, t)| which(p) && age(*t) < stale);
+    // Aqui, só o que está na raiz: mais fundo pode ser de um projeto que o git ignora, e este não vale por ele.
+    if recent(&|p| p.parent() == Some(&unit.root)) {
         return None;
     }
+    let mut judged: HashMap<PathBuf, bool> = HashMap::new();
     let mut newest = None;
     let idle = |dir: &Path, newest: &mut _| plain(dir, 0, stale, cancel, newest);
     if unit.kind == Kind::Plain {
@@ -419,7 +422,6 @@ fn last_touched(
         let names = visible(env, unit, &mut newest, cancel)?;
         // O git não diz nada de um projeto que mora numa pasta ignorada: ali valem os arquivos dele.
         let root = unit.root.clone();
-        let mut judged = HashMap::new();
         for list in [
             &mut unit.modules,
             &mut unit.targets,
@@ -432,9 +434,9 @@ fn last_touched(
                     MARKS.iter().any(|m| exists(&a.join(m))) && !sees(&names, &root, a)
                 });
                 hidden.last().is_none_or(|top| {
-                    *judged
-                        .entry(top.to_path_buf())
-                        .or_insert_with(|| idle(top, &mut newest))
+                    *judged.entry(top.to_path_buf()).or_insert_with(|| {
+                        idle(top, &mut newest) && !recent(&|p| p.starts_with(top))
+                    })
                 })
             });
         }
@@ -442,7 +444,10 @@ fn last_touched(
             return None;
         }
     }
-    newest.max(made(unit, &|_| true))
+    // Conta também o que não vai ser oferecido, como um `node_modules` que ninguém mandou o git ignorar.
+    let in_use = |p: &Path| judged.iter().any(|(top, idle)| !idle && p.starts_with(top));
+    let made = made.iter().filter(|(p, _)| !in_use(p)).map(|(_, t)| *t);
+    newest.max(made.max())
 }
 
 fn leftover(p: &Path) -> bool {
@@ -450,17 +455,17 @@ fn leftover(p: &Path) -> bool {
     name.is_some_and(is_leftover)
 }
 
-/// Quando se instalou ou compilou pela última vez, pelas pastas geradas que passam em `which`.
-fn made(unit: &Unit, which: &dyn Fn(&Path) -> bool) -> Option<SystemTime> {
-    let counts = |p: &&PathBuf| !leftover(p) && which(p);
-    let modules = unit.modules.iter().filter(counts);
-    let targets = unit.targets.iter().filter(counts);
-    let signs = unit.signs.iter().filter(counts);
+/// Quando se instalou ou compilou pela última vez, em cada pasta gerada do projeto.
+fn made(unit: &Unit) -> Vec<(PathBuf, SystemTime)> {
+    let modules = unit.modules.iter().map(|p| (p, built(p, 0)));
+    let targets = unit.targets.iter().map(|p| (p, built(p, 2)));
+    let signs = unit.signs.iter().map(|p| (p, used(p)));
     modules
-        .map(|p| built(p, 0))
-        .chain(targets.map(|p| built(p, 2)))
-        .chain(signs.map(|p| used(p)))
-        .fold(None, Option::max)
+        .chain(targets)
+        .chain(signs)
+        .filter(|(p, _)| !leftover(p))
+        .filter_map(|(p, t)| Some((p.clone(), t?)))
+        .collect()
 }
 
 /// A data de `.next` ou `.turbo` pelo que há dentro: a da própria pasta muda quando o Faxina tira o cache dela, e isso

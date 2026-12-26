@@ -381,6 +381,8 @@ impl State {
         self.analyzing = None;
         if whole {
             self.partial = false;
+        } else {
+            self.stale = true; // faltam linhas, e a tela tem de tentar de novo
         }
         if self.touched.is_empty() {
             self.items.sort_by(|a, b| {
