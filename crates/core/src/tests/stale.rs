@@ -534,6 +534,8 @@ fn python_environment_of_an_idle_project() {
     assert_eq!(e.what, [dir.join(".venv")]);
     assert_eq!(e.item.id, format!("venv:{}", dir.display()));
     assert_eq!((e.item.risk, e.item.idle_days), (Risk::Rebuild, Some(100)));
+    // Só a pessoa marca: nem "marcar tudo" nem a meta de espaço.
+    assert!(e.item.by_hand);
     let plan = lab.simulate(std::slice::from_ref(&e.item));
     assert!(!plan.steps[0].item.preselect);
     lab.clean(plan);

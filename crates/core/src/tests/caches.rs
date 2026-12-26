@@ -125,9 +125,16 @@ fn only_environments_named_by_poetry() {
     for name in ["my-handmade-env", "tools-py3.12", ours] {
         lab.put(&format!("home/.virtualenvs/{name}/pyvenv.cfg"), "");
     }
+    // Uma biblioteca clonada para ser editada segura o ambiente.
+    lab.put("home/.virtualenvs/lib-Xy_1-9aB-py3.12/pyvenv.cfg", "");
+    lab.put(
+        "home/.virtualenvs/lib-Xy_1-9aB-py3.12/src/lib/.git/HEAD",
+        "",
+    );
     let found = lab.group(Group::Packages);
     let found: Vec<&str> = found
         .iter()
+        .filter(|e| e.item.by_hand)
         .filter_map(|e| e.item.id.strip_prefix("poetry-venv:"))
         .collect();
     assert_eq!(found, [ours]);

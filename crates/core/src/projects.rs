@@ -331,7 +331,7 @@ fn holds_repository(dir: &Path, cancel: &AtomicBool) -> bool {
 }
 
 /// Uma biblioteca clonada dentro de node_modules para ser mexida ali mesmo.
-fn holds_clone(modules: &Path) -> bool {
+pub(crate) fn holds_clone(modules: &Path) -> bool {
     subdirs(modules).iter().any(|p| {
         let scope = p
             .file_name()
@@ -405,6 +405,8 @@ pub(crate) fn entries(env: &Env, cfg: &Config, mut unit: Unit, cancel: &AtomicBo
         ),
         unit.venvs,
     )
+    // Um arquivo solto que a pessoa pôs lá dentro não dá para reconhecer: só ela sabe, então só ela marca.
+    .by_hand()
     .meter(Meter::Links);
     let mut out = vec![modules, venvs];
     // Uma árvore de trabalho é provisória: dela só saem as dependências.

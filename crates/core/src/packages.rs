@@ -7,6 +7,7 @@ use crate::guard::is_leftover;
 use crate::measure::{inside, subdirs};
 use crate::model::*;
 use crate::pieces::{self, cache, pieces};
+use crate::projects::holds_clone;
 use crate::tools::{self, args};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -187,6 +188,14 @@ fn python(env: &Env) -> Vec<Entry> {
         if !ours && !is_leftover(&name) {
             continue;
         }
+        // O Poetry baixa em `src` a biblioteca que a pessoa pediu para editar.
+        if ours
+            && [r"src", r"Lib\site-packages"]
+                .iter()
+                .any(|d| holds_clone(&venv.join(d)))
+        {
+            continue;
+        }
         let title = Text {
             pt: format!("Ambiente Python do Poetry: {name}").into(),
             en: format!("Poetry Python environment: {name}").into(),
@@ -195,10 +204,11 @@ fn python(env: &Env) -> Vec<Entry> {
             rebuild(
                 format!("poetry-venv:{name}"),
                 title,
-                "O ambiente Python do projeto deixa de existir até você rodar poetry install.",
-                "The project's Python environment is gone until you run poetry install.",
+                "O ambiente Python do projeto deixa de existir até você rodar poetry install. O que você mudou nele à mão se perde.",
+                "The project's Python environment is gone until you run poetry install. Anything you changed in it by hand is lost.",
             )
             .only(venv)
+            .by_hand()
             .meter(Meter::Links),
         );
     }
@@ -379,7 +389,7 @@ pub(crate) fn pnpm(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
         )
         .command(exe, prune, [files])
         .meter(Meter::Unlinked);
-        e.reach = vec![store, cache];
+        e.reach = vec![store, cache.join("dlx"), cache];
         // Um atalho fica: o que vale é o lugar para onde ele leva.
         e.reach.retain(|p| p.symlink_metadata().is_ok());
         out.push(e);

@@ -755,6 +755,13 @@ fn pnpm_cache_moved_into_a_protected_folder_is_not_touched() {
     fs::rename(lab.at("local/pnpm-cache"), lab.at("old")).unwrap();
     junction(&lab.at("local/pnpm-cache"), &lab.at("moved/pnpm"));
     assert_eq!(offered(&lab), (false, true));
+    // Só uma parte dele, por um atalho.
+    fs::remove_dir(lab.at("local/pnpm-cache")).unwrap();
+    fs::rename(lab.at("old"), lab.at("local/pnpm-cache")).unwrap();
+    assert_eq!(offered(&lab), (true, true));
+    fs::remove_dir_all(lab.at("local/pnpm-cache/dlx")).unwrap();
+    junction(&lab.at("local/pnpm-cache/dlx"), &lab.at("moved/pnpm/dlx"));
+    assert_eq!(offered(&lab), (false, true));
 }
 
 /// Protegida depois da simulação: a trava vale no instante de apagar, não só na tela.
