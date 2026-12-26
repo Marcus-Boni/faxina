@@ -192,7 +192,7 @@ fn confirm(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) {
             Button::new(l.t("Apagar de vez", "Delete for good"))
                 .skin(theme::danger(k))
                 .control_size(ControlSize::ExtraLarge)
-                .on_press(|s: &mut State| s.clean())
+                .on_press(|s: &mut State, tx: &mut Tx| s.clean(tx))
                 .build(k)
                 .key("ok"),
         );

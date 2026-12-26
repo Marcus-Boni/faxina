@@ -1,5 +1,5 @@
 //! Paleta do Faxina (ver DESIGN.md): neutros do shadcn e um único azul.
-use rune::{Color, TextStyle, hex};
+use rune::{Color, SystemContrast, TextStyle, hex};
 use rune_kit::{
     ButtonSkin, ButtonVariant, CheckboxColors, Kit, PaletteFocus, PaletteSeed, Radius,
     SegmentedLook, SwitchLook,
@@ -44,11 +44,69 @@ pub fn kit(dark: bool) -> Kit {
     k.c.text_muted = h(if dark { "#a3a3a3" } else { "#525252" });
     k.c.text_accent = h(if dark { "#60a5fa" } else { "#1d4ed8" });
     k.c.bg_accent = blue;
+    // Precisa de 3:1 no fundo: a borda é tudo o que se vê de uma caixa vazia.
+    dress(
+        k,
+        fill,
+        Color::WHITE,
+        h(if dark { "#737373" } else { "#8a8a8a" }),
+    )
+}
+
+/// Num tema de contraste do Windows, valem as cores que a pessoa escolheu lá.
+pub fn contrast(c: &SystemContrast) -> Kit {
+    let seed = PaletteSeed {
+        bg: c.window,
+        fg: c.text,
+        accent: c.highlight,
+    };
+    let mut k = Kit::from_palette_focus(seed, PaletteFocus::Accent).increased_contrast();
+    let p = &mut k.c;
+    for ground in [
+        &mut p.page,
+        &mut p.bg_base,
+        &mut p.bg_deep,
+        &mut p.layer_01,
+        &mut p.layer_02,
+    ] {
+        *ground = c.window;
+    }
+    for ink in [
+        &mut p.text_base,
+        &mut p.text_muted,
+        &mut p.text_faint,
+        &mut p.text_accent,
+        &mut p.icon_base,
+        &mut p.icon_muted,
+        &mut p.icon_faint,
+        &mut p.border_muted,
+        &mut p.border_base,
+        &mut p.border_strong,
+        &mut p.danger.fg,
+        &mut p.warning.fg,
+        &mut p.success.fg,
+    ] {
+        *ink = c.text;
+    }
+    p.bg_accent = c.highlight;
+    p.hover = c.text.alpha(0.12);
+    let mut k = dress(k, c.highlight, c.highlight_text, c.text);
+    // Com o fundo todo de uma cor, a opção marcada precisa da cor de destaque para aparecer.
+    k.metrics.segmented_look = Some(SegmentedLook {
+        indicator_fill: c.highlight,
+        active_ink: c.highlight_text,
+        ..SegmentedLook::recessed(&k)
+    });
+    k
+}
+
+/// O que não depende do tema: formas, e a cor cheia dos botões e das caixas marcadas.
+fn dress(mut k: Kit, fill: Color, mark: Color, ring: Color) -> Kit {
     k.c.bg_icon_button_contrast = fill;
-    k.c.submit_fg = Color::WHITE;
-    k.c.submit_icon = Color::WHITE;
-    k.c.knob = Color::WHITE;
-    k.c.knob_on = Color::WHITE;
+    k.c.submit_fg = mark;
+    k.c.submit_icon = mark;
+    k.c.knob = mark;
+    k.c.knob_on = mark;
     k.radius = Radius {
         xs: 4.0,
         sm: 6.0,
@@ -57,11 +115,10 @@ pub fn kit(dark: bool) -> Kit {
         xl: 8.0,
     };
     k.segments_fit_labels = true;
-    let ring = k.c.border_strong;
     k.metrics.checkbox = Some(CheckboxColors {
         fill,
         border: fill,
-        mark: Color::WHITE,
+        mark,
         unchecked_border: Some(ring),
         ..CheckboxColors::kit(&k)
     });
@@ -72,25 +129,33 @@ pub fn kit(dark: bool) -> Kit {
 
 /// Parte ocupada da barra do disco.
 pub fn used(k: &Kit) -> Color {
+    if k.is_increased_contrast() {
+        return k.c.text_base;
+    }
     h(if k.dark { "#6b6b6b" } else { "#a3a3a3" })
 }
 /// Trilho: o espaço livre.
 pub fn track(k: &Kit) -> Color {
+    if k.is_increased_contrast() {
+        return k.c.page;
+    }
     h(if k.dark { "#303030" } else { "#e2e2e2" })
 }
 
 /// Botão principal, chapado: uma ação azul por tela.
 pub fn primary(k: &Kit) -> ButtonSkin {
-    flat(k, h("#2563eb"), h("#1d4ed8"))
+    flat(k, k.c.bg_icon_button_contrast, h("#1d4ed8"))
 }
 
 fn flat(k: &Kit, fill: Color, hover: Color) -> ButtonSkin {
+    let own = k.is_increased_contrast();
+    let hover = if own { fill } else { hover };
     ButtonSkin::for_variant(k, ButtonVariant::Submit)
         .fill(fill)
         .hover(hover)
         .pressed(hover)
-        .ink(Color::WHITE)
-        .icon(Color::WHITE)
+        .ink(k.c.submit_fg)
+        .icon(k.c.submit_icon)
         .sheen(None)
         .shadows(vec![])
         .ring(None)
@@ -98,6 +163,9 @@ fn flat(k: &Kit, fill: Color, hover: Color) -> ButtonSkin {
 
 /// Botão de apagar de vez. Só aparece na confirmação.
 pub fn danger(k: &Kit) -> ButtonSkin {
+    if k.is_increased_contrast() {
+        return primary(k);
+    }
     flat(k, h("#dc2626"), h("#b91c1c"))
 }
 

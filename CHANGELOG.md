@@ -12,15 +12,20 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Each cleanup writes a text record on this computer: what was confirmed, before anything is deleted, and the result of each item. The last 50 are kept. Open it from the report or from Settings.
 - The report sums up what failed, what was kept and what did not run, and "Retry what is left" takes only that back to the preview.
 - "Detect automatically" brings back the automatic search for project folders.
+- Explore: filter the largest files by name or folder, copy a path, and go up a folder with Backspace or Alt+Left.
+- Faxina follows the Windows text size and contrast themes.
 
 ### Changed
 
 - The analysis is faster: a recent `node_modules` or `target` rules a project out before git runs, each folder is listed once, and the uv cache no longer waits for the projects.
 - Changing the idle time or the project folders only looks at the projects again and keeps your other selections.
 - While a command's result is being measured, the screen says so.
+- Explore keeps the scan of each disk, shows real progress, notices disks that come and go, and lists loose files by size among the folders.
+- Keyboard focus follows each stage instead of getting lost, and empty checkboxes have a stronger outline.
 
 ### Fixed
 
+- Escape in Explore or Settings no longer discards a preview left open in Clean.
 - An internal failure no longer leaves the window stuck. The screen says what happened and the details go to the records folder.
 
 ### Security

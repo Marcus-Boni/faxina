@@ -11,7 +11,7 @@ use faxina_core::{
 };
 use rune::prefs::Prefs;
 use rune::tok::motion;
-use rune::{AppHandle, ColorScheme, LiveRegion, Tx, WindowPlacement};
+use rune::{AppHandle, ColorScheme, LiveRegion, SystemContrast, TextEdit, Tx, WindowPlacement};
 use rune_kit::Kit;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -75,13 +75,16 @@ impl Run {
 
 #[derive(Default)]
 pub struct Explore {
-    pub volume: usize,
+    /// Vale mais que a posição na lista: um disco pode entrar ou sair com o app aberto.
+    pub letter: char,
     pub tree: Option<Arc<Tree>>,
     pub at: u32,
     pub files: bool,
     pub scanning: Option<Cancel>,
     pub turbo: bool,
     pub seen: (u64, u64),
+    /// Filtro de "Maiores arquivos".
+    pub find: TextEdit,
     pub error: Option<Text>,
 }
 
@@ -122,6 +125,10 @@ pub struct State {
     pub record: Option<PathBuf>,
 
     pub explore: Explore,
+    /// O que já foi varrido nos outros discos.
+    pub scans: BTreeMap<char, Explore>,
+    /// Tema de contraste imposto por uma cena; no uso normal quem diz é o Windows.
+    pub forced: Option<SystemContrast>,
     /// `None` = detectar sozinho.
     pub roots: Option<Vec<PathBuf>>,
     pub detected: Vec<PathBuf>,
@@ -171,6 +178,8 @@ impl State {
             trouble: false,
             record: None,
             explore: Explore::default(),
+            scans: BTreeMap::new(),
+            forced: None,
             roots,
             detected: vec![],
             stale_days,
@@ -402,6 +411,7 @@ impl State {
                 h.update(move |s, tx| {
                     if matches!(s.flow, Flow::Simulating) && !cancel.load(Relaxed) {
                         s.flow = Flow::Review(plan);
+                        tx.focus("back", tx.focus_visible());
                         s.unfolded.clear();
                         tx.announce(
                             s.lang.t(
@@ -430,6 +440,7 @@ impl State {
             self.working.store(true, Relaxed);
             self.confirm = false;
             self.flow = Flow::Pick;
+            tx.focus("simulate", tx.focus_visible());
             if self.partial {
                 self.analyze(tx);
             }
@@ -502,9 +513,10 @@ impl State {
         }
     }
 
-    pub fn clean(&mut self) {
+    pub fn clean(&mut self, tx: &mut Tx) {
         let Some(h) = self.handle.clone() else { return };
         let Some(plan) = self.approved() else { return };
+        tx.focus("stop", tx.focus_visible());
         // A análise em andamento leria pastas que estão sendo apagadas.
         if let Some(c) = self.analyzing.take() {
             c.store(true, Relaxed);
@@ -587,6 +599,7 @@ impl State {
         let rest = self.shortfall(&report).unwrap_or_default();
         tx.announce(format!("{title} {rest}"), LiveRegion::Polite);
         self.flow = Flow::Done(report);
+        tx.focus("again", tx.focus_visible());
         self.items.clear();
         self.checked.clear();
         if self.close_when_done {
@@ -677,9 +690,84 @@ impl State {
 
     // ---- explorar ----
 
+    pub fn enter(&mut self, to: Screen) {
+        self.screen = to;
+        // Durante a limpeza a barra soma sobre o que foi lido no começo.
+        if to == Screen::Explore && self.handle.is_some() && !matches!(self.flow, Flow::Cleaning(_))
+        {
+            self.drives(faxina_core::volumes());
+        }
+    }
+    pub fn drives(&mut self, now: Vec<Volume>) {
+        let here = |c: char| now.iter().any(|v| v.letter == c);
+        self.scans.retain(|&c, _| here(c));
+        if self.explore.scanning.is_none() && !here(self.explore.letter) {
+            self.explore = Explore::default();
+        }
+        self.volumes = now;
+    }
+    /// O disco em Explorar; sem escolha, o do Windows.
+    pub fn drive(&self) -> Option<&Volume> {
+        let chosen = |v: &&Volume| v.letter == self.explore.letter;
+        self.volumes
+            .iter()
+            .find(chosen)
+            .or_else(|| self.volumes.first())
+    }
+    /// Troca de disco e guarda a varredura do que sai.
+    pub fn pick_drive(&mut self, letter: char) {
+        let now = self.drive().map(|v| v.letter);
+        if self.explore.scanning.is_some() || now == Some(letter) {
+            return;
+        }
+        let next = self.scans.remove(&letter).unwrap_or(Explore {
+            letter,
+            ..Explore::default()
+        });
+        let old = std::mem::replace(&mut self.explore, next);
+        self.scans
+            .extend(now.map(|c| (c, Explore { letter: c, ..old })));
+    }
+    /// Abre uma pasta. O foco vai para a primeira linha ou, na volta, para a pasta de onde se saiu.
+    pub fn open_folder(&mut self, id: u32, tx: &mut Tx) {
+        let from = std::mem::replace(&mut self.explore.at, id);
+        let Some(t) = &self.explore.tree else { return };
+        let mut up = Some(from);
+        while let Some(c) = up
+            && t.folders[c as usize].parent != Some(id)
+        {
+            up = t.folders[c as usize].parent;
+        }
+        let (loose, bytes) = loose(t, id);
+        let kids = &t.folders[id as usize].children;
+        let row = up
+            .and_then(|c| kids.iter().position(|&k| k == c))
+            .map_or(0, |i| i + (bytes > 0 && i >= loose) as usize);
+        let list = format!("at-{id}");
+        if row > 0 {
+            let y = row.saturating_sub(2) as f32 * ROW;
+            tx.scroll_to_instant(list.clone(), 0.0, y);
+        }
+        tx.focus_when_shown_in(list, row.to_string(), tx.focus_visible());
+    }
+    /// Uma pasta acima. Falso = já está na raiz, ou não há pastas na tela.
+    pub fn up(&mut self, tx: &mut Tx) -> bool {
+        let e = &self.explore;
+        if self.screen != Screen::Explore || e.files || e.scanning.is_some() {
+            return false;
+        }
+        let parent = e
+            .tree
+            .as_ref()
+            .and_then(|t| t.folders[e.at as usize].parent);
+        if let Some(p) = parent {
+            self.open_folder(p, tx);
+        }
+        parent.is_some()
+    }
+
     pub fn scan(&mut self, turbo: bool) {
-        let (Some(h), Some(v)) = (self.handle.clone(), self.volumes.get(self.explore.volume))
-        else {
+        let (Some(h), Some(v)) = (self.handle.clone(), self.drive()) else {
             return;
         };
         if self.explore.scanning.is_some() {
@@ -688,7 +776,7 @@ impl State {
         let letter = v.letter;
         let cancel = Cancel::default();
         self.explore = Explore {
-            volume: self.explore.volume,
+            letter,
             scanning: Some(cancel.clone()),
             turbo,
             ..Explore::default()
@@ -711,15 +799,20 @@ impl State {
                 });
             }
         });
-        std::thread::spawn(move || {
-            let r = if turbo {
-                tree::turbo_tree(letter, 0, &cancel, &stats)
-            } else {
-                tree::walk_tree(&PathBuf::from(format!("{letter}:\\")), &cancel, &stats).map(Some)
-            };
-            finished.store(true, Relaxed);
-            let stopped = cancel.load(Relaxed);
-            h.update(move |s, tx| {
+        let (broken, after) = (cancel.clone(), h.clone());
+        let started = work(
+            "faxina-varredura",
+            after,
+            move || {
+                let r = if turbo {
+                    tree::turbo_tree(letter, 0, &cancel, &stats)
+                } else {
+                    tree::walk_tree(&PathBuf::from(format!("{letter}:\\")), &cancel, &stats)
+                        .map(Some)
+                };
+                finished.store(true, Relaxed);
+                let stopped = cancel.load(Relaxed);
+                h.update(move |s, tx| {
                 if stopped { return; } // quem parou já pode ter começado outra
                 s.explore.scanning = None;
                 match r {
@@ -728,7 +821,21 @@ impl State {
                     Err(e) => s.explore.error = Some(Text { pt: format!("Não consegui ler o disco: {e}. Tente a varredura comum.").into(), en: format!("Could not read the disk: {e}. Try the regular scan.").into() }),
                 }
             });
-        });
+            },
+            move |s, _| {
+                if broken.swap(true, Relaxed) {
+                    return;
+                }
+                s.explore.scanning = None;
+                s.explore.error = Some(Text::new(
+                    "O Faxina falhou ao ler o disco. Tente de novo; se repetir, os detalhes estão na pasta de registros, em Ajustes.",
+                    "Faxina failed while reading the disk. Try again; if it repeats, the details are in the records folder, under Settings.",
+                ));
+            },
+        );
+        if !started {
+            self.stop_scan();
+        }
     }
     pub fn stop_scan(&mut self) {
         if let Some(c) = self.explore.scanning.take() {
@@ -784,6 +891,19 @@ impl State {
         self.roots = None;
         self.refresh(tx);
     }
+}
+
+/// Altura de uma linha em Explorar.
+pub const ROW: f32 = 44.0;
+
+/// Os arquivos soltos de uma pasta entram na lista pelo tamanho, como as subpastas: (posição, bytes).
+pub fn loose(t: &Tree, at: u32) -> (usize, u64) {
+    let here = &t.folders[at as usize];
+    let size = |&c: &u32| t.folders[c as usize].physical;
+    let bytes = here
+        .physical
+        .saturating_sub(here.children.iter().map(size).sum());
+    (here.children.partition_point(|c| size(c) >= bytes), bytes)
 }
 
 /// Roda fora da tela. Se o trabalho falhar no meio, `broke` devolve a tela a um estado que responde.

@@ -82,7 +82,8 @@ impl Guard {
         Self {
             sandboxed: sandboxed
                 .into_iter()
-                .filter_map(|d| Some((d.clone(), d.canonicalize().ok()?)))
+                // Se ela não abre, fica um lugar que nunca confere, e nada dali sai.
+                .map(|d| (d.clone(), d.canonicalize().unwrap_or_default()))
                 .collect(),
             always: finals(&always),
             personal: finals(&env.personal),

@@ -1,11 +1,11 @@
 use crate::lang::Lang;
 use crate::record::Record;
 use crate::scenes;
-use crate::state::{Flow, State};
-use crate::ui::view;
+use crate::state::{Flow, State, loose};
+use crate::ui::{explore::matching, on_key, view};
 use faxina_core::{AnalyzeEvent, CleanEvent, Plan, Size};
 use rune::prefs::Prefs;
-use rune::{Env, Key, KeyEvent, Runtime};
+use rune::{Color, Env, Key, KeyEvent, Mods, Runtime};
 
 fn state() -> State {
     State::new(Prefs::memory(), Lang::Pt)
@@ -14,6 +14,7 @@ fn show(scene: fn(&mut State), size: (f32, f32), dark: bool) -> Runtime<State> {
     let mut s = state();
     scene(&mut s);
     let mut rt = Runtime::new(s, view, size, Env::new(dark, 1.0)).strict_keys(true);
+    rt.on_key = Some(on_key);
     rt.frame(0.0);
     rt.settle_all();
     rt
@@ -333,4 +334,138 @@ fn every_cleanup_leaves_a_record() {
     assert!(left == 51 && r.path.exists() && last.path.exists());
     drop((r, last));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn focus(rt: &Runtime<State>) -> String {
+    let mut all = rt.elements().into_iter();
+    all.find(|e| e.focused)
+        .and_then(|e| e.key)
+        .unwrap_or_default()
+}
+fn press(rt: &mut Runtime<State>, key: Key, alt: bool) {
+    let mods = Mods { alt, ..Mods::NONE };
+    rt.key(KeyEvent { key, mods });
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+}
+
+#[test]
+fn folders_can_be_walked_with_the_keyboard() {
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    // Sobe de Users para a raiz: o foco volta para Users, a primeira linha.
+    press(&mut rt, Key::Backspace, false);
+    assert_eq!(rt.state.explore.at, 0);
+    assert_eq!(focus(&rt), "0");
+    // Já na raiz, não acontece nada.
+    press(&mut rt, Key::Backspace, false);
+    assert_eq!(rt.state.explore.at, 0);
+    rt.update(|s, tx| s.open_folder(2, tx));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    press(&mut rt, Key::Left, true);
+    // Program Files, os arquivos soltos e então Windows.
+    assert_eq!(rt.state.explore.at, 0);
+    assert_eq!(focus(&rt), "3");
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.explore.at, 2);
+}
+
+#[test]
+fn backspace_edits_the_filter_instead_of_leaving_the_folder() {
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    rt.state.explore.files = true;
+    rt.state.explore.find = rune::TextEdit::new("hiberx");
+    rt.update(|_, tx| tx.focus("find", true));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Backspace, false);
+    assert_eq!(rt.state.explore.find.text, "hiber");
+    assert_eq!(rt.state.explore.at, 1);
+}
+
+#[test]
+fn loose_files_are_placed_by_size_and_large_files_are_found_by_name_or_folder() {
+    let mut s = state();
+    scenes::tree(&mut s);
+    let t = s.explore.tree.as_ref().unwrap();
+    assert_eq!((loose(t, 0).0, loose(t, 1).0), (2, 1));
+    assert_eq!(matching(t, " HIBER "), [1]);
+    assert_eq!(matching(t, "appdata"), [0]);
+    assert_eq!(matching(t, ""), [0, 1]);
+    assert!(matching(t, "xyz").is_empty());
+}
+
+#[test]
+fn each_disk_keeps_its_scan_until_it_is_gone() {
+    let mut s = state();
+    scenes::tree(&mut s);
+    let both = s.volumes.clone();
+    s.explore.letter = 'C';
+    s.drives(both.clone());
+    assert!(s.explore.tree.is_some());
+    s.pick_drive('D');
+    assert!(s.explore.tree.is_none() && s.drive().unwrap().letter == 'D');
+    // Um disco novo na frente não troca o escolhido.
+    let mut more = both.clone();
+    more.insert(
+        0,
+        faxina_core::Volume {
+            letter: 'B',
+            ..both[1].clone()
+        },
+    );
+    s.drives(more);
+    assert_eq!(s.drive().unwrap().letter, 'D');
+    s.pick_drive('C');
+    assert!(s.explore.tree.is_some() && s.explore.at == 1);
+    // Durante uma varredura o disco não muda.
+    s.explore.scanning = Some(Default::default());
+    s.pick_drive('D');
+    assert_eq!(s.drive().unwrap().letter, 'C');
+    s.explore.scanning = None;
+    s.drives(both[1..].to_vec());
+    assert!(s.explore.tree.is_none() && s.drive().unwrap().letter == 'D');
+}
+
+#[test]
+fn focus_follows_the_stages() {
+    let mut rt = show(scenes::review, (1080.0, 740.0), true);
+    press(&mut rt, Key::Escape, false);
+    assert!(matches!(rt.state.flow, Flow::Pick));
+    assert_eq!(focus(&rt), "simulate");
+}
+
+#[test]
+fn an_empty_checkbox_stands_out_from_the_page() {
+    for dark in [true, false] {
+        let k = crate::theme::kit(dark);
+        let ring = k.metrics.checkbox.unwrap().unchecked_border.unwrap();
+        let light = |c: Color| c.luminance() + 0.05;
+        let (a, b) = (light(ring), light(k.c.page));
+        assert!(a.max(b) / a.min(b) >= 3.0, "{}", ring.hex());
+    }
+}
+
+#[test]
+fn larger_text_still_fits() {
+    let check = |name: &str, scene: fn(&mut State), size| {
+        let mut rt = show(scene, size, true);
+        rt.set_system_text_scale(2.25);
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        let bad = rt.overflow_warnings();
+        let mut bad = bad.iter().map(|w| format!("{w:?}"));
+        let bad = bad.find(|w| !w.contains("/lg-"));
+        assert!(bad.is_none(), "{name} {size:?}: {bad:?}");
+    };
+    // Na janela mínima não sobra espaço para aumentar: é o mesmo caso do teste de cima.
+    std::thread::scope(|t| {
+        for some in scenes::ALL.chunks(8) {
+            t.spawn(move || {
+                for (name, scene) in some {
+                    check(name, *scene, (1080.0, 660.0));
+                    check(name, *scene, (1920.0, 1080.0));
+                }
+            });
+        }
+    });
 }

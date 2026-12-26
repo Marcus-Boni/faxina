@@ -1,6 +1,6 @@
 //! Casca do app e as peças que mais de uma tela usa.
 mod clean;
-mod explore;
+pub mod explore;
 mod flow;
 mod settings;
 
@@ -15,13 +15,24 @@ use rune::{
 use rune_kit::{Badge, BadgeVariant, Kit, RollingText, TooltipAppearance, TooltipStyle};
 use std::collections::BTreeSet;
 
+/// Menor janela em que as telas cabem.
+pub const SMALLEST: (f32, f32) = (860.0, 480.0);
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = match s.scheme {
         ColorScheme::Light => false,
         ColorScheme::Dark => true,
         _ => cx.system_dark(),
     };
-    let k = &s.kits[dark as usize];
+    let forced = cx
+        .system_contrast()
+        .or(s.forced)
+        .map(|c| theme::contrast(&c));
+    let k = forced.as_ref().unwrap_or(&s.kits[dark as usize]);
+    // Tamanho do texto pedido no Windows, até onde a janela ainda mostra a tela inteira.
+    let (w, h) = cx.window_size();
+    let room = (w / SMALLEST.0).min(h / SMALLEST.1);
+    cx.zoom(cx.system_text_scale().min(room).max(1.0));
     cx.focus_ring(2.0, 2.0, k.c.bg_accent);
     cx.caption_color(k.c.text_base);
     cx.press_on_return();
@@ -34,7 +45,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             Flow::Cleaning(r) => flow::cleaning(s, r, k),
             Flow::Done(r) => flow::done(s, r, k),
         },
-        Screen::Explore => explore::view(s, k, dark),
+        Screen::Explore => explore::view(s, k),
         Screen::Settings => settings::view(s, k),
     };
     let ins = cx.chrome_insets();
@@ -86,7 +97,7 @@ fn sidebar(s: &State, k: &Kit) -> El {
                         .center()
                         .radius(6.0)
                         .fill(k.c.bg_icon_button_contrast)
-                        .child(icon(&icons::BROOM, 16.0).color(rune::Color::WHITE)),
+                        .child(icon(&icons::BROOM, 16.0).color(k.c.submit_icon)),
                 )
                 .child(text("Faxina").font(theme::strong()).color(k.c.text_base)),
         )
@@ -142,7 +153,12 @@ fn nav(s: &State, k: &Kit, to: Screen, ic: &'static Icon, label: &'static str) -
             k.c.layer_02.alpha(0.0)
         })
         .hover(k.c.hover)
-        .on_press(move |s: &mut State| s.screen = to)
+        .border(
+            1.0,
+            k.c.text_base
+                .alpha((on && k.is_increased_contrast()) as u8 as f32),
+        )
+        .on_press(move |s: &mut State| s.enter(to))
         .child(icon(ic, 16.0).color(ink))
         .child(text(label).font(theme::strong()).color(ink))
 }
@@ -258,7 +274,7 @@ pub fn disk(s: &State, k: &Kit, d: &Disk) -> El {
             .key(key)
             .gap(8.0)
             .center_y()
-            .child(el().size(8.0, 8.0).radius(2.0).fill(c))
+            .child(el().size(8.0, 8.0).radius(2.0).fill(c).border(1.0, edge(k)))
             .child(text(name).font(theme::small()).color(k.c.text_muted))
             .child(
                 RollingText::new(format!("{key}-{}", d.letter), l.size(bytes))
@@ -289,6 +305,7 @@ pub fn disk(s: &State, k: &Kit, d: &Disk) -> El {
                 .radius(5.0)
                 .clip_rounded(5.0)
                 .fill(theme::track(k))
+                .border(1.0, edge(k))
                 .child(
                     el().key("used")
                         .h_full()
@@ -352,6 +369,11 @@ pub fn risk(s: &State, k: &Kit, r: Risk) -> El {
         .build(k)
 }
 
+/// Contorno das barras, só nos temas de contraste: ali o trilho tem a cor do fundo.
+pub fn edge(k: &Kit) -> rune::Color {
+    k.c.text_base.alpha(k.is_increased_contrast() as u8 as f32)
+}
+
 pub fn heading(k: &Kit, t: impl Into<String>) -> El {
     text(t.into())
         .role("heading")
@@ -372,10 +394,16 @@ pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
             s.analyze(tx);
             true
         }
-        rune::Key::Escape if matches!(s.flow, Flow::Review(_) | Flow::Simulating) && !s.confirm => {
+        rune::Key::Escape
+            if s.screen == Screen::Clean
+                && matches!(s.flow, Flow::Review(_) | Flow::Simulating)
+                && !s.confirm =>
+        {
             s.back(tx);
             true
         }
+        rune::Key::Backspace => s.up(tx),
+        rune::Key::Left if e.mods.alt => s.up(tx),
         _ => false,
     }
 }

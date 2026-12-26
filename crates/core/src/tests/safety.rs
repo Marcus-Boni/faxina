@@ -608,6 +608,18 @@ fn a_shortcut_in_an_app_package_leads_nowhere() {
 }
 
 #[test]
+fn a_sandbox_that_could_not_be_checked_gives_nothing() {
+    let lab = Lab::new();
+    // Não existe quando a trava nasce, então ela não sabe onde a pasta fica de verdade.
+    let guard = Guard::new(&lab.env);
+    lab.put("work/a.txt", "x");
+    fs::create_dir_all(lab.at("LocalLow")).unwrap();
+    junction(&lab.at("LocalLow/NVIDIA"), &lab.at("work"));
+    let mut e = delete_entry("gpu-shaders", &[&lab.at("LocalLow/NVIDIA/a.txt")]);
+    assert!(!guard.admit(&mut e));
+}
+
+#[test]
 fn a_shortcut_in_local_low_leads_nowhere() {
     let lab = Lab::new();
     let work = lab.put("work/DXCache/novel.txt", "x");

@@ -1,38 +1,35 @@
 //! O que ocupa o disco, pasta por pasta. Só mostra; quem apaga é a tela de Limpeza.
 use super::{heading, para};
 use crate::icons;
-use crate::state::State;
+use crate::state::{ROW, State, loose};
 use crate::theme;
 use faxina_core::disk::tree::Tree;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Progress,
-    SegmentedControl, glyphs,
+    SegmentedControl, TextInput, glyphs,
 };
 use std::path::PathBuf;
 
-const ROW: f32 = 44.0;
-
-pub fn view(s: &State, k: &Kit, dark: bool) -> El {
+pub fn view(s: &State, k: &Kit) -> El {
     let l = s.lang;
     let e = &s.explore;
     let names: Vec<String> = s.volumes.iter().map(|v| format!("{}:", v.letter)).collect();
     let picker = (names.len() > 1).then(|| {
-        SegmentedControl::new(&names, Some(e.volume))
+        let now = s.drive().map(|v| v.letter);
+        SegmentedControl::new(&names, s.volumes.iter().position(|v| Some(v.letter) == now))
             .label(l.t("Disco", "Drive"))
             .fit()
+            .aria_disabled(e.scanning.is_some())
             .on_pick(|s: &mut State, i, _tx| {
-                if s.explore.scanning.is_none() && s.explore.volume != i {
-                    s.explore = crate::state::Explore {
-                        volume: i,
-                        ..Default::default()
-                    }
+                if let Some(v) = s.volumes.get(i) {
+                    s.pick_drive(v.letter)
                 }
             })
             .build(k)
             .key("volume")
     });
-    let ntfs = s.volumes.get(e.volume).is_some_and(|v| v.ntfs);
+    let ntfs = s.drive().is_some_and(|v| v.ntfs);
     let head = row()
         .w_full()
         .gap(10.0)
@@ -58,7 +55,7 @@ pub fn view(s: &State, k: &Kit, dark: bool) -> El {
     let body = if e.scanning.is_some() {
         scanning(s, k)
     } else if let Some(t) = &e.tree {
-        tree(s, k, dark, t)
+        tree(s, k, t)
     } else {
         start(s, k, ntfs)
     };
@@ -105,6 +102,9 @@ fn scanning(s: &State, k: &Kit) -> El {
     let l = s.lang;
     let (files, bytes) = s.explore.seen;
     let label = l.t("Varrendo o disco", "Scanning the disk");
+    // O que a permissão não deixa ler fica de fora, por isso a barra não promete chegar ao fim.
+    let used = s.drive().map_or(0, |v| v.total - v.free.min(v.total));
+    let done = (bytes > 0 && used > 0).then(|| (bytes as f64 / used as f64).min(0.99) as f32);
     col()
         .key("scanning")
         .w_full()
@@ -118,7 +118,7 @@ fn scanning(s: &State, k: &Kit) -> El {
                 .color(k.c.text_base),
         )
         .child(
-            Progress::new(None)
+            Progress::new(done)
                 .essential(true)
                 .height(4.0)
                 .color(k.c.bg_accent)
@@ -147,7 +147,7 @@ fn scanning(s: &State, k: &Kit) -> El {
         )
 }
 
-fn tree(s: &State, k: &Kit, dark: bool, t: &std::sync::Arc<Tree>) -> El {
+fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
     let l = s.lang;
     let e = &s.explore;
     let here = &t.folders[e.at as usize];
@@ -195,21 +195,36 @@ fn tree(s: &State, k: &Kit, dark: bool, t: &std::sync::Arc<Tree>) -> El {
                     .py(2.0)
                     .radius(4.0)
                     .hover(k.c.hover)
-                    .on_press(move |s: &mut State| s.explore.at = id)
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.open_folder(id, tx))
             }])
         });
     let files = e.files;
-    let count = if files {
-        t.big.len()
+    let found = if files {
+        matching(t, &e.find.text)
     } else {
-        here.children.len() + 1
+        vec![]
     };
-    let loose = here.physical.saturating_sub(
-        here.children
-            .iter()
-            .map(|&c| t.folders[c as usize].physical)
-            .sum(),
-    );
+    let (loose_at, loose) = loose(t, e.at);
+    let count = if files {
+        found.len()
+    } else {
+        here.children.len() + (loose > 0) as usize
+    };
+    let empty = (count == 0).then(|| {
+        para(
+            k,
+            if files {
+                l.t(
+                    "Nenhum arquivo grande com esse nome.",
+                    "No large file with that name.",
+                )
+            } else {
+                l.t("Esta pasta está vazia.", "This folder is empty.")
+            },
+        )
+        .py(24.0)
+    });
+    let kit = k.clone();
     let list = col()
         .key(if files {
             "files".to_owned()
@@ -225,15 +240,17 @@ fn tree(s: &State, k: &Kit, dark: bool, t: &std::sync::Arc<Tree>) -> El {
             ROW,
             |_: &State, i| i.to_string().into(),
             move |s: &State, i| {
-                let k = &s.kits[dark as usize];
+                let k = &kit;
                 let Some(t) = &s.explore.tree else {
                     return row();
                 };
                 if files {
-                    return file_row(s, k, t, i);
+                    return found.get(i).map_or(row(), |&i| file_row(s, k, t, i));
                 }
                 let here = &t.folders[s.explore.at as usize];
-                match here.children.get(i) {
+                let soft = loose > 0 && i == loose_at;
+                let kid = i - (loose > 0 && i > loose_at) as usize;
+                match here.children.get(kid).filter(|_| !soft) {
                     Some(&id) => {
                         let f = &t.folders[id as usize];
                         line(
@@ -266,7 +283,7 @@ fn tree(s: &State, k: &Kit, dark: bool, t: &std::sync::Arc<Tree>) -> El {
                             logical: loose,
                             of: here.physical,
                             open: None,
-                            path: None,
+                            path: Some(t.path(s.explore.at)),
                         },
                     ),
                 }
@@ -304,7 +321,18 @@ fn tree(s: &State, k: &Kit, dark: bool, t: &std::sync::Arc<Tree>) -> El {
                         .min_w(0.0)
                         .gap(4.0)
                         .center_y()
-                        .children((!files).then_some(crumbs).into_iter().flatten()),
+                        .children((!files).then_some(crumbs).into_iter().flatten())
+                        .children(files.then(|| {
+                            let name = l.t("Filtrar por nome ou pasta", "Filter by name or folder");
+                            TextInput::new(&e.find)
+                                .placeholder(name)
+                                .label(name)
+                                .width(None)
+                                .on_edit(|s: &mut State| &mut s.explore.find)
+                                .build(k)
+                                .key("find")
+                                .max_w(280.0)
+                        })),
                 )
                 .child(
                     text(l.size(if files {
@@ -316,6 +344,7 @@ fn tree(s: &State, k: &Kit, dark: bool, t: &std::sync::Arc<Tree>) -> El {
                     .color(k.c.text_base),
                 ),
         )
+        .children(empty)
         .child(k.scroll_bar(list))
         .children((t.unread > 0).then(|| {
             text(format!(
@@ -331,6 +360,20 @@ fn tree(s: &State, k: &Kit, dark: bool, t: &std::sync::Arc<Tree>) -> El {
             .wrap()
             .pb(12.0)
         }))
+}
+
+/// Quais dos maiores arquivos têm o texto no nome ou no caminho.
+pub fn matching(t: &Tree, find: &str) -> Vec<usize> {
+    let find = find.trim().to_lowercase();
+    let has = |i: &usize| {
+        let f = &t.big[*i];
+        find.is_empty()
+            || f.name.to_lowercase().contains(&find)
+            || super::clean::shown(&t.path(f.folder))
+                .to_lowercase()
+                .contains(&find)
+    };
+    (0..t.big.len()).filter(has).collect()
 }
 
 struct Line {
@@ -410,6 +453,7 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
                 .radius(3.0)
                 .clip_rounded(3.0)
                 .fill(theme::track(k))
+                .border(1.0, super::edge(k))
                 .a11y_hidden()
                 .child(
                     el().h_full()
@@ -424,33 +468,52 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
                     .color(k.c.text_base),
             ),
         );
-    r = match x.path {
-        Some(p) => r.child(
-            IconButton::new(&icons::REVEAL)
-                .variant(IconButtonVariant::GhostMuted)
-                .label(format!(
-                    "{}: {}",
-                    l.t("Mostrar no Explorer", "Show in Explorer"),
-                    x.name
-                ))
-                .help(l.t("Mostrar no Explorer", "Show in Explorer"))
-                .on_press(move |_s: &mut State, tx: &mut Tx| {
+    if let Some(p) = x.path {
+        let act = |ic, key: &'static str, what: &'static str| {
+            (
+                IconButton::new(ic)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .label(format!("{what}: {}", x.name))
+                    .help(what),
+                key,
+            )
+        };
+        let (copy, copy_key) = act(&glyphs::COPY, "copy", l.t("Copiar caminho", "Copy path"));
+        let (show, show_key) = act(
+            &icons::REVEAL,
+            "reveal",
+            l.t("Mostrar no Explorer", "Show in Explorer"),
+        );
+        let full = super::clean::shown(&p);
+        r = r
+            .child(
+                copy.on_press(move |s: &mut State, tx: &mut Tx| {
+                    tx.copy(full.clone());
+                    let said = s.lang.t("Caminho copiado", "Path copied");
+                    tx.announce(said, rune::LiveRegion::Polite);
+                })
+                .build(k)
+                .key(copy_key),
+            )
+            .child(
+                show.on_press(move |_s: &mut State, tx: &mut Tx| {
                     if let Err(e) = tx.reveal_path(&p) {
                         eprintln!("abrir pasta: {e}");
                     }
                 })
                 .build(k)
-                .key("reveal"),
-        ),
-        None => r.child(el().size(24.0, 24.0)),
-    };
+                .key(show_key),
+            );
+    }
     match x.open {
         Some(id) => r
             .role("button")
             .focusable(true)
             .label(label)
             .hover(k.c.hover)
-            .on_press(move |s: &mut State| s.explore.at = id),
+            // Para dentro: a lista corta o que passa da borda dela.
+            .focus_ring(2.0, -2.0, k.c.bg_accent)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_folder(id, tx)),
         None => r,
     }
 }

@@ -57,7 +57,7 @@ fn main() {
 
     let app = App::new(AppSpec {
         // Cabe em Full HD com escala de 200%, e o tamanho inicial, com 150%.
-        min_size: Some((860.0, 480.0)),
+        min_size: Some(ui::SMALLEST),
         families: ("Segoe UI Variable Text, Segoe UI, Inter", "ui-monospace"),
         scenes: scenes::ALL,
         on_key: Some(ui::on_key),

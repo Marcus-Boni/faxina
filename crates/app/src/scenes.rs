@@ -59,6 +59,36 @@ pub const ALL: &[Scene] = &[
         tree(s);
         s.explore.files = true;
     }),
+    ("arquivos-filtro", |s| {
+        tree(s);
+        s.explore.files = true;
+        s.explore.find = rune::TextEdit::new("hiber");
+    }),
+    ("arquivos-nenhum", |s| {
+        tree(s);
+        s.explore.files = true;
+        s.explore.find = rune::TextEdit::new("xyz");
+    }),
+    ("contraste", |s| {
+        results(s);
+        s.forced = Some(night_sky());
+    }),
+    ("contraste-pastas", |s| {
+        tree(s);
+        s.forced = Some(night_sky());
+    }),
+    ("contraste-relatorio", |s| {
+        done(s);
+        s.forced = Some(night_sky());
+    }),
+    ("contraste-confirmar", |s| {
+        confirm(s);
+        s.forced = Some(night_sky());
+    }),
+    ("contraste-ajustes", |s| {
+        settings(s);
+        s.forced = Some(night_sky());
+    }),
     ("ajustes", settings),
     ("limpeza-en", |s| {
         results(s);
@@ -451,6 +481,20 @@ pub fn done(s: &mut State) {
         cancelled: false,
     });
 }
+/// Um dos temas de contraste que vêm no Windows 11.
+fn night_sky() -> rune::SystemContrast {
+    let c = |s| rune::hex(s).unwrap();
+    rune::SystemContrast {
+        window: c("#000000"),
+        text: c("#ffffff"),
+        highlight: c("#d6b4fd"),
+        highlight_text: c("#2b2b2b"),
+        disabled: c("#a6a6a6"),
+        button: c("#000000"),
+        button_text: c("#ffee32"),
+        link: c("#8080ff"),
+    }
+}
 fn explore_start(s: &mut State) {
     disks(s);
     s.screen = Screen::Explore;
@@ -471,7 +515,7 @@ pub fn tree(s: &mut State) {
         children,
     };
     let folders = vec![
-        f(None, "", 447.5, 512.0, vec![1, 2, 3, 4]),
+        f(None, "", 447.5, 512.0, vec![1, 3, 2, 4]),
         f(Some(0), "Users", 284.0, 343.0, vec![5, 6]),
         f(Some(0), "Windows", 38.2, 44.0, vec![]),
         f(Some(0), "Program Files", 61.0, 61.0, vec![]),
