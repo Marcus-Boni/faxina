@@ -1,4 +1,7 @@
 //! Estado do app e tudo que roda fora da thread da tela.
+mod pick;
+pub use pick::{GOALS, Goal, Order};
+
 use crate::lang::Lang;
 use crate::record::Record;
 use faxina_core::disk::{
@@ -102,7 +105,20 @@ pub struct State {
     pub checked: BTreeSet<String>,
     /// Itens que a pessoa já marcou ou desmarcou: a análise não mexe mais neles.
     touched: BTreeSet<String>,
+    /// Itens que a pessoa desmarcou: a meta de espaço não os marca de volta.
+    refused: BTreeSet<String>,
+    /// A próxima análise refaz tudo, mas guarda o que a pessoa marcou e desmarcou.
+    keep: bool,
+    /// A pessoa já mexeu nesta lista: as linhas não trocam mais de lugar sozinhas.
+    hands_on: bool,
     pub open: Option<String>,
+    pub search: TextEdit,
+    pub order: Order,
+    pub hidden: BTreeSet<Group>,
+    pub compact: bool,
+    pub goal: Option<Goal>,
+    /// O painel "Exibir" está aberto.
+    pub options: bool,
     pub analyzing: Option<Cancel>,
     pub progress: (u32, u32),
     /// Descarta avisos de uma análise ou varredura que já foi trocada por outra.
@@ -139,6 +155,10 @@ pub struct State {
     pub roots: Option<Vec<PathBuf>>,
     pub detected: Vec<PathBuf>,
     pub stale_days: u32,
+    /// Pastas que o Faxina nunca toca.
+    pub protected: Vec<PathBuf>,
+    /// As protegidas que a última análise não encontrou.
+    pub lost: Vec<PathBuf>,
 }
 
 impl State {
@@ -154,9 +174,18 @@ impl State {
             _ => lang,
         };
         let stale_days = prefs.get::<u32>("dias").unwrap_or(30).clamp(1, 365);
-        let roots = prefs
-            .get::<Vec<String>>("pastas")
-            .map(|v| v.into_iter().map(PathBuf::from).collect());
+        let folders = |key: &str| -> Option<Vec<PathBuf>> {
+            let v = prefs.get::<Vec<String>>(key)?;
+            Some(v.into_iter().map(PathBuf::from).collect())
+        };
+        let (roots, protected) = (folders("pastas"), folders("protegidas"));
+        let away = prefs.get::<Vec<String>>("ocultos").unwrap_or_default();
+        let hidden = Group::ALL.into_iter();
+        let hidden = hidden
+            .filter(|g| away.contains(&format!("{g:?}")))
+            .collect();
+        let order = Order::from_saved(prefs.get("ordem"));
+        let compact = prefs.get("compacta").unwrap_or(false);
         Self {
             kits: [crate::theme::kit(false), crate::theme::kit(true)],
             lang,
@@ -169,7 +198,16 @@ impl State {
             items: vec![],
             checked: BTreeSet::new(),
             touched: BTreeSet::new(),
+            refused: BTreeSet::new(),
+            keep: false,
+            hands_on: false,
             open: None,
+            search: TextEdit::default(),
+            order,
+            hidden,
+            compact,
+            goal: None,
+            options: false,
             analyzing: None,
             progress: (0, 0),
             generation: 0,
@@ -192,6 +230,8 @@ impl State {
             roots,
             detected: vec![],
             stale_days,
+            protected: protected.unwrap_or_default(),
+            lost: vec![],
         }
     }
 
@@ -213,14 +253,15 @@ impl State {
         Config {
             project_roots: self.roots().to_vec(),
             stale_days: self.stale_days,
-            protected: vec![],
+            protected: self.protected.clone(),
         }
     }
 
     // ---- escolha ----
 
+    /// Tudo o que será simulado e limpo passa por aqui.
     pub fn chosen(&self) -> impl Iterator<Item = &Item> {
-        self.items.iter().filter(|i| self.checked.contains(&i.id))
+        self.visible().filter(|i| self.checked.contains(&i.id))
     }
     pub fn chosen_bytes(&self) -> u64 {
         self.chosen().map(|i| i.size.bytes()).sum()
@@ -244,19 +285,20 @@ impl State {
         if !self.items.iter().any(|i| i.id == id && Self::selectable(i)) {
             return;
         }
-        self.touched.insert(id.to_owned());
-        if !self.checked.remove(id) {
+        let on = !self.checked.remove(id);
+        if on {
             self.checked.insert(id.to_owned());
         }
+        self.own(id, on);
     }
     /// O que "marcar tudo" alcança: quem perde dados, modelos de IA e dados de sites só entram marcados um a um.
     pub fn in_bulk(i: &Item) -> bool {
         Self::selectable(i) && i.risk != Risk::Loss && !i.by_hand
     }
+    /// Só as linhas na tela: com uma busca ligada, o resto do grupo não muda.
     pub fn toggle_group(&mut self, g: Group) {
         let ids: Vec<String> = self
-            .items
-            .iter()
+            .rows()
             .filter(|i| i.group == g && Self::in_bulk(i))
             .map(|i| i.id.clone())
             .collect();
@@ -267,7 +309,7 @@ impl State {
             } else {
                 self.checked.insert(id.clone());
             }
-            self.touched.insert(id);
+            self.own(&id, !all);
         }
     }
 
@@ -308,6 +350,10 @@ impl State {
                     let found = cfg.project_roots.clone();
                     h.update(move |s, _| s.detected = found);
                 }
+                // Aqui e não na tela: uma pasta de rede que saiu do ar demora a responder.
+                let mut lost = cfg.protected.clone();
+                lost.retain(|p| !p.exists());
+                h.update(move |s, _| s.lost = lost);
                 let sender = Mutex::new(h.clone());
                 let analyze = if everything {
                     faxina_core::analyze
@@ -346,17 +392,25 @@ impl State {
 
     pub fn forget(&mut self, everything: bool) {
         self.open = None;
+        self.goal = None;
+        self.hands_on = false;
         if everything {
             self.partial = true;
             self.items.clear();
-            self.checked.clear();
-            self.touched.clear();
+            if std::mem::take(&mut self.keep) {
+                self.checked.retain(|id| self.touched.contains(id));
+            } else {
+                self.checked.clear();
+                self.touched.clear();
+                self.refused.clear();
+            }
             return;
         }
         self.items.retain(|i| i.group != Group::Projects);
         let left: std::collections::HashSet<&String> = self.items.iter().map(|i| &i.id).collect();
         self.checked.retain(|id| left.contains(id));
         self.touched.retain(|id| left.contains(id));
+        self.refused.retain(|id| left.contains(id));
     }
 
     pub fn on_analyze(&mut self, e: AnalyzeEvent) {
@@ -377,7 +431,7 @@ impl State {
             }
         }
     }
-    /// Terminou de medir: do maior para o menor dentro do grupo, se a pessoa ainda não começou a escolher.
+    /// Terminou de medir: põe na ordem escolhida, se a pessoa ainda não começou a mexer na lista.
     pub fn on_analyzed(&mut self, whole: bool) {
         self.analyzing = None;
         if whole {
@@ -385,13 +439,8 @@ impl State {
         } else {
             self.stale = true; // faltam linhas, e a tela tem de tentar de novo
         }
-        if self.touched.is_empty() {
-            self.items.sort_by(|a, b| {
-                a.group
-                    .cmp(&b.group)
-                    .then(b.size.bytes().cmp(&a.size.bytes()))
-                    .then_with(|| a.id.cmp(&b.id))
-            });
+        if !self.hands_on {
+            self.arrange();
         }
     }
 
@@ -489,7 +538,8 @@ impl State {
             let mut steps = r.steps.iter().filter(|x| x.id == id);
             steps.any(|x| x.error.is_none() && x.skipped_total == 0)
         };
-        self.asked.iter().filter(|i| !done(&i.id)).collect()
+        let left = self.asked.iter().filter(|i| !done(&i.id));
+        left.filter(|i| !self.hidden.contains(&i.group)).collect()
     }
     /// "1 item falhou, 12 arquivos ficaram", ou nada se deu tudo certo.
     pub fn shortfall(&self, r: &Report) -> Option<String> {
@@ -917,6 +967,9 @@ impl State {
     pub fn set_lang(&mut self, lang: Lang) {
         self.lang = lang;
         system_labels(lang);
+        if self.order == Order::Name {
+            self.arrange();
+        }
         self.save(
             "idioma",
             &if lang == Lang::Pt { "pt" } else { "en" }.to_owned(),

@@ -24,6 +24,44 @@ pub const ALL: &[Scene] = &[
     ("vazio", |s| {
         disks(s);
     }),
+    ("compacta", |s| {
+        more_on_d(s);
+        s.compact = true;
+        s.open = Some("p2".into());
+    }),
+    ("busca", |s| {
+        results(s);
+        s.search = rune::TextEdit::new("cache");
+    }),
+    ("busca-nada", |s| {
+        results(s);
+        s.search = rune::TextEdit::new("xyz");
+    }),
+    ("meta", |s| {
+        results(s);
+        s.checked.clear();
+        s.aim(10 * GB);
+    }),
+    ("meta-longe", |s| {
+        results(s);
+        s.aim(30 * GB);
+    }),
+    ("tres-discos", |s| {
+        more_on_d(s);
+        s.toggle("p1");
+    }),
+    ("exibir", |s| {
+        results(s);
+        s.options = true;
+        s.show_group(Group::Containers, false);
+        s.show_group(Group::Mobile, false);
+    }),
+    ("grupos-ocultos", |s| {
+        results(s);
+        for g in Group::ALL {
+            s.show_group(g, false);
+        }
+    }),
     ("simulacao", review),
     ("simulacao-longa", long_review),
     ("confirmar", confirm),
@@ -90,9 +128,22 @@ pub const ALL: &[Scene] = &[
         s.forced = Some(night_sky());
     }),
     ("ajustes", settings),
+    ("ajustes-protegidas", |s| {
+        settings(s);
+        s.protected = vec![
+            r"C:\Users\ana\clientes\contrato-2026".into(),
+            r"D:\backup".into(),
+        ];
+        s.lost = vec![r"D:\backup".into()];
+    }),
     ("limpeza-en", |s| {
         results(s);
         s.lang = Lang::En;
+    }),
+    ("meta-en", |s| {
+        results(s);
+        s.lang = Lang::En;
+        s.aim(30 * GB);
     }),
     ("ajustes-en", |s| {
         settings(s);
@@ -416,6 +467,24 @@ fn result(p: &PlanStep) -> StepResult {
 fn on_two_disks(s: &mut State) {
     let project = s.items.iter_mut().find(|i| i.id == "p1");
     project.unwrap().disk = Some('D');
+}
+/// Uma lista mais cheia, com itens em três discos.
+pub fn more_on_d(s: &mut State) {
+    results(s);
+    on_two_disks(s);
+    s.volumes.push(Volume {
+        letter: 'E',
+        ..s.volumes[1].clone()
+    });
+    let mut other = s.items.iter().find(|i| i.id == "p2").unwrap().clone();
+    other.id = r"venv:E:\estudos\previsao".into();
+    other.name = Text::new(
+        "previsao · ambiente Python",
+        "previsao · Python environment",
+    );
+    (other.disk, other.note, other.size) = (Some('E'), None, Size::Exact(gb(1.4)));
+    s.on_analyze(faxina_core::AnalyzeEvent::Item(Box::new(other)));
+    s.on_analyzed(true);
 }
 pub fn two_disks(s: &mut State) {
     review(s);

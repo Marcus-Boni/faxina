@@ -586,3 +586,292 @@ fn larger_text_still_fits() {
         }
     });
 }
+
+fn picked(s: &State) -> Vec<&str> {
+    s.chosen().map(|i| i.id.as_str()).collect()
+}
+fn clear(s: &mut State) {
+    for id in picked(s).into_iter().map(String::from).collect::<Vec<_>>() {
+        s.checked.remove(&id);
+    }
+}
+const GB: u64 = 1 << 30;
+
+/// Nada sai do disco sem ter aparecido na lista.
+#[test]
+fn a_hidden_group_is_left_out_of_everything() {
+    use faxina_core::Group;
+    let mut s = state();
+    scenes::results(&mut s);
+    let (before, gain) = (picked(&s).len(), s.gain_on('C'));
+    assert!(s.checked.contains("biome"));
+    s.show_group(Group::Editors, false);
+    assert_eq!(picked(&s).len(), before - 1);
+    assert!(!picked(&s).contains(&"biome") && s.gain_on('C') < gain);
+    // Nem pela meta, nem por "marcar tudo".
+    s.checked.clear();
+    s.toggle_group(Group::Editors);
+    s.aim(30 * GB);
+    assert!(!s.checked.contains("biome") && s.checked.contains("temp"));
+    // Nem por "Tentar o que faltou".
+    s.asked = s.items.clone();
+    let nothing = faxina_core::Report::default();
+    assert!(!s.unfinished(&nothing).iter().any(|i| i.id == "biome"));
+    s.checked.insert("biome".into());
+    s.show_all_groups();
+    assert!(s.unfinished(&nothing).iter().any(|i| i.id == "biome"));
+
+    // Esconder com a simulação aberta derruba a simulação, que ainda tinha o grupo.
+    scenes::review(&mut s);
+    s.show_group(Group::Editors, false);
+    assert!(matches!(s.flow, Flow::Pick));
+}
+
+#[test]
+fn the_search_hides_rows_but_not_choices() {
+    use faxina_core::Group;
+    let mut s = state();
+    scenes::results(&mut s);
+    let before = s.checked.clone();
+    s.search = rune::TextEdit::new("PNPM");
+    let rows: Vec<_> = s.rows().map(|i| i.id.as_str()).collect();
+    assert_eq!(rows, ["pnpm"]);
+    assert!(s.checked == before && s.out_of_search() == before.len() - 1);
+    // "Marcar tudo" só alcança o que está na tela.
+    s.toggle_group(Group::Packages);
+    assert!(!s.checked.contains("pnpm") && s.checked.contains("uv") && s.checked.contains("npm"));
+    // Sem acento, pelo nome do grupo ou pela pasta do projeto.
+    let project = s.items.iter_mut().find(|i| i.id == "p1").unwrap();
+    project.id = r"cargo-target:C:\clientes\acme\api".into();
+    for (text, some) in [
+        ("temporarios", true),
+        ("editores", true),
+        ("acme", true),
+        ("nada disso", false),
+    ] {
+        s.search = rune::TextEdit::new(text);
+        assert_eq!(s.rows().next().is_some(), some, "{text}");
+    }
+    // A meta marca itens da lista toda: a busca sai para eles aparecerem.
+    s.aim(10 * GB);
+    assert!(s.search.text.is_empty());
+}
+
+#[test]
+fn a_goal_goes_from_the_safest_and_never_picks_what_it_should_not() {
+    let mut s = state();
+    scenes::results(&mut s);
+    let of = |s: &State, id: &str| s.items.iter().find(|i| i.id == id).unwrap().clone();
+    let mut other = of(&s, "biome");
+    (other.id, other.disk) = ("outro-disco".into(), Some('D'));
+    let mut hand = of(&s, "biome");
+    (hand.id, hand.by_hand) = ("a-mao".into(), true);
+    s.items.extend([other, hand]);
+    clear(&mut s);
+    // Um seguro basta para 8 GB; para 20 entram também os projetos, e o parado há mais tempo vem antes.
+    s.aim(8 * GB);
+    assert_eq!(picked(&s), ["biome"]);
+    s.aim(13 * GB);
+    let missing = |s: &State| s.missing(s.goal.as_ref().unwrap());
+    assert!(s.checked.contains("p2") && s.checked.contains("p1") && missing(&s).is_none());
+    s.aim((12.4 * GB as f64) as u64);
+    assert!(s.checked.contains("p2") && !s.checked.contains("p1"));
+    // Sem alcançar: diz quanto falta e não apela para o que perde dados, só promete ou é de outro disco.
+    s.aim(30 * GB);
+    let short = missing(&s).unwrap();
+    let sum: u64 = s.chosen().map(|i| i.size.bytes()).sum();
+    assert!(short.bytes == 30 * GB - sum && !short.more);
+    for id in [
+        "claude",
+        "lixeira",
+        "pnpm",
+        "uv",
+        "edge",
+        "docker",
+        "avd",
+        "outro-disco",
+        "a-mao",
+    ] {
+        assert!(!s.checked.contains(id), "{id}");
+    }
+    // O que a pessoa marca à mão conta, se tiver tamanho certo.
+    s.toggle("claude");
+    assert_eq!(
+        missing(&s).unwrap().bytes,
+        short.bytes - of(&s, "claude").size.bytes()
+    );
+    s.toggle("uv");
+    assert_eq!(
+        missing(&s).unwrap().bytes,
+        short.bytes - of(&s, "claude").size.bytes()
+    );
+}
+
+#[test]
+fn a_goal_never_touches_what_the_person_chose() {
+    let mut s = state();
+    scenes::results(&mut s);
+    let start = s.checked.clone();
+    s.toggle("claude");
+    s.toggle("npm");
+    s.aim(30 * GB);
+    // Desmarcado pela pessoa não volta, e ela é avisada do que falta.
+    assert!(!s.checked.contains("npm") && s.checked.contains("p1"));
+    // Uma meta menor tira o que a maior pôs, e só isso.
+    s.aim(10 * GB);
+    assert!(!s.checked.contains("p1") && s.checked.contains("claude"));
+    s.aim(30 * GB);
+    // Tirou e pôs de volta: passou a ser escolha dela.
+    s.toggle("p1");
+    s.toggle("p1");
+    s.drop_goal();
+    let mut wanted = start;
+    wanted.remove("npm");
+    wanted.extend(["claude".into(), "p1".into()]);
+    assert_eq!(s.checked, wanted);
+    // Com a lista ainda sendo medida, a soma não vale.
+    s.analyzing = Some(Default::default());
+    s.aim(10 * GB);
+    assert!(s.goal.is_none());
+}
+
+#[test]
+fn the_chosen_order_is_used_now_and_after_the_next_analysis() {
+    use crate::state::Order;
+    let ids = |s: &State| {
+        let mut g = s
+            .items
+            .iter()
+            .filter(|i| i.group == faxina_core::Group::Projects);
+        [g.next().unwrap().id.clone(), g.next().unwrap().id.clone()]
+    };
+    let mut s = state();
+    scenes::results(&mut s);
+    assert_eq!(ids(&s), ["p1", "p2"]);
+    // Vale na hora mesmo depois de marcar; o grupo continua junto.
+    s.toggle("temp");
+    s.set_order(Order::Idle);
+    assert_eq!(ids(&s), ["p2", "p1"]);
+    assert!(s.items.is_sorted_by_key(|i| i.group));
+    s.set_order(Order::Name);
+    assert_eq!(ids(&s), ["p1", "p2"]);
+    let packages: Vec<_> = s
+        .items
+        .iter()
+        .filter(|i| i.group == faxina_core::Group::Packages)
+        .collect();
+    assert!(packages.is_sorted_by_key(|i| &i.name.pt));
+    // Escolhida no meio de uma análise, vale para as linhas que ainda vão chegar.
+    s.forget(true);
+    s.toggle("temp");
+    s.set_order(Order::Idle);
+    for (id, days) in [("a", 10), ("b", 90)] {
+        let mut s2 = state();
+        scenes::results(&mut s2);
+        let mut it = s2.items.iter().find(|i| i.id == "p1").unwrap().clone();
+        (it.id, it.idle_days) = (id.into(), Some(days));
+        s.on_analyze(AnalyzeEvent::Item(Box::new(it)));
+    }
+    s.on_analyzed(true);
+    assert_eq!(ids(&s), ["b", "a"]);
+}
+
+#[test]
+fn what_the_list_shows_is_remembered() {
+    use crate::state::Order;
+    use faxina_core::Group;
+    let mut p = Prefs::memory();
+    p.set("ocultos", &vec!["Mobile".to_owned(), "Sumiu".into()])
+        .unwrap();
+    p.set("ordem", &"parado".to_owned()).unwrap();
+    p.set("compacta", &true).unwrap();
+    p.set("protegidas", &vec![r"C:\meu".to_owned()]).unwrap();
+    let mut s = State::new(p, Lang::Pt);
+    assert!(s.hidden.iter().eq([&Group::Mobile]));
+    assert!(s.order == Order::Idle && s.compact);
+    assert_eq!(s.protected, [std::path::PathBuf::from(r"C:\meu")]);
+    s.show_group(Group::Ai, false);
+    s.set_order(Order::Name);
+    s.set_compact(false);
+    let saved = |k: &str| s.prefs.get::<Vec<String>>(k).unwrap();
+    assert_eq!(saved("ocultos"), ["Ai", "Mobile"]);
+    assert_eq!(s.prefs.get::<String>("ordem").unwrap(), "nome");
+    assert!(!s.prefs.get::<bool>("compacta").unwrap());
+}
+
+/// Proteger uma pasta refaz a lista toda, sem perder o que a pessoa escolheu e sem mexer numa limpeza em andamento.
+#[test]
+fn protecting_a_folder_redoes_the_list_and_keeps_the_choices() {
+    let mut rt = show(scenes::review, (1080.0, 740.0), true);
+    rt.state.confirm = true;
+    rt.state.toggle("npm");
+    rt.update(|s, tx| s.set_protected(vec![r"C:\meu".into()], tx));
+    let s = &mut rt.state;
+    assert!(matches!(s.flow, Flow::Pick) && s.approved().is_none());
+    assert!(s.partial && s.outdated() && s.protected.len() == 1);
+    assert_eq!(
+        s.prefs.get::<Vec<String>>("protegidas").unwrap(),
+        [r"C:\meu"]
+    );
+    s.forget(true);
+    assert!(s.checked.iter().eq(["claude", "p1"]));
+    let npm = {
+        let mut fresh = state();
+        scenes::results(&mut fresh);
+        fresh.items.into_iter().find(|i| i.id == "npm").unwrap()
+    };
+    s.on_analyze(AnalyzeEvent::Item(Box::new(npm)));
+    assert!(!s.checked.contains("npm"));
+    // "Analisar de novo" continua começando do zero.
+    s.forget(true);
+    assert!(s.checked.is_empty());
+
+    let mut rt = show(scenes::cleaning, (1080.0, 740.0), true);
+    rt.update(|s, tx| s.set_protected(vec![r"C:\meu".into()], tx));
+    assert!(rt.state.protected.is_empty() && matches!(rt.state.flow, Flow::Cleaning(_)));
+}
+
+#[test]
+fn every_disk_in_the_list_has_a_bar_before_anything_is_checked() {
+    let mut rt = show(scenes::more_on_d, (1080.0, 740.0), true);
+    let bars =
+        |rt: &Runtime<State>| ["C", "D", "E"].map(|d| rt.find(&format!("disk-{d}")).is_some());
+    assert_eq!(bars(&rt), [true; 3]);
+    assert_eq!(rt.state.gain_on('D'), 0);
+    rt.update(|s, _| s.toggle("p1"));
+    assert!(rt.state.gain_on('D') > 0);
+    // Sem nada na lista em E:, a barra dele não aparece.
+    rt.update(|s, _| s.items.retain(|i| i.disk != Some('E')));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert_eq!(bars(&rt), [true, true, false]);
+}
+
+#[test]
+fn the_search_works_from_the_keyboard() {
+    let mut rt = show(scenes::results, (1080.0, 660.0), true);
+    press(&mut rt, Key::Command('f'), false);
+    press(&mut rt, Key::Text("npm".into()), false);
+    assert_eq!(rt.state.search.text, "npm");
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.search.text.is_empty());
+    // Também com o cursor fora do campo.
+    press(&mut rt, Key::Escape, false);
+    rt.state.search = rune::TextEdit::new("npm");
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.search.text.is_empty());
+}
+
+/// Na lista compacta a frase pode ser cortada na largura, mas nunca some.
+#[test]
+fn the_compact_list_still_says_what_is_lost() {
+    let mut rt = show(scenes::results, (860.0, 480.0), true);
+    let whole = "Os arquivos da Lixeira não poderão ser recuperados.";
+    for compact in [false, true] {
+        rt.update(|s, _| s.set_compact(compact));
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        let seen = format!("{:?}", rt.elements());
+        assert!(seen.contains(whole), "{compact}");
+    }
+}

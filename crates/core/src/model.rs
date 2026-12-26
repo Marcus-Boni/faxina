@@ -40,6 +40,18 @@ pub enum Group {
     Ai,
     Mobile,
 }
+impl Group {
+    pub const ALL: [Group; 8] = [
+        Group::System,
+        Group::Packages,
+        Group::Projects,
+        Group::Editors,
+        Group::Browsers,
+        Group::Containers,
+        Group::Ai,
+        Group::Mobile,
+    ];
+}
 
 /// Quanto dói apagar. Só `Safe` pode vir marcado.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

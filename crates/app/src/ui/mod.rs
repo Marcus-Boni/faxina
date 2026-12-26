@@ -43,7 +43,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = vec![];
     let page = match s.screen {
         Screen::Clean => match &s.flow {
-            Flow::Pick | Flow::Simulating => clean::view(s, k),
+            Flow::Pick | Flow::Simulating => clean::view(s, k, &mut layer),
             Flow::Review(p) => flow::review(s, p, k, &mut layer),
             Flow::Cleaning(r) => flow::cleaning(s, r, k),
             Flow::Done(r) => flow::done(s, r, k),
@@ -206,13 +206,15 @@ pub fn footer(k: &Kit) -> El {
 }
 
 /// A barra do disco, em escala real. Azul é o espaço que volta.
-pub struct Disk {
+struct Disk {
     /// Mostra a letra ao lado dos números.
-    pub named: bool,
-    pub letter: char,
-    pub total: u64,
-    pub free: u64,
-    pub gain: u64,
+    named: bool,
+    /// Uma linha só, para os discos depois do primeiro.
+    slim: bool,
+    letter: char,
+    total: u64,
+    free: u64,
+    gain: u64,
 }
 
 /// Uma barra para cada disco em que o plano mexe; `of` diz (livre, a liberar).
@@ -234,23 +236,27 @@ pub fn disks(
     }
     let system = s.volumes.first().map(|v| v.letter);
     let named = shown.len() > 1 || shown.first().map(|v| v.letter) != system;
-    col().w_full().gap(16.0).children(shown.iter().map(|v| {
-        let (free, gain) = of(v);
-        disk(
-            s,
-            k,
-            &Disk {
-                named,
-                letter: v.letter,
-                total: v.total,
-                free,
-                gain,
-            },
-        )
-    }))
+    col()
+        .w_full()
+        .gap(16.0)
+        .children(shown.iter().enumerate().map(|(i, v)| {
+            let (free, gain) = of(v);
+            disk(
+                s,
+                k,
+                &Disk {
+                    named,
+                    slim: i > 0,
+                    letter: v.letter,
+                    total: v.total,
+                    free,
+                    gain,
+                },
+            )
+        }))
 }
 
-pub fn disk(s: &State, k: &Kit, d: &Disk) -> El {
+fn disk(s: &State, k: &Kit, d: &Disk) -> El {
     let l = s.lang;
     let gain = d.gain.min(d.total - d.free.min(d.total));
     let used = d.total.saturating_sub(d.free).saturating_sub(gain);
@@ -294,48 +300,72 @@ pub fn disk(s: &State, k: &Kit, d: &Disk) -> El {
                     .build(k),
             )
     };
+    let letter = text(format!("{}:", d.letter))
+        .font(TextStyle {
+            weight: 600.0,
+            ..theme::small()
+        })
+        .color(k.c.text_base);
+    let bar = row()
+        .key("disk-bar")
+        .role("img")
+        .label(spoken)
+        .h(if d.slim { 8.0 } else { 16.0 })
+        .radius(if d.slim { 3.0 } else { 5.0 })
+        .clip_rounded(if d.slim { 3.0 } else { 5.0 })
+        .fill(theme::track(k))
+        .border(1.0, edge(k))
+        .child(
+            el().key("used")
+                .h_full()
+                .w_frac(share(used))
+                .fill(theme::used(k))
+                .motion(motion::SMOOTH),
+        )
+        .child(
+            el().key("gain")
+                .h_full()
+                .w_frac(share(gain))
+                .fill(k.c.bg_accent)
+                .motion(motion::SMOOTH),
+        );
+    if d.slim {
+        return row()
+            .key(format!("disk-{}", d.letter))
+            .w_full()
+            .gap(12.0)
+            .center_y()
+            .child(letter.w(16.0))
+            .child(bar.grow(1.0).min_w(0.0))
+            // O zero fica à vista: se a coluna surgisse ao marcar, a barra mudaria de escala.
+            .children((!matches!(s.flow, Flow::Done(_))).then(|| {
+                let name = l.t("A liberar", "To free");
+                row().w(124.0).justify_end().child(legend(
+                    "lg-gain",
+                    k.c.bg_accent,
+                    name,
+                    gain,
+                    gain > 0,
+                ))
+            }))
+            .child(row().w(108.0).justify_end().child(legend(
+                "lg-free",
+                theme::track(k),
+                l.t("Livre", "Free"),
+                d.free,
+                false,
+            )));
+    }
     col()
         .key(format!("disk-{}", d.letter))
         .w_full()
         .gap(12.0)
-        .child(
-            row()
-                .key("disk-bar")
-                .role("img")
-                .label(spoken)
-                .w_full()
-                .h(16.0)
-                .radius(5.0)
-                .clip_rounded(5.0)
-                .fill(theme::track(k))
-                .border(1.0, edge(k))
-                .child(
-                    el().key("used")
-                        .h_full()
-                        .w_frac(share(used))
-                        .fill(theme::used(k))
-                        .motion(motion::SMOOTH),
-                )
-                .child(
-                    el().key("gain")
-                        .h_full()
-                        .w_frac(share(gain))
-                        .fill(k.c.bg_accent)
-                        .motion(motion::SMOOTH),
-                ),
-        )
+        .child(bar.w_full())
         .child(
             row()
                 .w_full()
                 .gap(24.0)
-                .children(d.named.then(|| {
-                    text(format!("{}:", d.letter))
-                        .font(TextStyle {
-                            weight: 600.0,
-                            ..theme::small()
-                        })
-                        .color(k.c.text_base)
-                }))
+                .children(d.named.then_some(letter))
                 .child(legend(
                     "lg-used",
                     theme::used(k),
@@ -395,6 +425,18 @@ pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
     match &e.key {
         rune::Key::Command('r') if s.screen == Screen::Clean && matches!(s.flow, Flow::Pick) => {
             s.analyze(tx);
+            true
+        }
+        rune::Key::Command('f') if s.screen == Screen::Clean && matches!(s.flow, Flow::Pick) => {
+            tx.focus("search", true);
+            true
+        }
+        rune::Key::Escape
+            if s.screen == Screen::Clean
+                && matches!(s.flow, Flow::Pick)
+                && !s.search.text.is_empty() =>
+        {
+            s.search = rune::TextEdit::default();
             true
         }
         rune::Key::Escape

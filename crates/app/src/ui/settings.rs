@@ -1,12 +1,13 @@
 use super::{heading, scroller};
 use crate::lang::Lang;
-use crate::state::State;
+use crate::state::{Flow, State};
 use crate::theme;
 use rune::{ColorScheme, El, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Divider, IconButton, IconButtonVariant, Kit,
     SegmentedControl,
 };
+use std::path::PathBuf;
 
 const DAYS: [u32; 4] = [15, 30, 60, 90];
 const RELEASES: &str = "https://github.com/Marcus-Boni/faxina/releases";
@@ -75,122 +76,78 @@ pub fn view(s: &State, k: &Kit) -> El {
     .on_pick(|s: &mut State, i, tx| s.set_days(DAYS[i], tx))
     .build(k)
     .key("days");
-    let roots = col()
-        .key("roots")
-        .w_full()
-        .py(16.0)
-        .gap(10.0)
-        .child(
-            row()
-                .w_full()
-                .gap(24.0)
-                .center_y()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(
-                            text(l.t("Pastas de projetos", "Project folders"))
-                                .font(theme::strong())
-                                .color(k.c.text_base),
-                        )
-                        .child(
-                            text(l.t(
-                                "Onde procurar node_modules e target de projetos parados.",
-                                "Where to look for node_modules and target in idle projects.",
-                            ))
-                            .font(theme::small())
-                            .color(k.c.text_muted)
-                            .wrap(),
-                        ),
-                )
-                .child(
-                    Button::new(l.t("Adicionar pasta", "Add folder"))
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Large)
-                        .on_press(|_s: &mut State, tx: &mut Tx| {
-                            tx.open_folder(
-                                rune::FileDialogOptions::default(),
-                                |s: &mut State, picked, tx| {
-                                    if let Ok(Some(p)) = picked {
-                                        let mut v = s.roots().to_vec();
-                                        if !v.contains(&p) {
-                                            v.push(p);
-                                            s.set_roots(v, tx);
-                                        }
-                                    }
-                                },
-                            );
-                        })
-                        .build(k)
-                        .key("add"),
-                ),
-        )
-        .children(s.roots.is_some().then(|| {
-            row()
-                .key("auto")
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .child(
-                    text(if s.roots().is_empty() {
-                        l.t(
-                            "Sem pastas, os projetos parados não são procurados.",
-                            "With no folders, idle projects are not searched.",
-                        )
-                    } else {
-                        l.t("Lista escolhida por você.", "List chosen by you.")
-                    })
-                    .font(theme::small())
-                    .color(k.c.text_muted)
-                    .wrap()
-                    .grow(1.0)
-                    .min_w(0.0),
-                )
-                .child(
-                    Button::new(l.t("Detectar sozinho", "Detect automatically"))
-                        .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Large)
-                        .on_press(|s: &mut State, tx: &mut Tx| s.detect_roots(tx))
-                        .build(k)
-                        .key("detect"),
-                )
-        }))
-        .children(s.roots().iter().enumerate().map(|(i, p)| {
-            let shown = super::clean::shown(p);
-            row()
-                .key(format!("root-{i}"))
-                .w_full()
-                .h(32.0)
-                .gap(10.0)
-                .center_y()
-                .child(
-                    text(shown.clone())
-                        .font(theme::mono())
-                        .color(k.c.text_muted)
-                        .truncate_middle()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(
-                    IconButton::new(k.glyph.close)
-                        .variant(IconButtonVariant::GhostMuted)
-                        .label(format!(
-                            "{}: {shown}",
-                            l.t("Tirar da lista", "Remove from list")
-                        ))
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            let mut v = s.roots().to_vec();
-                            if i < v.len() {
-                                v.remove(i);
-                                s.set_roots(v, tx);
-                            }
-                        })
-                        .build(k)
-                        .key("rm"),
-                )
-        }));
+    let auto = s.roots.is_some().then(|| {
+        row()
+            .key("auto")
+            .w_full()
+            .gap(10.0)
+            .center_y()
+            .child(
+                text(if s.roots().is_empty() {
+                    l.t(
+                        "Sem pastas, os projetos parados não são procurados.",
+                        "With no folders, idle projects are not searched.",
+                    )
+                } else {
+                    l.t("Lista escolhida por você.", "List chosen by you.")
+                })
+                .font(theme::small())
+                .color(k.c.text_muted)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+            )
+            .child(
+                Button::new(l.t("Detectar sozinho", "Detect automatically"))
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Large)
+                    .on_press(|s: &mut State, tx: &mut Tx| s.detect_roots(tx))
+                    .build(k)
+                    .key("detect"),
+            )
+    });
+    let roots = folders(
+        s,
+        k,
+        Folders {
+            key: "roots",
+            name: l.t("Pastas de projetos", "Project folders"),
+            what: l.t(
+                "Onde procurar node_modules, target e .venv de projetos parados.",
+                "Where to look for node_modules, target and .venv in idle projects.",
+            ),
+            get: State::roots,
+            set: State::set_roots,
+            note: auto,
+            locked: false,
+        },
+    );
+    let locked = matches!(s.flow, Flow::Cleaning(_));
+    let protected = folders(
+        s,
+        k,
+        Folders {
+            key: "protected",
+            name: l.t("Pastas protegidas", "Protected folders"),
+            what: l.t(
+                "O Faxina não oferece limpar o que está dentro delas nem roda comandos que mexeriam ali. Não vale para a Lixeira e o Docker.",
+                "Faxina never offers to clean what is inside them or runs commands that would touch them. Does not cover the Recycle Bin or Docker.",
+            ),
+            get: |s| &s.protected,
+            set: State::set_protected,
+            note: locked.then(|| {
+                text(l.t(
+                    "Espere a limpeza terminar para mudar esta lista.",
+                    "Wait for the cleanup to finish to change this list.",
+                ))
+                .key("locked")
+                .font(theme::small())
+                .color(k.c.text_muted)
+                .wrap()
+            }),
+            locked,
+        },
+    );
     let records = Button::new(l.t("Abrir pasta", "Open folder"))
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Large)
@@ -235,6 +192,8 @@ pub fn view(s: &State, k: &Kit) -> El {
             ))
             .child(roots)
             .child(Divider::horizontal().build(k))
+            .child(protected)
+            .child(Divider::horizontal().build(k))
             .child(setting(
                 "log",
                 l.t("Registros", "Records"),
@@ -254,4 +213,110 @@ pub fn view(s: &State, k: &Kit) -> El {
                 versions,
             )),
     ))
+}
+
+struct Folders {
+    key: &'static str,
+    name: &'static str,
+    what: &'static str,
+    get: fn(&State) -> &[PathBuf],
+    set: fn(&mut State, Vec<PathBuf>, &mut Tx),
+    note: Option<El>,
+    locked: bool,
+}
+
+/// Uma lista de pastas que a pessoa aumenta e diminui.
+fn folders(s: &State, k: &Kit, f: Folders) -> El {
+    let l = s.lang;
+    let (get, set, locked) = (f.get, f.set, f.locked);
+    col()
+        .key(f.key)
+        .w_full()
+        .py(16.0)
+        .gap(10.0)
+        .child(
+            row()
+                .w_full()
+                .gap(24.0)
+                .center_y()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(text(f.name).font(theme::strong()).color(k.c.text_base))
+                        .child(
+                            text(f.what)
+                                .font(theme::small())
+                                .color(k.c.text_muted)
+                                .wrap(),
+                        ),
+                )
+                .child(
+                    Button::new(l.t("Adicionar pasta", "Add folder"))
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Large)
+                        .disabled(locked)
+                        .on_press(move |_s: &mut State, tx: &mut Tx| {
+                            tx.open_folder(
+                                rune::FileDialogOptions::default(),
+                                move |s: &mut State, picked, tx| {
+                                    if let Ok(Some(p)) = picked {
+                                        let mut v = get(s).to_vec();
+                                        if !v.contains(&p) {
+                                            v.push(p);
+                                            set(s, v, tx);
+                                        }
+                                    }
+                                },
+                            );
+                        })
+                        .build(k)
+                        .key("add"),
+                ),
+        )
+        .children(f.note)
+        .children(get(s).iter().enumerate().map(|(i, p)| {
+            let shown = super::clean::shown(p);
+            row()
+                .key(format!("folder-{i}"))
+                .w_full()
+                .h(32.0)
+                .gap(10.0)
+                .center_y()
+                .child(
+                    text(shown.clone())
+                        .font(theme::mono())
+                        .color(k.c.text_muted)
+                        .truncate_middle()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .children((s.lost.contains(p) && f.key == "protected").then(|| {
+                    text(l.t(
+                        "Não encontrada, sem efeito por enquanto",
+                        "Not found, no effect for now",
+                    ))
+                    .font(theme::small())
+                    .color(k.c.text_muted)
+                }))
+                .child(
+                    IconButton::new(k.glyph.close)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .disabled(locked)
+                        .label(format!(
+                            "{}: {shown}",
+                            l.t("Tirar da lista", "Remove from list")
+                        ))
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            let mut v = get(s).to_vec();
+                            if i < v.len() {
+                                v.remove(i);
+                                set(s, v, tx);
+                            }
+                        })
+                        .build(k)
+                        .key("rm"),
+                )
+        }))
 }
