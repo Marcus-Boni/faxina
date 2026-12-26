@@ -17,7 +17,7 @@ impl Lang {
             Self::En
         }
     }
-    pub fn t(self, pt: &'static str, en: &'static str) -> &'static str {
+    pub fn t<'a>(self, pt: &'a str, en: &'a str) -> &'a str {
         if self == Self::Pt { pt } else { en }
     }
     pub fn text(self, t: &Text) -> &str {
@@ -62,6 +62,40 @@ impl Lang {
             _ => format!("{n} items"),
         }
     }
+    fn short(self, month: &str) -> Option<&'static str> {
+        const PT: [&str; 12] = [
+            "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
+        ];
+        const EN: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let i = month.parse::<usize>().ok()?.checked_sub(1)?;
+        if self == Self::Pt { PT } else { EN }.get(i).copied()
+    }
+    /// "2026-12-05" vira "5 dez", com o ano só quando não é o de hoje.
+    pub fn day(self, day: &str, today: &str) -> String {
+        let mut p = day.splitn(3, '-');
+        let (Some(y), Some(m), Some(d)) = (p.next(), p.next(), p.next()) else {
+            return day.into();
+        };
+        let Some(m) = self.short(m) else {
+            return day.into();
+        };
+        let d = d.trim_start_matches('0');
+        match (self, today.starts_with(y)) {
+            (Self::Pt, true) => format!("{d} {m}"),
+            (Self::Pt, false) => format!("{d} {m} {y}"),
+            (_, true) => format!("{m} {d}"),
+            (_, false) => format!("{m} {d}, {y}"),
+        }
+    }
+    /// "2026-12" vira "dez 2026".
+    pub fn month(self, month: &str) -> String {
+        let named = month
+            .split_once('-')
+            .and_then(|(y, m)| Some(format!("{} {y}", self.short(m)?)));
+        named.unwrap_or_else(|| month.into())
+    }
     pub fn group(self, g: Group) -> &'static str {
         match g {
             Group::System => self.t("Windows", "Windows"),
@@ -94,6 +128,18 @@ mod tests {
         assert_eq!(Lang::En.size(5 * 1024 * 1024), "5.0 MB");
         assert_eq!(Lang::Pt.count(8_123_456), "8.123.456");
         assert_eq!(Lang::En.count(999), "999");
+    }
+    #[test]
+    fn dates() {
+        assert_eq!(Lang::Pt.day("2026-12-05", "2026-12-26"), "5 dez");
+        assert_eq!(Lang::En.day("2026-12-05", "2026-12-26"), "Dec 5");
+        assert_eq!(Lang::Pt.day("2026-12-30", "2027-01-02"), "30 dez 2026");
+        assert_eq!(Lang::En.day("2026-12-30", "2027-01-02"), "Dec 30, 2026");
+        assert_eq!(Lang::Pt.month("2026-01"), "jan 2026");
+        assert_eq!(Lang::En.month("2026-12"), "Dec 2026");
+        // Um arquivo mexido à mão não derruba a tela.
+        assert_eq!(Lang::Pt.day("2026-13-05", "2026-12-26"), "2026-13-05");
+        assert_eq!(Lang::Pt.month("0"), "0");
     }
     #[test]
     fn system_language() {

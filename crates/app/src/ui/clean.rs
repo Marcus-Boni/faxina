@@ -1,7 +1,8 @@
 //! Escolher o que limpar.
 use super::{disks, footer, risk, scroller};
 use crate::icons;
-use crate::state::{Flow, GOALS, Order, State};
+use crate::memory::Change;
+use crate::state::{Flow, GOALS, Order, Preset, State};
 use crate::theme;
 use faxina_core::{Action, Group, Item, Size};
 use rune::tok::motion;
@@ -98,6 +99,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             "list",
             col()
                 .w_full()
+                .children((busy || s.visible().next().is_some()).then(|| presets(s, k)))
                 .children(empty)
                 .child(list)
                 .children(hidden(s, k)),
@@ -256,6 +258,149 @@ fn tools(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(view),
         )
         .children(goal(s, k, letter))
+}
+
+/// Escolhas prontas: trocam a seleção inteira de uma vez, dentro da mesma trava de "marcar tudo".
+fn presets(s: &State, k: &Kit) -> El {
+    let l = s.lang;
+    let busy = s.analyzing.is_some();
+    let now = s.chosen_preset();
+    let title = l.t("Marcar:", "Select:");
+    let mut pick = SegmentedControl::new(
+        &[
+            l.t("Rápida", "Quick"),
+            l.t("Igual à última", "Same as last time"),
+        ],
+        now.and_then(|p| Preset::ALL.iter().position(|&x| x == p)),
+    )
+    .label(l.t("Marcar de uma vez", "Select at once"))
+    .fit()
+    // A seta do teclado só anda: trocar a seleção inteira pede Enter ou espaço.
+    .no_focus_follows()
+    .segment_key(0, "preset-0")
+    .aria_disabled(busy)
+    .on_pick(|s: &mut State, i, _tx| s.choose(Preset::ALL[i]));
+    let last = s.memory.last();
+    if !busy && !s.can_choose(Preset::Last) {
+        let why = if last.is_none() {
+            l.t(
+                "Aparece depois da primeira limpeza.",
+                "Available after your first cleanup.",
+            )
+        } else {
+            l.t(
+                "Nada da última limpeza pode ser marcado de uma vez agora.",
+                "Nothing from the last cleanup can be selected at once now.",
+            )
+        };
+        pick = pick.segment_aria_disabled(1, true).help(1, why);
+    }
+    let said = match now {
+        _ if busy => l
+            .t(
+                "O que é seguro já vem marcado. Dá para trocar quando a análise terminar.",
+                "Safe items come selected. You can switch when the analysis finishes.",
+            )
+            .to_owned(),
+        Some(Preset::Quick) => l
+            .t(
+                "Só o que se refaz sozinho, sem nada para fechar antes.",
+                "Only what rebuilds itself, with nothing to close first.",
+            )
+            .to_owned(),
+        Some(Preset::Last) => same_as_last(s),
+        None if s.goal.is_none() && s.chosen().next().is_some() => {
+            l.t("Escolhida por você.", "Picked by you.").to_owned()
+        }
+        None => String::new(),
+    };
+    row()
+        .key("presets")
+        .w_full()
+        .min_h(36.0)
+        .gap(12.0)
+        .center_y()
+        .child(
+            text(title)
+                .font(theme::small())
+                .color(k.c.text_muted)
+                .a11y_hidden(),
+        )
+        .child(pick.build(k).key("preset"))
+        .child(
+            text(said)
+                .role("status")
+                .font(theme::num(theme::small()))
+                .color(k.c.text_muted)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .children(s.can_undo_choice().then(|| {
+            Button::new(l.t("Desfazer", "Undo"))
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                    s.undo_choice();
+                    tx.focus("preset-0", tx.focus_visible());
+                })
+                .build(k)
+                .label(l.t(
+                    "Desfazer a troca da seleção",
+                    "Undo the change of selection",
+                ))
+                .key("undo-preset")
+        }))
+}
+
+/// Quantos itens da última limpeza voltaram marcados, e por que os outros não.
+fn same_as_last(s: &State) -> String {
+    let l = s.lang;
+    let pt = l == crate::lang::Lang::Pt;
+    let Some((day, ids)) = s.memory.last() else {
+        return String::new();
+    };
+    let (day, r) = (l.day(day, &s.memory.today), s.returned());
+    let head = if pt {
+        format!("Da limpeza de {day}, {} de {} marcados.", r.on, ids.len())
+    } else {
+        format!(
+            "From the {day} cleanup, {} of {} selected.",
+            r.on,
+            ids.len()
+        )
+    };
+    let part = |n: usize, one: &'static str, many: &'static str| {
+        (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { many }))
+    };
+    let parts = [
+        part(
+            r.by_hand,
+            l.t(
+                "perde dados ou depende da sua decisão",
+                "loses data or needs your decision",
+            ),
+            l.t(
+                "perdem dados ou dependem da sua decisão",
+                "lose data or need your decision",
+            ),
+        ),
+        part(
+            r.barred,
+            l.t("está bloqueado ou oculto", "is blocked or hidden"),
+            l.t("estão bloqueados ou ocultos", "are blocked or hidden"),
+        ),
+        part(
+            r.gone,
+            l.t("não apareceu desta vez", "did not show up this time"),
+            l.t("não apareceram desta vez", "did not show up this time"),
+        ),
+    ];
+    let left: Vec<String> = parts.into_iter().flatten().collect();
+    if left.is_empty() {
+        head
+    } else {
+        format!("{head} {}.", left.join(", "))
+    }
 }
 
 /// Como está a meta agora, com o que está marcado neste momento.
@@ -613,7 +758,24 @@ fn size(s: &State, k: &Kit, it: &Item) -> El {
     };
     match it.size {
         Size::Measuring => cell.child(Skeleton::new().size(56.0, 12.0).build(k)),
-        Size::Exact(b) => cell.child(num(l.size(b))),
+        Size::Exact(b) => {
+            let grew = s.memory.change(it).filter(|c| c.grew && !s.compact);
+            cell.child(
+                col()
+                    .child(row().w_full().justify_end().child(num(l.size(b))))
+                    .children(
+                        grew.map(|c| {
+                            text(format!("+{}", l.size(c.by)))
+                                .key("grew")
+                                .font(theme::num(theme::small()))
+                                .color(k.c.text_muted)
+                                .label(change(s, &c))
+                                .help(change(s, &c))
+                        })
+                        .map(|t| row().w_full().justify_end().child(t)),
+                    ),
+            )
+        }
         Size::UpTo(b) => cell
             .gap(5.0)
             .child(
@@ -628,6 +790,18 @@ fn size(s: &State, k: &Kit, it: &Item) -> El {
                 .color(k.c.text_muted),
         ),
     }
+}
+
+/// "Cresceu 2,3 GB desde 12 dez."
+pub fn change(s: &State, c: &Change) -> String {
+    let l = s.lang;
+    let what = if c.grew {
+        l.t("Cresceu", "Grew")
+    } else {
+        l.t("Diminuiu", "Shrank by")
+    };
+    let since = l.day(c.since, &s.memory.today);
+    format!("{what} {} {} {since}.", l.size(c.by), l.t("desde", "since"))
 }
 
 /// O que exatamente vai acontecer com este item.
@@ -651,6 +825,7 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
     col().w_full().pl(42.0).pr(48.0).pb(14.0).gap(6.0)
         .children(it.blocked.as_ref().filter(|_| s.compact).map(|b| line(l.text(b).to_owned())))
         .children((s.compact || it.blocked.is_some()).then(|| line(l.text(&it.consequence).to_owned())))
+        .children(s.memory.change(it).map(|c| line(change(s, &c))))
         .children(it.note.as_ref().map(|n| line(l.text(n).to_owned())))
         .children(if let Action::Guide(g) = &it.action { Some(line(l.text(g).to_owned())) } else { None })
         .children((it.logical > it.size.bytes() && it.size != Size::Measuring && it.size != Size::Unknown).then(|| line(if l == crate::lang::Lang::Pt {

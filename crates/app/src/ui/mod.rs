@@ -2,6 +2,7 @@
 mod clean;
 pub mod explore;
 mod flow;
+mod history;
 mod settings;
 
 use crate::icons;
@@ -12,7 +13,7 @@ use rune::tok::motion;
 use rune::{
     ColorScheme, Cx, El, Icon, TextStyle, Transition, Tx, col, el, icon, row, spacer, text,
 };
-use rune_kit::{Badge, BadgeVariant, Kit, RollingText, TooltipAppearance, TooltipStyle};
+use rune_kit::{Badge, BadgeVariant, Kit, RollingText, TooltipAppearance, TooltipStyle, glyphs};
 use std::collections::BTreeSet;
 
 /// Menor janela em que as telas cabem.
@@ -49,6 +50,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             Flow::Done(r) => flow::done(s, r, k),
         },
         Screen::Explore => explore::view(s, k),
+        Screen::History => history::view(s, k),
         Screen::Settings => settings::view(s, k),
     };
     let ins = cx.chrome_insets();
@@ -122,6 +124,13 @@ fn sidebar(s: &State, k: &Kit) -> El {
                     Screen::Explore,
                     &icons::PIE,
                     s.lang.t("Explorar", "Explore"),
+                ))
+                .child(nav(
+                    s,
+                    k,
+                    Screen::History,
+                    &glyphs::CLOCK,
+                    s.lang.t("Histórico", "History"),
                 )),
         )
         .child(spacer())

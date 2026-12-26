@@ -4,6 +4,7 @@ use faxina_core::{Group, Item, Risk, Size};
 use rune::TextEdit;
 use rune_kit::search::Fold;
 use std::cmp::{Ordering, Reverse};
+use std::collections::{BTreeSet, HashMap};
 
 /// Ordem das linhas dentro de cada grupo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +39,36 @@ pub struct Goal {
 pub struct Missing {
     pub bytes: u64,
     pub more: bool,
+}
+
+/// Uma escolha pronta, que troca a seleção inteira.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Preset {
+    /// O que já vem marcado: caches que se refazem sozinhos, sem nada para fechar antes.
+    Quick,
+    /// Os itens da última limpeza confirmada.
+    Last,
+}
+impl Preset {
+    pub const ALL: [Preset; 2] = [Preset::Quick, Preset::Last];
+}
+
+/// A escolha de antes de uma escolha pronta, para "Desfazer".
+pub struct Before {
+    checked: BTreeSet<String>,
+    touched: BTreeSet<String>,
+    refused: BTreeSet<String>,
+}
+
+/// O que aconteceu com os itens da última limpeza na lista de agora.
+#[derive(PartialEq, Eq, Debug, Default)]
+pub struct Returned {
+    pub on: usize,
+    /// Só entram marcados um a um.
+    pub by_hand: usize,
+    /// Bloqueados ou de um grupo oculto.
+    pub barred: usize,
+    pub gone: usize,
 }
 
 pub const GOALS: [u64; 3] = [10 << 30, 20 << 30, 30 << 30];
@@ -151,6 +182,7 @@ impl State {
             return;
         }
         self.drop_goal();
+        self.before = None;
         // Com a busca ligada, o que a meta marcasse poderia não aparecer.
         self.search = TextEdit::default();
         let mut sum = self.on_the_way();
@@ -182,6 +214,7 @@ impl State {
     /// A pessoa mexeu nesta linha: daqui em diante a escolha é dela, não da meta.
     pub(super) fn own(&mut self, id: &str, on: bool) {
         self.hands_on = true;
+        self.before = None;
         self.touched.insert(id.to_owned());
         if on {
             self.refused.remove(id);
@@ -191,6 +224,83 @@ impl State {
         if let Some(g) = &mut self.goal {
             g.added.retain(|x| x != id);
         }
+    }
+
+    // ---- escolhas prontas ----
+
+    /// O que uma escolha pronta marca agora. Passa pela mesma trava de "marcar tudo": o que perde dados, o que só
+    /// entra à mão e o que está oculto ou bloqueado nunca volta marcado sozinho.
+    fn preset(&self, p: Preset) -> BTreeSet<String> {
+        let last: BTreeSet<&String> = self.last_ids().iter().collect();
+        self.visible()
+            .filter(|i| Self::in_bulk(i))
+            .filter(|i| match p {
+                Preset::Quick => i.preselect,
+                Preset::Last => last.contains(&i.id),
+            })
+            .map(|i| i.id.clone())
+            .collect()
+    }
+    fn last_ids(&self) -> &[String] {
+        self.memory.last().map_or(&[], |(_, ids)| ids)
+    }
+    pub fn can_choose(&self, p: Preset) -> bool {
+        self.analyzing.is_none() && matches!(self.flow, Flow::Pick) && !self.preset(p).is_empty()
+    }
+    /// A escolha pronta que descreve o que está marcado agora. Se as duas dão no mesmo, vale a que a pessoa pediu.
+    pub fn chosen_preset(&self) -> Option<Preset> {
+        if self.goal.is_some() {
+            return None;
+        }
+        let now: BTreeSet<String> = self.chosen().map(|i| i.id.clone()).collect();
+        let same = |p: &Preset| !now.is_empty() && self.preset(*p) == now;
+        self.asked_for
+            .into_iter()
+            .chain(Preset::ALL)
+            .find(|p| same(p))
+    }
+    /// Troca a seleção inteira, inclusive o que a pessoa marcou à mão: por isso há "Desfazer".
+    pub fn choose(&mut self, p: Preset) {
+        if !self.can_choose(p) || self.chosen_preset() == Some(p) {
+            return;
+        }
+        self.drop_goal();
+        self.search = TextEdit::default();
+        let before = Before {
+            checked: std::mem::take(&mut self.checked),
+            touched: self.touched.clone(),
+            refused: self.refused.clone(),
+        };
+        self.checked = self.preset(p);
+        self.refused.retain(|id| !self.checked.contains(id));
+        // Daqui em diante a escolha é da pessoa: refazer a lista por causa de um ajuste não a muda.
+        self.touched.extend(self.items.iter().map(|i| i.id.clone()));
+        self.hands_on = true;
+        self.before = Some(before);
+        self.asked_for = Some(p);
+    }
+    pub fn undo_choice(&mut self) {
+        let Some(b) = self.before.take() else { return };
+        self.drop_goal();
+        (self.checked, self.touched, self.refused) = (b.checked, b.touched, b.refused);
+        self.asked_for = None;
+    }
+    pub fn can_undo_choice(&self) -> bool {
+        self.before.is_some() && matches!(self.flow, Flow::Pick)
+    }
+    /// Por que a última limpeza não voltou inteira.
+    pub fn returned(&self) -> Returned {
+        let here: HashMap<&String, &Item> = self.items.iter().map(|i| (&i.id, i)).collect();
+        let mut r = Returned::default();
+        for id in self.last_ids() {
+            match here.get(id) {
+                None => r.gone += 1,
+                Some(i) if self.hidden.contains(&i.group) || !Self::selectable(i) => r.barred += 1,
+                Some(i) if !Self::in_bulk(i) => r.by_hand += 1,
+                Some(_) => r.on += 1,
+            }
+        }
+        r
     }
 
     // ---- pastas protegidas ----

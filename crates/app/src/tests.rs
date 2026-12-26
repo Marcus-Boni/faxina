@@ -901,3 +901,107 @@ fn a_protected_list_that_was_not_saved_says_so() {
     rt.state.prefs = Prefs::at(concat!(env!("CARGO_MANIFEST_DIR"), r"\Cargo.toml\p.json"));
     assert!(warned(&mut rt) && rt.state.protected.len() == 1);
 }
+
+#[test]
+fn a_preset_never_picks_what_needs_a_decision() {
+    use crate::state::Preset;
+    use faxina_core::Group;
+    let mut s = state();
+    scenes::results(&mut s);
+    assert!(!s.can_choose(Preset::Last));
+    s.items.iter_mut().find(|i| i.id == "npm").unwrap().by_hand = true;
+    s.show_group(Group::Editors, false);
+    let mut ids: Vec<String> = s.items.iter().map(|i| i.id.clone()).collect();
+    ids.push("sumiu".into());
+    s.memory.confirmed(ids);
+    s.choose(Preset::Last);
+    // Fora: lixeira e claude perdem dados, npm só à mão, docker bloqueado, avd é um guia, biome está oculto.
+    assert_eq!(
+        s.checked.iter().collect::<Vec<_>>(),
+        ["edge", "p1", "p2", "pnpm", "temp", "uv"]
+    );
+    let r = s.returned();
+    assert_eq!((r.on, r.by_hand, r.barred, r.gone), (6, 3, 3, 1));
+    s.choose(Preset::Quick);
+    assert_eq!(s.checked.iter().collect::<Vec<_>>(), ["pnpm", "temp", "uv"]);
+}
+
+#[test]
+fn a_preset_replaces_the_choice_and_undo_brings_it_back() {
+    use crate::state::Preset;
+    let mut s = state();
+    scenes::results(&mut s);
+    // Ao abrir, o que vem marcado é a escolha rápida.
+    assert_eq!(s.chosen_preset(), Some(Preset::Quick));
+    s.memory.confirmed(vec!["npm".into(), "p1".into()]);
+    s.toggle("claude");
+    s.toggle("npm");
+    assert_eq!(s.chosen_preset(), None);
+    let mine = s.checked.clone();
+    s.search = rune::TextEdit::new("npm");
+    s.choose(Preset::Last);
+    assert!(s.checked.iter().eq(["npm", "p1"]) && s.search.text.is_empty());
+    assert_eq!(s.chosen_preset(), Some(Preset::Last));
+    s.undo_choice();
+    assert!(s.checked == mine && !s.can_undo_choice());
+    // Desmarcado pela pessoa antes da troca continua recusado: a meta não o marca.
+    s.aim(30 * GB);
+    assert!(!s.checked.contains("npm") && s.chosen_preset().is_none());
+
+    // Trocar com uma meta ligada também tira o que a meta marcou, e mexer numa linha encerra o "Desfazer".
+    s.choose(Preset::Quick);
+    assert!(s.goal.is_none() && !s.checked.contains("claude") && !s.checked.contains("p1"));
+    assert!(s.can_undo_choice());
+    s.toggle("p2");
+    assert!(!s.can_undo_choice());
+    // Com a lista ainda sendo medida não há o que trocar.
+    s.analyzing = Some(Default::default());
+    s.choose(Preset::Last);
+    assert!(s.checked.contains("p2"));
+}
+
+/// Mudar um ajuste refaz a lista; o que a escolha pronta deixou de fora não volta marcado.
+#[test]
+fn a_preset_survives_the_list_being_redone() {
+    use crate::state::Preset;
+    let mut rt = show(scenes::results, (1080.0, 740.0), true);
+    let items = rt.state.items.clone();
+    rt.state.memory.confirmed(vec!["npm".into(), "p1".into()]);
+    rt.state.choose(Preset::Last);
+    rt.update(|s, tx| s.set_protected(vec![r"C:\meu".into()], tx));
+    let s = &mut rt.state;
+    s.forget(true);
+    for i in items {
+        s.on_analyze(AnalyzeEvent::Item(Box::new(i)));
+    }
+    s.on_analyzed(true);
+    assert!(s.checked.iter().eq(["npm", "p1"]));
+}
+
+#[test]
+fn a_cleanup_is_remembered_when_confirmed_and_when_it_ends() {
+    let mut rt = show(scenes::review, (1080.0, 740.0), true);
+    // Olhar a simulação não é escolher.
+    assert!(rt.state.approved().is_none() && rt.state.memory.last().is_none());
+    rt.state.confirm = true;
+    let plan = rt.state.approved().unwrap();
+    let ids: Vec<_> = plan.steps.iter().map(|p| p.item.id.clone()).collect();
+    assert_eq!(rt.state.memory.last().unwrap().1, ids);
+
+    // Tentar de novo o que faltou não troca a escolha pelo pedaço que falhou.
+    let mut s = state();
+    scenes::review(&mut s);
+    s.memory.confirmed(vec!["a".into(), "b".into()]);
+    (s.again, s.confirm) = (true, true);
+    assert!(s.approved().is_some());
+    assert_eq!(s.memory.last().unwrap().1, ["a", "b"]);
+
+    let mut rt = show(scenes::done, (1080.0, 740.0), true);
+    let Flow::Done(r) = std::mem::replace(&mut rt.state.flow, Flow::Pick) else {
+        panic!()
+    };
+    let freed: u64 = r.steps.iter().map(|x| x.freed).sum();
+    assert!(freed > 0 && rt.state.memory.months().is_empty());
+    rt.update(|s, tx| s.finish(r, tx));
+    assert_eq!(rt.state.memory.months()[0].1, freed);
+}

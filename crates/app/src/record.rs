@@ -18,6 +18,11 @@ pub struct Record {
     lang: Lang,
 }
 
+/// O dia no fuso da pessoa, como "2026-12-26".
+pub fn today() -> String {
+    now().0
+}
+
 /// (data, hora) no fuso da pessoa.
 fn now() -> (String, String) {
     let mut t = Default::default();

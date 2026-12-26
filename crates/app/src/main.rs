@@ -2,6 +2,7 @@
 //! Faxina: devolve o espaço que as ferramentas de desenvolvimento ocupam no disco.
 mod icons;
 mod lang;
+mod memory;
 mod record;
 mod scenes;
 mod state;

@@ -1,9 +1,11 @@
 //! Estado do app e tudo que roda fora da thread da tela.
 mod pick;
-pub use pick::{GOALS, Goal, Order};
+use pick::Before;
+pub use pick::{GOALS, Goal, Order, Preset};
 
 use crate::lang::Lang;
-use crate::record::Record;
+use crate::memory::Memory;
+use crate::record::{self, Record};
 use faxina_core::disk::{
     tree::{self, Tree},
     walk::Stats,
@@ -27,6 +29,7 @@ use std::time::{Duration, Instant};
 pub enum Screen {
     Clean,
     Explore,
+    History,
     Settings,
 }
 
@@ -96,6 +99,7 @@ pub struct State {
     pub lang: Lang,
     pub scheme: ColorScheme,
     pub prefs: Prefs,
+    pub memory: Memory,
     pub placement: Option<WindowPlacement>,
     pub handle: Option<AppHandle<State>>,
     pub screen: Screen,
@@ -117,6 +121,9 @@ pub struct State {
     pub hidden: BTreeSet<Group>,
     pub compact: bool,
     pub goal: Option<Goal>,
+    /// A escolha que uma escolha pronta trocou.
+    before: Option<Before>,
+    asked_for: Option<Preset>,
     /// O painel "Exibir" está aberto.
     pub options: bool,
     pub analyzing: Option<Cancel>,
@@ -133,6 +140,8 @@ pub struct State {
     pub close_when_done: bool,
     /// O que a última limpeza ia fazer, para saber o que faltou.
     pub asked: Vec<Item>,
+    /// A simulação aberta tenta de novo o que faltou da última limpeza; não é uma escolha nova.
+    pub again: bool,
     /// A lista tem só o que está sendo tentado de novo.
     pub partial: bool,
     /// Um ajuste mudou ou uma análise falhou: a lista ficou velha.
@@ -192,6 +201,7 @@ impl State {
             kits: [crate::theme::kit(false), crate::theme::kit(true)],
             lang,
             scheme,
+            memory: Memory::open(&prefs, record::today()),
             prefs,
             placement: None,
             handle: None,
@@ -209,6 +219,8 @@ impl State {
             hidden,
             compact,
             goal: None,
+            before: None,
+            asked_for: None,
             options: false,
             analyzing: None,
             progress: (0, 0),
@@ -220,6 +232,7 @@ impl State {
             working: Cancel::default(),
             close_when_done: false,
             asked: vec![],
+            again: false,
             partial: false,
             stale: false,
             previewed: None,
@@ -375,9 +388,14 @@ impl State {
                         }
                     });
                 });
+                let complete = everything && !cancel.load(Relaxed);
                 h.update(move |s, tx| {
                     if s.generation == generation {
                         s.on_analyzed(true);
+                        if complete {
+                            s.memory.today = record::today();
+                            s.memory.saw(&s.items);
+                        }
                         tx.announce(
                             s.lang.t("Análise pronta", "Analysis done"),
                             LiveRegion::Polite,
@@ -400,8 +418,10 @@ impl State {
     pub fn forget(&mut self, everything: bool) {
         self.open = None;
         self.goal = None;
+        self.before = None;
         self.hands_on = false;
         if everything {
+            self.again = false;
             self.partial = true;
             self.items.clear();
             if std::mem::take(&mut self.keep) {
@@ -588,6 +608,7 @@ impl State {
         self.checked = items.iter().map(|i| i.id.clone()).collect();
         self.items = items.clone();
         self.partial = true;
+        self.again = true;
         self.left_out = 0;
         self.preview(items);
     }
@@ -598,7 +619,14 @@ impl State {
             return None;
         }
         match std::mem::replace(&mut self.flow, Flow::Pick) {
-            Flow::Review(plan) => Some(plan),
+            Flow::Review(plan) => {
+                if !self.again {
+                    let ids = plan.steps.iter().map(|p| p.item.id.clone());
+                    self.memory.today = record::today();
+                    self.memory.confirmed(ids.collect());
+                }
+                Some(plan)
+            }
             other => {
                 self.flow = other;
                 None
@@ -690,6 +718,8 @@ impl State {
         } else {
             self.lang.t("Limpeza concluída.", "Cleanup finished.")
         };
+        self.memory.today = record::today();
+        self.memory.cleaned(&self.asked, &report);
         let rest = self.shortfall(&report).unwrap_or_default();
         tx.announce(format!("{title} {rest}"), LiveRegion::Polite);
         self.flow = Flow::Done(report);

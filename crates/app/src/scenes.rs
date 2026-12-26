@@ -1,6 +1,7 @@
 //! Dados de mentira para ver as telas sem tocar no disco (`--scene`) e para os testes.
 use crate::lang::Lang;
-use crate::state::{Flow, Run, RunStep, Screen, State};
+use crate::memory::Trouble;
+use crate::state::{Flow, Preset, Run, RunStep, Screen, State};
 use faxina_core::disk::tree::{BigFile, Folder, Mode, Tree};
 use faxina_core::{
     Action, Cancel, DiskChange, Group, Item, Plan, PlanLine, PlanStep, Report, Risk, Size, Skipped,
@@ -61,6 +62,44 @@ pub const ALL: &[Scene] = &[
         for g in Group::ALL {
             s.show_group(g, false);
         }
+    }),
+    ("cresceu", |s| {
+        remembered(s);
+        s.items
+            .retain(|i| i.group == Group::Editors || i.group == Group::Ai);
+        s.open = Some("biome".into());
+    }),
+    ("cresceu-compacta", |s| {
+        remembered(s);
+        s.compact = true;
+        s.open = Some("biome".into());
+    }),
+    ("igual-a-ultima", same_as_last),
+    ("igual-a-ultima-en", |s| {
+        same_as_last(s);
+        s.lang = Lang::En;
+    }),
+    ("escolhida", |s| {
+        remembered(s);
+        s.toggle("p1");
+    }),
+    ("historico", history),
+    ("historico-en", |s| {
+        history(s);
+        s.lang = Lang::En;
+    }),
+    ("historico-vazio", |s| {
+        results(s);
+        s.screen = Screen::History;
+    }),
+    ("historico-ilegivel", |s| {
+        results(s);
+        s.screen = Screen::History;
+        s.memory.trouble = Some(Trouble::Unread);
+    }),
+    ("contraste-historico", |s| {
+        history(s);
+        s.forced = Some(night_sky());
     }),
     ("simulacao", review),
     ("simulacao-longa", long_review),
@@ -385,6 +424,58 @@ pub fn results(s: &mut State) {
         s.on_analyze(faxina_core::AnalyzeEvent::Item(Box::new(i)));
     }
     s.on_analyzed(true);
+}
+/// Três meses de uso: análises e limpezas em dias diferentes.
+pub fn remembered(s: &mut State) {
+    results(s);
+    let now = s.items.clone();
+    for (day, part) in [
+        ("2026-10-09", 0.6),
+        ("2026-11-14", 0.8),
+        ("2026-12-12", 0.5),
+    ] {
+        s.memory.today = day.into();
+        s.memory.confirmed(
+            ["temp", "uv", "npm", "edge", "biome", "claude", "velho"]
+                .map(String::from)
+                .into(),
+        );
+        let steps = now
+            .iter()
+            .filter(|i| ["temp", "uv", "npm", "edge"].contains(&&*i.id));
+        let steps = steps.map(|i| StepResult {
+            id: i.id.clone(),
+            name: i.name.clone(),
+            freed: (i.size.bytes() as f64 * part) as u64,
+            ..Default::default()
+        });
+        let report = Report {
+            steps: steps.collect(),
+            ..Default::default()
+        };
+        s.memory.cleaned(&now, &report);
+    }
+    let mut then = now.clone();
+    for i in &mut then {
+        if let Size::Exact(b) = &mut i.size {
+            *b = match &*i.id {
+                "biome" => *b - gb(2.3),
+                "claude" => *b + gb(0.4),
+                _ => *b,
+            };
+        }
+    }
+    s.memory.today = "2026-12-14".into();
+    s.memory.saw(&then);
+    s.memory.today = "2026-12-26".into();
+}
+fn same_as_last(s: &mut State) {
+    remembered(s);
+    s.choose(Preset::Last);
+}
+pub fn history(s: &mut State) {
+    remembered(s);
+    s.screen = Screen::History;
 }
 fn measuring(s: &mut State) {
     results(s);
