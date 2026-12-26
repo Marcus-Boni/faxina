@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
 ### Added
 
 - Settings has a button that opens the page with all versions in your browser. Faxina itself still does not go online.
@@ -78,7 +80,8 @@ First release.
 - The program is not code-signed, so SmartScreen may warn on first run.
 - Compacting the Docker virtual disk is explained step by step, not automated.
 
-[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Marcus-Boni/faxina/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Marcus-Boni/faxina/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Marcus-Boni/faxina/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Marcus-Boni/faxina/releases/tag/v0.1.0
