@@ -86,9 +86,9 @@ pub(crate) fn run(
             break;
         }
         emit(CleanEvent::Started { index });
-        let result = step(env, cfg, &s.item, cancel, &|bytes| {
-            emit(CleanEvent::Freed { index, bytes })
-        });
+        let freed = |bytes| emit(CleanEvent::Freed { index, bytes });
+        let checking = || emit(CleanEvent::Checking);
+        let result = step(env, cfg, &s.item, cancel, &freed, &checking);
         emit(CleanEvent::Finished {
             index,
             result: Box::new(result.clone()),
@@ -103,7 +103,14 @@ pub(crate) fn run(
     report
 }
 
-fn step(env: &Env, cfg: &Config, item: &Item, cancel: &Cancel, freed: &dyn Fn(u64)) -> StepResult {
+fn step(
+    env: &Env,
+    cfg: &Config,
+    item: &Item,
+    cancel: &Cancel,
+    freed: &dyn Fn(u64),
+    checking: &dyn Fn(),
+) -> StepResult {
     let mut r = StepResult {
         id: item.id.clone(),
         name: item.name.clone(),
@@ -186,6 +193,7 @@ fn step(env: &Env, cfg: &Config, item: &Item, cancel: &Cancel, freed: &dyn Fn(u6
                 }
                 Err(e) => r.error = Some(e.text()),
             }
+            checking();
             r.freed = before.saturating_sub(used(&AtomicBool::new(false)));
         }
         &Action::RecycleBin { drive }

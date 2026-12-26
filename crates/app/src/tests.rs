@@ -226,3 +226,27 @@ fn progress_adds_up_once_per_step() {
     let Flow::Cleaning(r) = &s.flow else { panic!() };
     assert_eq!((r.freed, r.current_freed), (before + 700, 0));
 }
+
+/// Trocar "projeto parado" não pode desfazer o que a pessoa já marcou no resto da lista.
+#[test]
+fn changing_project_settings_keeps_the_other_choices() {
+    let mut s = state();
+    scenes::results(&mut s);
+    let of = |s: &State, projects: bool| {
+        let ids = s
+            .items
+            .iter()
+            .filter(|i| (i.group == faxina_core::Group::Projects) == projects);
+        ids.map(|i| i.id.clone()).collect::<Vec<_>>()
+    };
+    let (project, other) = (of(&s, true).remove(0), of(&s, false));
+    if !s.checked.contains(&project) {
+        s.toggle(&project);
+    }
+    let before: Vec<bool> = other.iter().map(|id| s.checked.contains(id)).collect();
+    s.forget(false);
+    assert!(of(&s, true).is_empty() && of(&s, false) == other);
+    assert!(!s.checked.contains(&project));
+    let after: Vec<bool> = other.iter().map(|id| s.checked.contains(id)).collect();
+    assert!(after == before && before.contains(&true));
+}

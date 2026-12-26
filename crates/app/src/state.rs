@@ -47,6 +47,8 @@ pub struct Run {
     pub freed: u64,
     pub current_freed: u64,
     pub stopping: bool,
+    /// O comando acabou e o passo está medindo o que saiu.
+    pub checking: bool,
 }
 impl Run {
     /// (já liberado, ainda por liberar) em um disco.
@@ -234,6 +236,10 @@ impl State {
     // ---- análise ----
 
     pub fn analyze(&mut self, tx: &mut Tx) {
+        self.look(true, tx);
+    }
+    /// `everything: false` refaz só os projetos e mantém as outras linhas, com o que foi marcado nelas.
+    fn look(&mut self, everything: bool, tx: &mut Tx) {
         let Some(h) = self.handle.clone() else { return };
         if !matches!(self.flow, Flow::Pick | Flow::Done(_)) {
             return;
@@ -242,10 +248,7 @@ impl State {
             c.store(true, Relaxed);
         }
         self.flow = Flow::Pick;
-        self.items.clear();
-        self.checked.clear();
-        self.touched.clear();
-        self.open = None;
+        self.forget(everything);
         self.progress = (0, 0);
         self.volumes = faxina_core::volumes();
         self.generation += 1;
@@ -265,7 +268,12 @@ impl State {
                     h.update(move |s, _| s.detected = found);
                 }
                 let sender = Mutex::new(h.clone());
-                faxina_core::analyze(&cfg, &cancel, &|e| {
+                let analyze = if everything {
+                    faxina_core::analyze
+                } else {
+                    faxina_core::analyze_projects
+                };
+                analyze(&cfg, &cancel, &|e| {
                     sender.lock().unwrap().update(move |s, tx| {
                         if s.generation == generation {
                             s.on_analyze(e);
@@ -286,6 +294,20 @@ impl State {
         if spawned.is_err() {
             self.analyzing = None;
         }
+    }
+
+    pub fn forget(&mut self, everything: bool) {
+        self.open = None;
+        if everything {
+            self.items.clear();
+            self.checked.clear();
+            self.touched.clear();
+            return;
+        }
+        self.items.retain(|i| i.group != Group::Projects);
+        let left: std::collections::HashSet<&String> = self.items.iter().map(|i| &i.id).collect();
+        self.checked.retain(|id| left.contains(id));
+        self.touched.retain(|id| left.contains(id));
     }
 
     pub fn on_analyze(&mut self, e: AnalyzeEvent) {
@@ -411,6 +433,7 @@ impl State {
             freed: 0,
             current_freed: 0,
             stopping: false,
+            checking: false,
         });
         let (cfg, cancel) = (self.config(), self.working.clone());
         let back = h.clone();
@@ -458,10 +481,13 @@ impl State {
             CleanEvent::Started { index } => {
                 r.current = index;
                 r.current_freed = 0;
+                r.checking = false;
             }
             CleanEvent::Freed { bytes, .. } => r.current_freed = bytes,
+            CleanEvent::Checking => r.checking = true,
             CleanEvent::Finished { index, result } => {
                 r.current_freed = 0;
+                r.checking = false;
                 r.freed += result.freed;
                 if let Some(slot) = r.results.get_mut(index) {
                     *slot = Some(*result);
@@ -586,7 +612,8 @@ impl State {
     /// Refaz a lista com o ajuste novo, sem derrubar uma simulação, limpeza ou relatório na tela.
     fn refresh(&mut self, tx: &mut Tx) {
         if matches!(self.flow, Flow::Pick) {
-            self.analyze(tx);
+            // No meio de uma análise ainda falta medir o resto.
+            self.look(self.analyzing.is_some(), tx);
         }
     }
     pub fn set_roots(&mut self, roots: Vec<PathBuf>, tx: &mut Tx) {

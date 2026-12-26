@@ -340,7 +340,19 @@ fn official_command_runs_as_shown_or_not_at_all() {
     };
     args.push("--all".into());
     assert!(lab.clean(forged).steps[0].error.is_some() && cache.exists());
-    let r = lab.clean(plan).steps.remove(0);
+    let told = Mutex::new(vec![]);
+    let r = clean::run(&lab.env, &lab.cfg, plan, &Cancel::default(), &|e| {
+        told.lock().unwrap().push(match e {
+            CleanEvent::Started { .. } => "started",
+            CleanEvent::Freed { .. } => "freed",
+            CleanEvent::Checking => "checking",
+            CleanEvent::Finished { .. } => "finished",
+        });
+    })
+    .steps
+    .remove(0);
+    let told = told.into_inner().unwrap();
+    assert_eq!(told, ["started", "checking", "freed", "finished"]);
     assert!(
         r.error.is_none() && !cache.exists() && r.freed >= 100_000,
         "{r:?}"
@@ -373,7 +385,7 @@ fn analysis_shows_first_and_measures_later() {
     lab.put("local/pip/cache/big.bin", &"x".repeat(11_000_000));
     lab.put("local/Yarn/Cache/small.bin", "x");
     let seen = Mutex::new(vec![]);
-    engine::analyze_in(&lab.env, &lab.cfg, &Cancel::default(), &|e| {
+    engine::analyze_in(&lab.env, &lab.cfg, true, &Cancel::default(), &|e| {
         if let AnalyzeEvent::Item(i) = e {
             seen.lock().unwrap().push((i.id.clone(), i.size));
         }
@@ -572,4 +584,41 @@ fn playwright_browsers_need_proof_that_nobody_uses_them() {
             .to_string(),
     );
     assert!(offered());
+}
+
+/// `LocalLow` aceita escrita de programas isolados: um atalho ali não pode levar a limpeza para outro lugar.
+#[test]
+fn a_shortcut_in_local_low_leads_nowhere() {
+    let lab = Lab::new();
+    let work = lab.put("work/DXCache/novel.txt", "x");
+    let shaders = |lab: &Lab| names(&lab.plan("gpu-shaders", Group::System));
+    fs::create_dir_all(lab.at("LocalLow")).unwrap();
+    junction(&lab.at("LocalLow/NVIDIA"), &lab.at("work"));
+    assert!(shaders(&lab).is_empty() && work.exists());
+    fs::remove_dir(lab.at("LocalLow/NVIDIA")).unwrap();
+    lab.put("LocalLow/NVIDIA/DXCache/a.nvph", "x");
+    assert_eq!(shaders(&lab), ["a.nvph"]);
+}
+
+#[test]
+fn projects_alone_can_be_looked_at_again() {
+    let lab = Lab::new();
+    lab.put("local/pip/cache/big.bin", &"x".repeat(11_000_000));
+    lab.stale_project("code/app");
+    let big = "x".repeat(11_000_000);
+    lab.put("code/app/node_modules/lib/big.js", &big);
+    age(&lab.at("code/app"), 100);
+    let seen = |everything: bool| {
+        let seen = Mutex::new(vec![]);
+        engine::analyze_in(&lab.env, &lab.cfg, everything, &Cancel::default(), &|e| {
+            if let AnalyzeEvent::Item(i) = e {
+                seen.lock().unwrap().push(i.group);
+            }
+        });
+        seen.into_inner().unwrap()
+    };
+    let all = seen(true);
+    assert!(all.contains(&Group::Packages) && all.contains(&Group::Projects));
+    let some = seen(false);
+    assert!(!some.is_empty() && some.iter().all(|g| *g == Group::Projects));
 }

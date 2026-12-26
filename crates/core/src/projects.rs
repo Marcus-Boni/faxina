@@ -98,10 +98,29 @@ fn visit(
     if depth > 10 || installed(dir) || cancel.load(Relaxed) {
         return;
     }
-    let (npm, cargo) = (
-        dir.join("package.json").is_file(),
-        dir.join("Cargo.toml").is_file(),
-    );
+    // Uma leitura só da pasta diz o que há nela; perguntar arquivo por arquivo leva o triplo do tempo.
+    let Ok(list) = fs::read_dir(dir) else {
+        return;
+    };
+    let (mut files, mut subs) = (vec![], vec![]);
+    for e in list.flatten() {
+        let Ok(t) = e.file_type() else {
+            continue;
+        };
+        if t.is_dir() {
+            subs.push(e.path());
+        } else if let Some(name) = e.file_name().to_str()
+            && MARKS
+                .iter()
+                .chain(&LOCKS)
+                .any(|m| name.eq_ignore_ascii_case(m))
+            && (t.is_file() || e.path().is_file())
+        {
+            files.push(name.to_ascii_lowercase());
+        }
+    }
+    let has = |name: &str| files.contains(&name.to_ascii_lowercase());
+    let (npm, cargo) = (has("package.json"), has("Cargo.toml"));
     let git = dir.join(".git");
     let kind = match fs::symlink_metadata(&git) {
         Ok(m) if m.is_dir() => Some(Kind::Git),
@@ -132,12 +151,12 @@ fn visit(
     {
         above.nested.push(dir.into());
     }
-    let locked = LOCKS.iter().any(|l| dir.join(l).is_file()) || locked && own.is_none();
+    let locked = LOCKS.iter().any(|l| has(l)) || locked && own.is_none();
     let mut unit = match &mut own {
         Some(own) => Some(own),
         None => unit,
     };
-    for sub in subdirs(dir) {
+    for sub in subs {
         let name = sub.file_name().and_then(OsStr::to_str).unwrap_or_default();
         if let Some(u) = &mut unit {
             match name {
@@ -381,6 +400,22 @@ fn last_touched(
     stale: Duration,
     cancel: &AtomicBool,
 ) -> Option<SystemTime> {
+    // Instalar ou compilar hoje é usar o projeto, mesmo sem mudar uma linha. É barato de ver e descarta a maioria, por
+    // isso vem antes do git.
+    let leftover = |p: &&PathBuf| {
+        let name = p.file_name().and_then(OsStr::to_str);
+        name.is_some_and(is_leftover)
+    };
+    let modules = unit.modules.iter().filter(|p| !leftover(p));
+    let targets = unit.targets.iter().filter(|p| !leftover(p));
+    let made = modules
+        .map(|p| built(p, 0))
+        .chain(targets.map(|p| built(p, 2)))
+        .chain(unit.signs.iter().map(|p| built(p, 1)))
+        .fold(None, Option::max);
+    if made.is_some_and(|t| age(t) < stale) {
+        return None;
+    }
     let mut newest = None;
     let idle = |dir: &Path, newest: &mut _| plain(dir, 0, stale, cancel, newest);
     if unit.kind == Kind::Plain {
@@ -409,18 +444,7 @@ fn last_touched(
             return None;
         }
     }
-    // Instalar ou compilar hoje é usar o projeto, mesmo sem mudar uma linha.
-    let leftover = |p: &&PathBuf| {
-        let name = p.file_name().and_then(OsStr::to_str);
-        name.is_some_and(is_leftover)
-    };
-    let modules = unit.modules.iter().filter(|p| !leftover(p));
-    let targets = unit.targets.iter().filter(|p| !leftover(p));
-    modules
-        .map(|p| built(p, 0))
-        .chain(targets.map(|p| built(p, 2)))
-        .chain(unit.signs.iter().map(|p| built(p, 1)))
-        .fold(newest, Option::max)
+    newest.max(made)
 }
 
 /// A data mais nova de uma pasta gerada e das subpastas dela.
@@ -451,7 +475,8 @@ fn any_reaches_out(dir: &Path, depth: u32, deep: bool, cancel: &AtomicBool) -> b
     let named = |d: &Path, n: &str| d.file_name().is_some_and(|x| x.eq_ignore_ascii_case(n));
     depth > 100
         || cancel.load(Relaxed)
-        || git_dir(dir).is_err()
+        // Quem chama já conferiu a primeira pasta.
+        || depth > 0 && git_dir(dir).is_err()
         || (deep || !named(dir, "node_modules"))
             && subdirs(dir)
                 .iter()
@@ -555,7 +580,7 @@ fn git_dir(root: &Path) -> Result<Option<PathBuf>, ()> {
             }
         }
     }
-    if has_link(&dir) || has_link(&common) {
+    if has_link(&common) || !dir.starts_with(&common) && has_link(&dir) {
         return Err(());
     }
     // Objetos emprestados de outro repositório, que pode emprestar de um terceiro.

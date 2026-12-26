@@ -158,6 +158,8 @@ pub enum CleanEvent {
         index: usize,
         bytes: u64,
     },
+    /// O comando terminou; falta medir quanto saiu, o que pode levar um minuto.
+    Checking,
     Finished {
         index: usize,
         result: Box<StepResult>,

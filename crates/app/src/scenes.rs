@@ -414,6 +414,7 @@ fn run(s: &mut State) {
         current: 3,
         current_freed: gb(1.2),
         stopping: false,
+        checking: false,
     });
 }
 fn done(s: &mut State) {

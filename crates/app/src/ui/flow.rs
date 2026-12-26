@@ -270,9 +270,17 @@ pub fn cleaning(s: &State, r: &Run, k: &Kit) -> El {
                     para(
                         k,
                         format!(
-                            "{} {}",
+                            "{} {}{}",
                             l.size(freed),
-                            l.t("liberados até agora", "freed so far")
+                            l.t("liberados até agora", "freed so far"),
+                            if r.checking {
+                                l.t(
+                                    ". Conferindo quanto o comando liberou…",
+                                    ". Checking how much the command freed…",
+                                )
+                            } else {
+                                ""
+                            }
                         ),
                     )
                     .font(theme::num(theme::body())),

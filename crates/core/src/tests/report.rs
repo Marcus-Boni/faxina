@@ -213,7 +213,7 @@ fn open_program_is_not_in_the_estimate() {
 fn simulation_reuses_what_the_analysis_measured() {
     let lab = Lab::new();
     lab.put("local/pip/cache/big.bin", &"x".repeat(11_000_000));
-    engine::analyze_in(&lab.env, &lab.cfg, &Cancel::default(), &|_| {});
+    engine::analyze_in(&lab.env, &lab.cfg, true, &Cancel::default(), &|_| {});
     lab.put("local/pip/cache/more.bin", &"x".repeat(1_000_000));
     let size = |lab: &Lab| lab.plan("pip", Group::Packages).estimate;
     assert!(size(&lab) < 11_500_000);

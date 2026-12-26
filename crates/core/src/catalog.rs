@@ -36,8 +36,13 @@ pub(crate) fn group(env: &Env, g: Group, cancel: &AtomicBool) -> Vec<Entry> {
     all
 }
 
-/// Grupos já procurados nesta rodada: simular dez itens do mesmo grupo não o procura dez vezes.
-pub(crate) type Memo = [OnceLock<Vec<Entry>>; 8];
+/// O que já foi procurado nesta rodada: simular dez itens do mesmo grupo não o procura dez vezes.
+#[derive(Default)]
+pub(crate) struct Memo {
+    groups: [OnceLock<Vec<Entry>>; 8],
+    temp: OnceLock<Vec<Entry>>,
+    pnpm: OnceLock<Vec<Entry>>,
+}
 
 /// Acha de novo, no disco e agora, o item que alguém diz querer limpar. O plano nunca é a fonte.
 pub(crate) fn lookup(
@@ -47,17 +52,13 @@ pub(crate) fn lookup(
     memo: &Memo,
     cancel: &AtomicBool,
 ) -> Option<Entry> {
-    let same = |e: &Entry| e.item.id == item.id;
+    let pick = |all: &Vec<Entry>| all.iter().find(|e| e.item.id == item.id).cloned();
     let mut e = match item.id.split(':').next()? {
-        "user-temp" | "temp-projects" => temp(env, cancel).into_iter().find(same),
+        "user-temp" | "temp-projects" => pick(memo.temp.get_or_init(|| temp(env, cancel))),
         "docker-prune" => docker::prune(env, cancel),
-        "pnpm" => packages::pnpm(env, cancel).into_iter().find(same),
+        "pnpm" => pick(memo.pnpm.get_or_init(|| packages::pnpm(env, cancel))),
         _ if item.group == Group::Projects => projects::lookup(env, cfg, &item.id, cancel),
-        _ => memo[item.group as usize]
-            .get_or_init(|| group(env, item.group, cancel))
-            .iter()
-            .find(|e| same(e))
-            .cloned(),
+        _ => pick(memo.groups[item.group as usize].get_or_init(|| group(env, item.group, cancel))),
     }?;
     if !Guard::new(env).admit(&mut e) {
         return None;

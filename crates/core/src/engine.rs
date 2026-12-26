@@ -63,7 +63,14 @@ pub fn volumes() -> Vec<Volume> {
 /// Procura e mede tudo que pode ser limpo. Só lê. Bloqueia; rode fora da thread da tela.
 pub fn analyze(cfg: &Config, cancel: &Cancel, emit: &(dyn Fn(AnalyzeEvent) + Sync)) {
     if let Some(env) = Env::real() {
-        analyze_in(&env, cfg, cancel, emit);
+        analyze_in(&env, cfg, true, cancel, emit);
+    }
+}
+
+/// Só os projetos: o resto não depende das pastas nem do tempo parado, e as medidas dele continuam valendo.
+pub fn analyze_projects(cfg: &Config, cancel: &Cancel, emit: &(dyn Fn(AnalyzeEvent) + Sync)) {
+    if let Some(env) = Env::real() {
+        analyze_in(&env, cfg, false, cancel, emit);
     }
 }
 
@@ -100,11 +107,14 @@ enum Job {
 pub(crate) fn analyze_in(
     env: &Env,
     cfg: &Config,
+    everything: bool,
     cancel: &Cancel,
     emit: &(dyn Fn(AnalyzeEvent) + Sync),
 ) {
     // Uma análise nova mede tudo de novo; a simulação que vier depois aproveita.
-    env.measured.lock().unwrap().clear();
+    if everything {
+        env.measured.lock().unwrap().clear();
+    }
     let guard = Guard::new(env);
     let (done, total) = (AtomicU32::new(0), AtomicU32::new(0));
     let (tx, rx) = channel::<Job>();
@@ -172,13 +182,18 @@ pub(crate) fn analyze_in(
             total.fetch_add(1, Relaxed);
             _ = tx.send(job);
         };
-        [Job::Temp, Job::Docker, Job::Pnpm]
-            .into_iter()
-            .for_each(send);
+        use Group::*;
+        let mut groups = vec![Packages, Editors, Browsers, System, Ai, Containers, Mobile];
+        if everything {
+            [Job::Temp, Job::Docker, Job::Pnpm]
+                .into_iter()
+                .for_each(send);
+        } else {
+            groups.clear();
+        }
         let ready = Mutex::new(vec![]);
         std::thread::scope(|s| {
-            use Group::*;
-            for g in [Packages, Editors, Browsers, System, Ai, Containers, Mobile] {
+            for g in groups {
                 let (ready, announce) = (&ready, &announce);
                 s.spawn(move || {
                     let mut entries = catalog::group(env, g, cancel);
@@ -187,7 +202,7 @@ pub(crate) fn analyze_in(
                 });
             }
         });
-        // Costuma ter um milhão de arquivos: medir antes atrasaria todo o resto.
+        // Costuma ter um milhão de arquivos: espera os outros caches, e os projetos usam os demais trabalhadores.
         let (slow, quick): (Vec<_>, Vec<_>) = ready
             .into_inner()
             .unwrap()
@@ -198,11 +213,11 @@ pub(crate) fn analyze_in(
                 .for_each(|e| send(Job::Measure(Box::new(e))))
         };
         queue(quick);
+        queue(slow);
         progress();
         for root in distinct(&cfg.project_roots) {
             projects::scan(&root, cancel, &mut |unit| send(Job::Project(unit)));
         }
-        queue(slow);
         // Fecha a fila: é assim que os trabalhadores sabem que acabou.
         drop(tx);
     });

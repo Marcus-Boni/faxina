@@ -18,7 +18,7 @@ mod roots;
 #[cfg(test)]
 mod tests;
 mod tools;
-pub use engine::{analyze, clean, simulate, volumes};
+pub use engine::{analyze, analyze_projects, clean, simulate, volumes};
 pub use faxina_disk as disk;
 pub use model::*;
 pub use roots::default_project_roots;

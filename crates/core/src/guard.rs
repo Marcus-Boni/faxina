@@ -31,6 +31,8 @@ pub(crate) fn is_cloud(name: &str) -> bool {
 pub(crate) struct Guard {
     always: Vec<PathBuf>,
     personal: Vec<PathBuf>,
+    /// `AppData\LocalLow`, como se escreve e como é de verdade.
+    low: (PathBuf, PathBuf),
 }
 
 impl Guard {
@@ -76,7 +78,9 @@ impl Guard {
             .dir("CLAUDE_CONFIG_DIR", home.join(".claude"))
             .join("projects");
         always.extend(subdirs(&claude).into_iter().map(|p| p.join("memory")));
+        let low = local.with_file_name("LocalLow");
         Self {
+            low: (low.clone(), low.canonicalize().unwrap_or_default()),
             always: finals(&always),
             personal: finals(&env.personal),
         }
@@ -86,10 +90,20 @@ impl Guard {
     fn limits(&self, e: &Entry, path: &Path) -> io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
         let root = match &e.project {
             Some(unit) => unit.canonicalize()?,
-            None => path
-                .parent()
-                .ok_or(io::ErrorKind::InvalidInput)?
-                .canonicalize()?,
+            None => {
+                let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+                let real = dir.canonicalize()?;
+                // Um programa isolado, sem acesso às pastas da pessoa, escreve em `LocalLow`: um atalho criado ali faria o
+                // Faxina apagar outra coisa por ele.
+                if let Ok(rel) = dir.strip_prefix(&self.low.0)
+                    && !real
+                        .as_os_str()
+                        .eq_ignore_ascii_case(self.low.1.join(rel).as_os_str())
+                {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                real
+            }
         };
         if root.iter().any(|n| is_cloud(&n.to_string_lossy())) {
             return Err(io::ErrorKind::PermissionDenied.into());
