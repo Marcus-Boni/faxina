@@ -282,8 +282,8 @@ fn goal(s: &State, k: &Kit, letter: char) -> Option<El> {
             let rest = if m.more {
                 ""
             } else {
-                l.t(" O resto só entra se você marcar: perde dados, pede para fechar um programa, tem tamanho incerto ou foi desmarcado por você.",
-                    " The rest is up to you: it loses data, needs an app closed, has an uncertain size or was deselected by you.")
+                l.t(" O resto só entra se você marcar, porque perde dados ou depende da sua decisão.",
+                    " The rest is up to you: it loses data or needs your decision.")
             };
             short + rest
         }

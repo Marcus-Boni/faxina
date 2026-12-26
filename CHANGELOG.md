@@ -7,7 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 ### Added
 
 - Protected folders, in Settings. Faxina never offers to clean what is inside them and never runs a command that would touch them. The list is checked in the analysis, in the preview and again at the moment of deletion. It does not cover the Recycle Bin or Docker.
-- Python environments (`.venv`, `venv`) of idle projects, under the same idle rules as `node_modules`. They never come selected. Only environments next to a lock file (uv, Poetry, Pipenv or PDM) are offered, and not if there is a repository or a folder of yours inside.
+- Python environments (`.venv`, `venv`) of idle projects, under the same idle rules as `node_modules`. Only you can select them: they are left out of "select all" and of the space goal. Only environments next to a lock file (uv, Poetry, Pipenv or PDM) are offered, and not if there is a repository inside, or a folder that Python tools do not create at the top, in `Scripts` or in `Lib`. Files you edited inside the environment are not detected.
 - Free up 10, 20 or 30 GB on the Windows drive: selects from the safest item to the one that takes more work to rebuild, and says how much is missing when it cannot get there. It never selects what loses data, counts only exact sizes, and can be undone without changing what you had selected.
 - Search the list by name, group or project folder (Ctrl+F). The search hides rows but does not change the selection, and the footer says how many selected items are out of view.
 - Sort each group by size, name or idle time, hide groups you never use, and switch to a compact list. A hidden group is also left out of the cleanup.
@@ -15,6 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ### Changed
 
+- Poetry environments are also left out of "select all", and one with a cloned library inside is no longer offered.
 - `pnpm store prune` now runs with the cache folder that Faxina checked, even if pnpm is configured to use another one.
 
 ## [0.3.0] - 2026-12-26

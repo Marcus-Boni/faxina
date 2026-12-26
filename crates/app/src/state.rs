@@ -159,6 +159,8 @@ pub struct State {
     pub protected: Vec<PathBuf>,
     /// As protegidas que a última análise não encontrou.
     pub lost: Vec<PathBuf>,
+    /// A lista de protegidas não pôde ser gravada.
+    pub unsaved: bool,
 }
 
 impl State {
@@ -232,13 +234,17 @@ impl State {
             stale_days,
             protected: protected.unwrap_or_default(),
             lost: vec![],
+            unsaved: false,
         }
     }
 
-    pub fn save<T: rune::prefs::ToPrefsValue>(&mut self, key: &str, v: &T) {
-        if let Err(e) = self.prefs.set(key, v) {
+    /// Falso = não gravou: vale só até fechar.
+    pub fn save<T: rune::prefs::ToPrefsValue>(&mut self, key: &str, v: &T) -> bool {
+        let saved = self.prefs.set(key, v);
+        if let Err(e) = &saved {
             eprintln!("preferências: {e}");
         }
+        saved.is_ok()
     }
 
     /// Pasta dos registros, ao lado das preferências.
@@ -676,7 +682,7 @@ impl State {
             self.flow = Flow::Pick;
         }
     }
-    fn finish(&mut self, report: Report, tx: &mut Tx) {
+    pub fn finish(&mut self, report: Report, tx: &mut Tx) {
         self.drives(faxina_core::volumes());
         let title = if report.cancelled {
             self.lang.t("Limpeza interrompida.", "Cleanup stopped.")
@@ -689,6 +695,7 @@ impl State {
         tx.focus("again", tx.focus_visible());
         self.items.clear();
         self.checked.clear();
+        self.keep = false;
         if self.close_when_done {
             tx.close_window();
         }

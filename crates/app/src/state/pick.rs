@@ -202,7 +202,7 @@ impl State {
             return;
         }
         let v: Vec<String> = folders.iter().map(|p| p.display().to_string()).collect();
-        self.save("protegidas", &v);
+        self.unsaved = !self.save("protegidas", &v);
         self.protected = folders;
         self.partial = true;
         // Depois de uma limpeza não há escolha para guardar: a lista começa de novo.

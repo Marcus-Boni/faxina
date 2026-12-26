@@ -826,6 +826,15 @@ fn protecting_a_folder_redoes_the_list_and_keeps_the_choices() {
     s.forget(true);
     assert!(s.checked.is_empty());
 
+    // Uma limpeza no meio encerra o assunto: o que foi marcado antes dela não volta.
+    let mut rt = show(scenes::results, (1080.0, 740.0), true);
+    rt.state.toggle("claude");
+    rt.update(|s, tx| s.set_protected(vec![r"C:\meu".into()], tx));
+    rt.update(|s, tx| s.finish(faxina_core::Report::default(), tx));
+    rt.state.checked.insert("claude".into());
+    rt.state.forget(true);
+    assert!(rt.state.checked.is_empty());
+
     let mut rt = show(scenes::cleaning, (1080.0, 740.0), true);
     rt.update(|s, tx| s.set_protected(vec![r"C:\meu".into()], tx));
     assert!(rt.state.protected.is_empty() && matches!(rt.state.flow, Flow::Cleaning(_)));
@@ -874,4 +883,21 @@ fn the_compact_list_still_says_what_is_lost() {
         let seen = format!("{:?}", rt.elements());
         assert!(seen.contains(whole), "{compact}");
     }
+}
+
+/// Uma proteção que não ficou gravada sumiria na próxima abertura sem ninguém saber.
+#[test]
+fn a_protected_list_that_was_not_saved_says_so() {
+    let settings: fn(&mut State) = |s| s.screen = crate::state::Screen::Settings;
+    let mut rt = show(settings, (1080.0, 740.0), true);
+    let warned = |rt: &mut Runtime<State>| {
+        rt.update(|s, tx| s.set_protected(vec![r"C:\meu".into()], tx));
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        format!("{:?}", rt.elements()).contains("Não deu para gravar esta lista")
+    };
+    assert!(!warned(&mut rt));
+    // Um arquivo no lugar da pasta: gravar ali falha sempre.
+    rt.state.prefs = Prefs::at(concat!(env!("CARGO_MANIFEST_DIR"), r"\Cargo.toml\p.json"));
+    assert!(warned(&mut rt) && rt.state.protected.len() == 1);
 }

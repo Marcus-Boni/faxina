@@ -135,16 +135,25 @@ pub fn view(s: &State, k: &Kit) -> El {
             ),
             get: |s| &s.protected,
             set: State::set_protected,
-            note: locked.then(|| {
-                text(l.t(
-                    "Espere a limpeza terminar para mudar esta lista.",
-                    "Wait for the cleanup to finish to change this list.",
+            note: if s.unsaved {
+                Some(note(
+                    l.t(
+                        "Não deu para gravar esta lista. Ela vale até você fechar o Faxina.",
+                        "This list could not be saved. It works until you close Faxina.",
+                    ),
+                    k.c.danger.fg,
                 ))
-                .key("locked")
-                .font(theme::small())
-                .color(k.c.text_muted)
-                .wrap()
-            }),
+            } else {
+                locked.then(|| {
+                    note(
+                        l.t(
+                            "Espere a limpeza terminar para mudar esta lista.",
+                            "Wait for the cleanup to finish to change this list.",
+                        ),
+                        k.c.text_muted,
+                    )
+                })
+            },
             locked,
         },
     );
@@ -213,6 +222,14 @@ pub fn view(s: &State, k: &Kit) -> El {
                 versions,
             )),
     ))
+}
+
+fn note(what: &'static str, color: rune::Color) -> El {
+    text(what)
+        .key("note")
+        .font(theme::small())
+        .color(color)
+        .wrap()
 }
 
 struct Folders {
