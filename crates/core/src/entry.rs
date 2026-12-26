@@ -71,6 +71,7 @@ impl Entry {
             action: Action::Delete { paths: vec![] },
             size: Size::Measuring,
             logical: 0,
+            unread: false,
             close_first: vec![],
             blocked: None,
             preselect: false,
@@ -253,7 +254,11 @@ impl Entry {
         if self.parts.is_empty() {
             let links = matches!(self.meter, Meter::Links | Meter::Unlinked);
             // Uma pasta que não abre entra como zero: melhor prometer menos.
-            let one = |p: &PathBuf| sized(p, links, seen, cancel).unwrap_or_default();
+            let nothing = Measure {
+                unread: 1,
+                ..Default::default()
+            };
+            let one = |p: &PathBuf| sized(p, links, seen, cancel).unwrap_or(nothing);
             self.parts = self.what.iter().map(one).collect();
         }
         self.resize();
@@ -273,6 +278,7 @@ impl Entry {
             (Meter::Links, Some(n)) if n >= physical / 10 * 9 => Size::Exact(n),
             (Meter::Links | Meter::Unlinked, _) => Size::UpTo(physical),
         };
+        self.item.unread = self.parts.iter().any(|m| m.unread > 0);
         if !matches!(self.meter, Meter::Fixed(_)) {
             self.item.logical = sum(|m| m.logical);
         }

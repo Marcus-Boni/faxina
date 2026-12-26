@@ -356,6 +356,7 @@ impl State {
         self.generation += 1;
         let (generation, cancel, mut cfg) = (self.generation, Cancel::default(), self.config());
         self.analyzing = Some(cancel.clone());
+        self.memory.measuring(&cfg);
         tx.announce(
             self.lang.t("Analisando o disco", "Analyzing the disk"),
             LiveRegion::Polite,

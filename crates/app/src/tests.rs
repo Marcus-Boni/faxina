@@ -902,6 +902,18 @@ fn a_protected_list_that_was_not_saved_says_so() {
     assert!(warned(&mut rt) && rt.state.protected.len() == 1);
 }
 
+/// O tamanho com "até" é um teto: dizer "4,1 GB agora" prometeria o que ninguém mediu.
+#[test]
+fn the_history_shows_only_exact_sizes_as_current() {
+    let rt = show(scenes::history, (1080.0, 740.0), true);
+    let shown = format!("{:?}", rt.elements());
+    let now = |id: &str| {
+        let i = rt.state.items.iter().find(|i| i.id == id).unwrap();
+        shown.contains(&format!("{} agora", rt.state.lang.size(i.size.bytes())))
+    };
+    assert!(now("temp") && !now("uv"));
+}
+
 #[test]
 fn a_preset_never_picks_what_needs_a_decision() {
     use crate::state::Preset;

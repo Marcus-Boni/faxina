@@ -109,6 +109,8 @@ pub struct Item {
     pub size: Size,
     /// Tamanho lógico, como o Explorer mostra.
     pub logical: u64,
+    /// Alguma pasta não abriu: o tamanho real pode ser maior.
+    pub unread: bool,
     /// Programas abertos que precisam fechar antes (nome do executável).
     pub close_first: Vec<String>,
     /// Impede marcar (ex.: Docker desligado), com o que fazer.

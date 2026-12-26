@@ -227,6 +227,7 @@ fn item(
         action,
         size,
         logical: size.bytes(),
+        unread: false,
         close_first: vec![],
         blocked: None,
         preselect: risk == Risk::Safe,

@@ -4,6 +4,7 @@ use crate::lang::Lang;
 use crate::memory::Trouble;
 use crate::state::State;
 use crate::theme;
+use faxina_core::Size;
 use rune::{El, col, el, row, text};
 use rune_kit::{Divider, Kit};
 
@@ -25,8 +26,8 @@ pub fn view(s: &State, k: &Kit) -> El {
                 l.month(first)
             ),
             l.t(
-                "Medido no que saiu de cada item, só neste computador. O Docker não entra: o espaço dele volta para o próprio Docker.",
-                "Measured on what left each item, on this computer only. Docker is not counted: its space goes back to Docker itself.",
+                "Medido no que saiu de cada item, só neste computador. O fim de cada limpeza mostra outro número: o espaço livre do disco, que outros programas também mudam. O Docker não entra: o espaço dele volta para o próprio Docker.",
+                "Measured on what left each item, on this computer only. The end of each cleanup shows a different number: free disk space, which other programs also change. Docker is not counted: its space goes back to Docker itself.",
             ),
         ),
         None => (
@@ -46,7 +47,7 @@ pub fn view(s: &State, k: &Kit) -> El {
             "Não deu para gravar o histórico. O que aparece aqui vale só até você fechar o Faxina.",
             "The history could not be saved. What you see here lasts until you close Faxina.",
         )),
-        None if m.damaged => Some(l.t(
+        None if m.started_over() => Some(l.t(
             "O arquivo do histórico estava estragado e o histórico recomeçou. O antigo ficou guardado como memoria.json.bad, ao lado das preferências.",
             "The history file was damaged, so the history started over. The old one was kept as memoria.json.bad, next to the settings.",
         )),
@@ -58,9 +59,17 @@ pub fn view(s: &State, k: &Kit) -> El {
     let again = any.then(|| {
         let rows = refills.iter().take(REFILLS).map(|r| {
             let days = if l == Lang::Pt {
-                format!("Limpo em {} dias · {} no total", r.days, l.size(r.bytes))
+                format!(
+                    "Limpo em {} dias · {} depois da primeira vez",
+                    r.days,
+                    l.size(r.back)
+                )
             } else {
-                format!("Cleaned on {} days · {} in total", r.days, l.size(r.bytes))
+                format!(
+                    "Cleaned on {} days · {} after the first time",
+                    r.days,
+                    l.size(r.back)
+                )
             };
             let last = format!(
                 "{} {}",
@@ -68,7 +77,11 @@ pub fn view(s: &State, k: &Kit) -> El {
                 l.day(r.last, &m.today)
             );
             let now = s.items.iter().find(|i| i.id == r.id);
-            let now = now.map(|i| i.size.bytes()).filter(|&b| b > 0);
+            // "Até" é um teto, não o que está lá agora.
+            let now = now.and_then(|i| match i.size {
+                Size::Exact(b) if b > 0 => Some(b),
+                _ => None,
+            });
             line(
                 k,
                 l.t(r.pt, r.en),
@@ -92,7 +105,7 @@ pub fn view(s: &State, k: &Kit) -> El {
         .visible()
         .filter_map(|i| Some((i, m.change(i).filter(|c| c.grew)?)))
         .collect();
-    grown.sort_by(|a, b| b.1.by.cmp(&a.1.by));
+    grown.sort_by_key(|g| std::cmp::Reverse(g.1.by));
     let rows = grown.iter().take(GROWN).map(|(i, c)| {
         line(
             k,

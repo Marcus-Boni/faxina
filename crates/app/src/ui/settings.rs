@@ -207,8 +207,8 @@ pub fn view(s: &State, k: &Kit) -> El {
                 "log",
                 l.t("Registros", "Records"),
                 Some(l.t(
-                    "O que cada limpeza apagou fica anotado só neste computador. As últimas 50 são guardadas.",
-                    "What each cleanup deleted is written down on this computer only. The last 50 are kept.",
+                    "O que cada limpeza apagou fica anotado só neste computador. Os 50 registros mais recentes são guardados; os totais ficam em Histórico.",
+                    "What each cleanup deleted is written down on this computer only. The latest 50 records are kept; totals stay in History.",
                 )),
                 records,
             ))

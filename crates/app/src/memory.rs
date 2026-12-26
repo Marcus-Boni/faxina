@@ -1,13 +1,17 @@
 //! O que o Faxina lembra entre um uso e outro: o tamanho de cada item, o que cada limpeza devolveu e a última escolha.
 //! Fica em `memoria.json`, ao lado das preferências, só neste computador.
-use faxina_core::{Item, Report, Size};
+use faxina_core::{Config, Group, Item, Report, Size};
 use rune::prefs::Prefs;
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// (dia, bytes), do mais antigo para o mais novo, um por dia.
 type Sizes = BTreeMap<String, Vec<(String, u64)>>;
-/// Em cada mês, por item: nome em português e em inglês, bytes devolvidos, em quantos dias foi limpo e o último deles.
-type Months = BTreeMap<String, BTreeMap<String, (String, String, u64, u32, String)>>;
+/// Bytes devolvidos em cada mês.
+type Months = BTreeMap<String, u64>;
+/// Por item: nome em português e em inglês, bytes devolvidos depois do primeiro dia de limpeza, em quantos dias foi
+/// limpo e o último deles.
+type Cleaned = BTreeMap<String, (String, String, u64, u32, String)>;
 /// O dia da última limpeza confirmada e os itens dela.
 type Last = Option<(String, Vec<String>)>;
 
@@ -28,11 +32,14 @@ pub struct Memory {
     /// "2026-12-26". Quem chama diz o dia; aqui ninguém lê o relógio.
     pub today: String,
     sizes: Sizes,
+    /// Com que ajustes `sizes` foi medido: com outros, o mesmo item é outra conta.
+    mark: String,
     months: Months,
+    cleaned: Cleaned,
     last: Last,
     pub trouble: Option<Trouble>,
     /// Um arquivo estragado foi posto de lado, com o nome `memoria.json.bad`, e o histórico recomeçou.
-    pub damaged: bool,
+    damaged: bool,
 }
 
 /// Quanto um item mudou desde um dia anterior.
@@ -49,7 +56,8 @@ pub struct Refill<'a> {
     pub id: &'a str,
     pub pt: &'a str,
     pub en: &'a str,
-    pub bytes: u64,
+    /// O que saiu depois do primeiro dia: é isso que voltou a encher.
+    pub back: u64,
     /// Em quantos dias diferentes foi limpo.
     pub days: u32,
     pub last: &'a str,
@@ -62,7 +70,7 @@ impl Memory {
         let store = path
             .as_ref()
             .map_or_else(Prefs::memory, |p| Prefs::at(p.clone()));
-        let saved = store.get::<(Sizes, Months, Last)>(KEY);
+        let saved = store.get::<(Sizes, String, Months, Cleaned, Last)>(KEY);
         // `Prefs` abre vazio o que não consegue ler, e a próxima gravação apagaria o histórico.
         let there = |ext: &str| {
             path.as_ref()
@@ -70,12 +78,14 @@ impl Memory {
         };
         let unread = saved.is_none() && there("json");
         let damaged = there("json.bad");
-        let (sizes, months, last) = saved.unwrap_or_default();
+        let (sizes, mark, months, cleaned, last) = saved.unwrap_or_default();
         Self {
             store,
             today,
             sizes,
+            mark,
             months,
+            cleaned,
             last,
             trouble: unread.then_some(Trouble::Unread),
             damaged,
@@ -87,7 +97,13 @@ impl Memory {
         if self.trouble == Some(Trouble::Unread) {
             return;
         }
-        let all = (self.sizes.clone(), self.months.clone(), self.last.clone());
+        let all = (
+            self.sizes.clone(),
+            self.mark.clone(),
+            self.months.clone(),
+            self.cleaned.clone(),
+            self.last.clone(),
+        );
         let saved = self.store.set(KEY, &all);
         if let Err(e) = &saved {
             eprintln!("histórico: {e}");
@@ -97,11 +113,27 @@ impl Memory {
 
     // ---- o que cresceu ----
 
+    /// Começa uma análise. Outro prazo, outra pasta protegida ou outra versão mudam o que cada item mede sem que nada
+    /// tenha crescido: a comparação recomeça.
+    pub fn measuring(&mut self, cfg: &Config) {
+        let mut h = DefaultHasher::new();
+        (&cfg.stale_days, &cfg.limits, &cfg.protected).hash(&mut h);
+        let mark = format!("{} {:x}", env!("CARGO_PKG_VERSION"), h.finish());
+        if self.mark != mark {
+            self.mark = mark;
+            self.sizes.clear();
+        }
+    }
+
     /// Guarda os tamanhos de uma análise completa. "Até tanto" é um teto: comparar dois deles inventaria crescimento.
     pub fn saw(&mut self, items: &[Item]) {
         let Some(now) = days(&self.today) else { return };
         for i in items {
+            // Uma pasta que não abriu hoje e abre amanhã pareceria crescimento.
             let Size::Exact(bytes) = i.size else { continue };
+            if i.unread {
+                continue;
+            }
             let line = self.sizes.entry(i.id.clone()).or_default();
             // Uma medida por dia. Também tira datas à frente, de um relógio que estava errado.
             line.retain(|(day, _)| *day < self.today);
@@ -145,26 +177,35 @@ impl Memory {
         let Some(month) = self.today.get(..7).map(str::to_owned) else {
             return;
         };
+        // O que foi mexido recomeça na próxima análise. Conta também o que saiu sem devolver espaço: com hard links, um
+        // node_modules inteiro pode sair assim.
+        let mut touched = r.steps.iter().filter(|x| x.removed > 0 || x.freed > 0);
+        let project = |id: &str| {
+            let mut of = asked.iter().filter(|i| i.group == Group::Projects);
+            of.any(|i| i.id == id)
+        };
+        let ids: Vec<&str> = touched.by_ref().map(|x| x.id.as_str()).collect();
+        // Sem o projeto, os pacotes dele ficam sem dono e estes caches "crescem" sem o disco ter crescido.
+        let orphans = ids.iter().any(|id| project(id));
+        self.sizes.retain(|id, _| {
+            let shared = id.starts_with("pnpm") || id.starts_with("uv");
+            !ids.contains(&id.as_str()) && !(orphans && shared)
+        });
         let freed: Vec<_> = r.steps.iter().filter(|x| x.freed > 0).collect();
         if freed.is_empty() {
-            return;
+            return self.save();
         }
         let month = self.months.entry(month).or_default();
         for x in freed {
-            let e = month.entry(x.id.clone()).or_default();
+            *month += x.freed;
+            let e = self.cleaned.entry(x.id.clone()).or_default();
             (e.0, e.1) = (x.name.pt.to_string(), x.name.en.to_string());
-            e.2 += x.freed;
             if e.4 != self.today {
                 e.3 += 1;
                 e.4.clone_from(&self.today);
             }
-            // A comparação recomeça do que sobrou. Sem isto, o próximo aviso seria "diminuiu".
-            let size = asked.iter().find(|i| i.id == x.id).map(|i| i.size);
-            if let Some(Size::Exact(was)) = size {
-                let left = (self.today.clone(), was.saturating_sub(x.freed));
-                self.sizes.insert(x.id.clone(), vec![left]);
-            } else {
-                self.sizes.remove(&x.id);
+            if e.3 > 1 {
+                e.2 += x.freed;
             }
         }
         self.save();
@@ -172,35 +213,30 @@ impl Memory {
 
     /// (mês, bytes devolvidos), do mais novo para o mais antigo.
     pub fn months(&self) -> Vec<(&str, u64)> {
-        let sum = |items: &BTreeMap<_, (_, _, u64, _, _)>| items.values().map(|e| e.2).sum();
         let all = self.months.iter().rev();
-        all.map(|(m, items)| (m.as_str(), sum(items))).collect()
+        all.map(|(m, bytes)| (m.as_str(), *bytes)).collect()
+    }
+    /// Falso assim que o histórico novo tiver o que mostrar: o arquivo posto de lado nunca é apagado.
+    pub fn started_over(&self) -> bool {
+        self.damaged && self.months.is_empty()
     }
 
-    /// O que foi limpo em dois dias ou mais, do que mais volta para o que menos volta.
+    /// O que foi limpo em dois dias ou mais, do que mais volta a encher para o que menos volta.
     pub fn refills(&self) -> Vec<Refill<'_>> {
-        let mut all: BTreeMap<&str, Refill> = BTreeMap::new();
-        for (id, (pt, en, bytes, days, last)) in self.months.values().flatten() {
-            let r = all.entry(id).or_insert(Refill {
+        let mut all: Vec<_> = self
+            .cleaned
+            .iter()
+            .filter(|(_, e)| e.3 > 1)
+            .map(|(id, (pt, en, back, days, last))| Refill {
                 id,
                 pt,
                 en,
-                bytes: 0,
-                days: 0,
+                back: *back,
+                days: *days,
                 last,
-            });
-            // Os meses vêm em ordem: valem o nome e o dia mais novos.
-            *r = Refill {
-                pt,
-                en,
-                last,
-                bytes: r.bytes + bytes,
-                days: r.days + days,
-                ..*r
-            };
-        }
-        let mut all: Vec<_> = all.into_values().filter(|r| r.days > 1).collect();
-        all.sort_by(|a, b| (b.days, b.bytes, a.id).cmp(&(a.days, a.bytes, b.id)));
+            })
+            .collect();
+        all.sort_by(|a, b| (b.back, b.days, a.id).cmp(&(a.back, a.days, b.id)));
         all
     }
 }
@@ -325,18 +361,59 @@ mod tests {
 
     #[test]
     fn a_cleanup_restarts_the_comparison() {
+        let seen = |ids: &[&str]| {
+            let mut m = memory();
+            let items: Vec<Item> = ids.iter().map(|id| item(id, Size::Exact(9))).collect();
+            m.on("2026-12-01").saw(&items);
+            m
+        };
+        let left = |m: &Memory| m.sizes.keys().cloned().collect::<Vec<_>>();
+        let mut m = seen(&["a", "b", "pnpm:x", "uv", "c"]);
+        // "b" saiu sem devolver espaço, e "c" nem foi mexido.
+        let mut r = report(&[("a", 5), ("b", 0), ("c", 0)]);
+        r.steps[1].removed = 40;
+        m.cleaned(&exact(5), &r);
+        assert_eq!(left(&m), ["c", "pnpm:x", "uv"]);
+        // Limpar um projeto deixa pacotes sem dono: nada cresceu, e estes caches passariam a dizer que sim.
+        let mut project = exact(5);
+        project[0].group = Group::Projects;
+        m.cleaned(&project, &r);
+        assert_eq!(left(&m), ["c"]);
+    }
+
+    #[test]
+    fn another_setting_or_a_half_read_folder_is_not_growth() {
+        let mut cfg = Config {
+            project_roots: vec![],
+            stale_days: 30,
+            limits: vec![],
+            protected: vec![],
+        };
         let mut m = memory();
-        m.on("2026-12-01").saw(&exact(5000));
-        m.on("2026-12-12").saw(&exact(6000));
-        m.cleaned(&exact(6000), &report(&[("a", 5900)]));
-        // Voltou a encher desde a limpeza, e não "diminuiu" desde o dia 1.
-        assert_eq!(
-            m.on("2026-12-14").said(900),
-            Some((true, 800, "2026-12-12"))
-        );
-        // Sem tamanho certo não se sabe quanto sobrou.
-        m.cleaned(&[item("a", Size::UpTo(900 * MB))], &report(&[("a", 100)]));
-        assert_eq!(m.on("2026-12-30").said(9000), None);
+        m.on("2026-12-01").measuring(&cfg);
+        m.saw(&exact(100));
+        m.on("2026-12-12").measuring(&cfg);
+        assert!(m.said(900).is_some());
+        // As pastas de projetos não mudam o que cada item mede.
+        cfg.project_roots.push("C:/dev".into());
+        m.measuring(&cfg);
+        assert!(m.said(900).is_some());
+        let changes: [fn(&mut Config); 3] = [
+            |c| c.stale_days = 15,
+            |c| c.limits.push(("C:/testes".into(), 15)),
+            |c| c.protected.push("C:/meu".into()),
+        ];
+        for change in changes {
+            m.on("2026-12-01").saw(&exact(100));
+            assert!(m.on("2026-12-12").said(900).is_some());
+            change(&mut cfg);
+            m.measuring(&cfg);
+            assert_eq!(m.said(900), None);
+        }
+        let mut half = exact(100);
+        half[0].unread = true;
+        m.saw(&half);
+        assert!(m.sizes.is_empty());
     }
 
     #[test]
@@ -351,14 +428,15 @@ mod tests {
         let months = m.months();
         let months: Vec<_> = months.iter().map(|(m, b)| (*m, b / MB)).collect();
         assert_eq!(months, [("2027-01", 1), ("2026-12", 912), ("2026-11", 110)]);
-        let back: Vec<_> = m
-            .refills()
+        // Só conta o que saiu depois do primeiro dia: os 900 de "c" não voltaram.
+        let back = m.refills();
+        let back: Vec<_> = back
             .iter()
-            .map(|r| (r.id, r.bytes / MB, r.days, r.last))
+            .map(|r| (r.id, r.back / MB, r.days, r.last))
             .collect();
         assert_eq!(
             back,
-            [("c", 901, 2, "2027-01-01"), ("a", 112, 2, "2026-12-02")]
+            [("a", 12, 2, "2026-12-02"), ("c", 1, 2, "2027-01-01")]
         );
         // Nada liberado não vira um mês vazio.
         m.on("2027-02-01").cleaned(&[], &report(&[("a", 0)]));
@@ -379,12 +457,15 @@ mod tests {
         let m = open();
         assert_eq!((m.trouble, m.months()), (None, vec![("2026-12", 500 * MB)]));
         assert_eq!(m.last().unwrap().1, ["a"]);
-        assert!(!m.damaged);
+        assert!(!m.started_over());
         // De outra versão, com outro formato.
         let other = r#"{"memoria": 7}"#;
         std::fs::write(&file, other).unwrap();
         let mut m = open();
-        assert_eq!((m.trouble, m.damaged), (Some(Trouble::Unread), false));
+        assert_eq!(
+            (m.trouble, m.started_over()),
+            (Some(Trouble::Unread), false)
+        );
         m.saw(&exact(1));
         m.confirmed(vec![]);
         m.cleaned(&exact(500), &report(&[("a", 500)]));
@@ -394,10 +475,13 @@ mod tests {
         // Estragado: vai para o lado e o histórico recomeça.
         std::fs::write(&file, "{ quebrado").unwrap();
         let mut m = open();
-        assert_eq!((m.trouble, m.damaged), (None, true));
+        assert_eq!((m.trouble, m.started_over()), (None, true));
         m.saw(&exact(1));
         let aside = std::fs::read_to_string(dir.join("memoria.json.bad")).unwrap();
         assert_eq!(aside, "{ quebrado");
+        // O aviso some quando o histórico novo já tem o que mostrar; o arquivo velho fica.
+        m.cleaned(&[], &report(&[("a", 1)]));
+        assert!(!m.started_over() && !open().started_over());
         // Sem lugar para gravar: vale até fechar, e a próxima gravação leva tudo.
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();

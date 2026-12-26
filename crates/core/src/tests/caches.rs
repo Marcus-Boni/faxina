@@ -188,6 +188,28 @@ fn docker_on_this_computer_and_its_real_error() {
     assert!(said.unwrap().pt.contains("access denied"));
 }
 
+/// O histórico não pode chamar de crescimento o que só não deu para ler da outra vez.
+#[test]
+fn a_folder_that_did_not_open_is_told_apart_from_an_empty_one() {
+    let lab = Lab::new();
+    lab.put("local/x/a", "1");
+    let read = |folders: [&str; 2]| {
+        let e = Entry::new(
+            "x",
+            Text::default(),
+            Group::Packages,
+            Risk::Safe,
+            Text::default(),
+        );
+        let mut e = e.delete([lab.at("local/x")]);
+        e.what = folders.map(|p| lab.at(p)).to_vec();
+        e.measure(&Default::default(), &AtomicBool::new(false));
+        e.item.unread
+    };
+    assert!(!read(["local/x", "local/x/a"]));
+    assert!(read(["local/x", "local/sumiu"]));
+}
+
 #[test]
 fn a_shortcut_is_not_itself() {
     let lab = Lab::new();
