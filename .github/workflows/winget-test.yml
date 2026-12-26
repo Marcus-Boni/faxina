@@ -38,14 +38,32 @@ jobs:
             Get-Process | Where-Object MainWindowTitle | ForEach-Object { "  janela aberta: $($_.ProcessName) '$($_.MainWindowTitle)'" }
             $q | ForEach-Object { $_.Kill(); $null = $_.WaitForExit(5000) }
           }
-          & faxina
-          Look 'digitando faxina no PowerShell'
-          $c = Start-Process cmd -ArgumentList "/c","faxina" -PassThru
-          Look 'digitando faxina no cmd'
-          $j = Start-Job { Start-Process faxina }
-          Look 'pelo Explorer (ShellExecute)'
-          "  terminou: $($j.State)"
-          Stop-Job $j -ErrorAction SilentlyContinue
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class Sh {
+            [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct I { public int cb; public uint mask; public IntPtr hwnd; public string verb, file, args, dir; public int show; public IntPtr inst, idl; public string cls; public IntPtr key; public uint hot; public IntPtr icon, proc; }
+            [DllImport("shell32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool ShellExecuteExW(ref I i);
+            [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+            [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint c);
+            public static string Run(string file) {
+              var i = new I { mask = 0x40 | 0x100 | 0x400, verb = "runas", file = file, args = "--mft-helper C 0123456789abcdef0123456789abcdef", show = 0 };
+              i.cb = Marshal.SizeOf(i);
+              if (!ShellExecuteExW(ref i)) return "falhou, erro " + Marshal.GetLastWin32Error();
+              uint c = 0; var w = WaitForSingleObject(i.proc, 5000); GetExitCodeProcess(i.proc, out c);
+              return "abriu; espera=" + w + " codigo=" + c;
+            }
+          }
+          '@
+          $src = 'param($f,$t) Add-Type -TypeDefinition $t; [Sh]::Run($f)'
+          $copy = "$env:TEMP\sem-marca.exe"; Copy-Item -LiteralPath $real $copy; Unblock-File $copy
+          $def = (Get-Content -Raw $PSCommandPath) -replace "(?s).*?Add-Type @'\r?\n(.*?)\r?\n'@.*", '$1'
+          foreach ($f in $cmd.Source, $real, $copy) {
+            $j = Start-Job -ScriptBlock ([scriptblock]::Create($src)) -ArgumentList $f, $def
+            $null = Wait-Job $j -Timeout 15
+            "TURBO $f => $($j.State) $(Receive-Job $j 2>&1)"
+            Get-Process | Where-Object MainWindowTitle | ForEach-Object { "  TURBO janela: $($_.ProcessName) '$($_.MainWindowTitle)'" }
+            Stop-Job $j -ErrorAction SilentlyContinue
+          }
           winget list --id MarcusBoni.Faxina --accept-source-agreements --disable-interactivity
           winget uninstall --manifest winget-test --silent --disable-interactivity
           "uninstall: $LASTEXITCODE"
