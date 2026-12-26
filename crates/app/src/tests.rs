@@ -1055,6 +1055,33 @@ fn settings_held_by_another_program_are_never_written_over() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Um nome que o Windows recusa falha como uma pasta sem permissão: não dá para dizer que o arquivo não existe.
+#[test]
+fn settings_that_cannot_be_reached_are_unread_not_missing() {
+    let dir = scratch("negado");
+    let open = |name: &str| State::new(Prefs::at(dir.join(name)), Lang::Pt);
+    assert!(open("p?.json").unread_settings);
+    assert!(!open("novo.json").unread_settings);
+    assert!(!open("pasta-nova/p.json").unread_settings);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_analysis_without_the_settings_does_not_touch_the_history() {
+    let dir = scratch("sem-ajustes");
+    std::fs::write(dir.join("p.json"), r#"{"dias": 30}"#).unwrap();
+    let kept = dir.join("memoria.json");
+    let mut s = State::new(Prefs::at(dir.join("p.json")), Lang::Pt);
+    scenes::results(&mut s);
+    s.unread_settings = true;
+    s.measured();
+    assert!(!kept.exists());
+    s.unread_settings = false;
+    s.measured();
+    assert!(kept.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Tirar o único ajuste gravado deixa o arquivo vazio, mas bom: não é motivo para deixar de limpar.
 #[test]
 fn an_empty_settings_file_is_not_an_unread_one() {

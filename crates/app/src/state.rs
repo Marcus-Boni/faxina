@@ -246,7 +246,8 @@ impl State {
             text.split_whitespace().collect::<String>() == "{}"
         };
         let unread_settings = !KEYS.iter().any(|key| prefs.contains(key))
-            && prefs.path().is_some_and(|p| p.exists() && !empty(p));
+            // Sem permissão na pasta, `exists` diria que o arquivo não existe.
+            && prefs.path().is_some_and(|p| !matches!(p.try_exists(), Ok(false)) && !empty(p));
         let [a, b] = ["protegidas", "prazos"].map(|key| prefs.contains(key));
         let lost_settings = unread_settings
             || !prefs.contains("conferido") && aside.is_some_and(|p| p.exists())
@@ -474,8 +475,7 @@ impl State {
                     if s.generation == generation {
                         s.on_analyzed(true);
                         if complete {
-                            s.memory.today = record::today();
-                            s.memory.saw(&s.items);
+                            s.measured();
                         }
                         tx.announce(
                             s.lang.t("Análise pronta", "Analysis done"),
@@ -554,6 +554,15 @@ impl State {
             self.arrange();
         }
         self.paint();
+    }
+
+    /// Guarda os tamanhos de uma análise completa. Sem os ajustes, ela mediu com outros prazos e sem as pastas
+    /// protegidas: guardar apagaria a comparação que está no arquivo.
+    pub fn measured(&mut self) {
+        self.memory.today = record::today();
+        if !self.unread_settings {
+            self.memory.saw(&self.items);
+        }
     }
 
     // ---- simular e limpar ----
