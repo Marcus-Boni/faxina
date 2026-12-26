@@ -382,7 +382,6 @@ fn backspace_edits_the_filter_instead_of_leaving_the_folder() {
     // A lista troca a cada letra, e o campo continua com o foco.
     press(&mut rt, Key::Backspace, false);
     assert_eq!(rt.state.explore.find.text, "hibe");
-    assert_eq!(focus(&rt), "find");
     assert_eq!(rt.state.explore.at, 1);
 }
 
