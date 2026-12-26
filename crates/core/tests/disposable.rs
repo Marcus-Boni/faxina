@@ -25,6 +25,7 @@ fn main() {
     }
     turbo();
     cleanup();
+    recycle_bin();
 }
 
 fn turbo() {
@@ -78,6 +79,66 @@ fn age(path: &Path) {
         .unwrap();
 }
 
+fn analyzed(cfg: &Config) -> Vec<Item> {
+    let found = Mutex::new(BTreeMap::new());
+    analyze(cfg, &Cancel::default(), &|e| {
+        if let AnalyzeEvent::Item(i) = e {
+            found.lock().unwrap().insert(i.id.clone(), *i);
+        }
+    });
+    found.into_inner().unwrap().into_values().collect()
+}
+
+/// Esvazia a Lixeira de um disco só; a do outro fica.
+fn recycle_bin() {
+    let letters: Vec<char> = volumes().iter().map(|v| v.letter).collect();
+    println!("--- lixeira, discos {letters:?}");
+    assert!(letters.len() > 1, "o teste precisa de dois discos fixos");
+    for l in &letters[..2] {
+        let file = PathBuf::from(format!(r"{l}:\faxina-lixeira\grande.bin"));
+        put(file.clone(), 12 << 20);
+        let script = format!(
+            "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{}', 'OnlyErrorDialogs', 'SendToRecycleBin')",
+            file.display()
+        );
+        let ok = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .status()
+            .unwrap();
+        assert!(ok.success() && !file.exists());
+    }
+    let cfg = Config {
+        project_roots: vec![],
+        stale_days: 30,
+    };
+    let bins = || -> Vec<Item> {
+        let mut all = analyzed(&cfg);
+        all.retain(|i| i.id.starts_with("recycle-bin:"));
+        all
+    };
+    let found = bins();
+    let ids: Vec<&str> = found.iter().map(|i| i.id.as_str()).collect();
+    println!("{ids:?}");
+    let (kept, emptied) = (letters[0], letters[1]);
+    let id = |l: char| format!("recycle-bin:{l}");
+    assert!([kept, emptied].iter().all(|l| ids.contains(&&*id(*l))));
+
+    let chosen: Vec<Item> = found
+        .iter()
+        .filter(|i| i.id == id(emptied))
+        .cloned()
+        .collect();
+    let cancel = Cancel::default();
+    let report = clean(&cfg, simulate(&cfg, &chosen, &cancel), &cancel, &|_| {});
+    let s = &report.steps[0];
+    println!("{} liberou {}", s.id, s.freed);
+    assert!(s.error.is_none() && s.freed >= 12 << 20, "{s:?}");
+    let disks: Vec<char> = report.disks.iter().map(|d| d.letter).collect();
+    assert_eq!(disks, [emptied]);
+    let left: Vec<String> = bins().into_iter().map(|i| i.id).collect();
+    assert_eq!(left, [id(kept)]);
+}
+
 fn cleanup() {
     let home = PathBuf::from(env::var_os("USERPROFILE").unwrap());
     let root = home.join("faxina-teste");
@@ -102,13 +163,7 @@ fn cleanup() {
         stale_days: 30,
     };
     let cancel = Cancel::default();
-    let found = Mutex::new(BTreeMap::new());
-    analyze(&cfg, &cancel, &|e| {
-        if let AnalyzeEvent::Item(i) = e {
-            found.lock().unwrap().insert(i.id.clone(), *i);
-        }
-    });
-    let items: Vec<Item> = found.into_inner().unwrap().into_values().collect();
+    let items = analyzed(&cfg);
     for i in &items {
         println!(
             "{:<28} {:?} {:?} marcado={}",
