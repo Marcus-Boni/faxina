@@ -116,9 +116,40 @@ pub fn view(s: &State, k: &Kit) -> El {
                 "Onde procurar node_modules, target e .venv de projetos parados.",
                 "Where to look for node_modules, target and .venv in idle projects.",
             ),
-            get: State::roots,
+            get: |s| s.roots().to_vec(),
             set: State::set_roots,
+            each: None,
             note: auto,
+            locked: false,
+        },
+    );
+    let limits = folders(
+        s,
+        k,
+        Folders {
+            key: "limits",
+            name: l.t("Prazo por pasta", "Limit per folder"),
+            what: l.t(
+                "Dias parado para os projetos destas pastas, no lugar do prazo geral. Dentro de um projeto, uma pasta só pode aumentar o prazo dele inteiro.",
+                "Idle days for projects in these folders, instead of the general limit. A folder inside a project can only raise the limit of the whole project.",
+            ),
+            get: |s| s.limits.iter().map(|x| x.0.clone()).collect(),
+            set: State::set_limit_folders,
+            each: Some(limit),
+            note: if s.unsaved_limits {
+                Some(not_saved(s, k))
+            } else {
+                let lost = s.limits.iter().any(|x| s.lost.contains(&x.0));
+                lost.then(|| {
+                    note(
+                        l.t(
+                            "Uma destas pastas não foi encontrada. Por segurança, o prazo dela vale para os projetos em volta, se for maior que o deles.",
+                            "One of these folders was not found. To be safe, its limit applies to the projects around it, if longer than theirs.",
+                        ),
+                        k.c.text_muted,
+                    )
+                })
+            },
             locked: false,
         },
     );
@@ -133,16 +164,11 @@ pub fn view(s: &State, k: &Kit) -> El {
                 "O Faxina não oferece limpar o que está dentro delas nem roda comandos que mexeriam ali. Não vale para a Lixeira e o Docker.",
                 "Faxina never offers to clean what is inside them or runs commands that would touch them. Does not cover the Recycle Bin or Docker.",
             ),
-            get: |s| &s.protected,
+            get: |s| s.protected.clone(),
             set: State::set_protected,
+            each: None,
             note: if s.unsaved {
-                Some(note(
-                    l.t(
-                        "Não deu para gravar esta lista. Ela vale até você fechar o Faxina.",
-                        "This list could not be saved. It works until you close Faxina.",
-                    ),
-                    k.c.danger.fg,
-                ))
+                Some(not_saved(s, k))
             } else {
                 locked.then(|| {
                     note(
@@ -201,6 +227,8 @@ pub fn view(s: &State, k: &Kit) -> El {
             ))
             .child(roots)
             .child(Divider::horizontal().build(k))
+            .child(limits)
+            .child(Divider::horizontal().build(k))
             .child(protected)
             .child(Divider::horizontal().build(k))
             .child(setting(
@@ -232,12 +260,49 @@ fn note(what: &'static str, color: rune::Color) -> El {
         .wrap()
 }
 
+fn not_saved(s: &State, k: &Kit) -> El {
+    note(
+        s.lang.t(
+            "Não deu para gravar esta lista. Ela vale até você fechar o Faxina.",
+            "This list could not be saved. It works until you close Faxina.",
+        ),
+        k.c.danger.fg,
+    )
+}
+
+/// O prazo de uma linha de "Prazo por pasta".
+fn limit(s: &State, k: &Kit, i: usize) -> El {
+    let (folder, days) = &s.limits[i];
+    let l = s.lang;
+    SegmentedControl::new(
+        &DAYS.map(|d| d.to_string()),
+        DAYS.iter().position(|d| d == days),
+    )
+    .label(format!(
+        "{}: {}",
+        l.t("Dias parado", "Idle days"),
+        super::clean::shown(folder)
+    ))
+    .fit()
+    .on_pick(move |s: &mut State, day, tx| {
+        let mut v = s.limits.clone();
+        if let Some(x) = v.get_mut(i) {
+            x.1 = DAYS[day];
+            s.set_limits(v, tx);
+        }
+    })
+    .build(k)
+    .key("limit")
+}
+
 struct Folders {
     key: &'static str,
     name: &'static str,
     what: &'static str,
-    get: fn(&State) -> &[PathBuf],
+    get: fn(&State) -> Vec<PathBuf>,
     set: fn(&mut State, Vec<PathBuf>, &mut Tx),
+    /// O que cada linha tem entre a pasta e o botão de tirar.
+    each: Option<fn(&State, &Kit, usize) -> El>,
     note: Option<El>,
     locked: bool,
 }
@@ -279,7 +344,7 @@ fn folders(s: &State, k: &Kit, f: Folders) -> El {
                                 rune::FileDialogOptions::default(),
                                 move |s: &mut State, picked, tx| {
                                     if let Ok(Some(p)) = picked {
-                                        let mut v = get(s).to_vec();
+                                        let mut v = get(s);
                                         if !v.contains(&p) {
                                             v.push(p);
                                             set(s, v, tx);
@@ -309,14 +374,22 @@ fn folders(s: &State, k: &Kit, f: Folders) -> El {
                         .grow(1.0)
                         .min_w(0.0),
                 )
-                .children((s.lost.contains(p) && f.key == "protected").then(|| {
-                    text(l.t(
-                        "Não encontrada, sem efeito por enquanto",
-                        "Not found, no effect for now",
-                    ))
-                    .font(theme::small())
-                    .color(k.c.text_muted)
-                }))
+                .children(
+                    match f.key {
+                        "protected" if s.lost.contains(p) => Some(l.t(
+                            "Não encontrada, sem efeito por enquanto",
+                            "Not found, no effect for now",
+                        )),
+                        "limits" if s.lost.contains(p) => Some(l.t("Não encontrada", "Not found")),
+                        "limits" if s.stray.contains(p) => Some(l.t(
+                            "Fora das pastas acima, sem efeito",
+                            "Outside the folders above, no effect",
+                        )),
+                        _ => None,
+                    }
+                    .map(|t| text(t).font(theme::small()).color(k.c.text_muted)),
+                )
+                .children(f.each.map(|each| each(s, k, i)))
                 .child(
                     IconButton::new(k.glyph.close)
                         .variant(IconButtonVariant::GhostMuted)
@@ -326,7 +399,7 @@ fn folders(s: &State, k: &Kit, f: Folders) -> El {
                             l.t("Tirar da lista", "Remove from list")
                         ))
                         .on_press(move |s: &mut State, tx: &mut Tx| {
-                            let mut v = get(s).to_vec();
+                            let mut v = get(s);
                             if i < v.len() {
                                 v.remove(i);
                                 set(s, v, tx);

@@ -92,7 +92,8 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                     .font(theme::small())
                     .color(k.c.danger.fg)
                     .wrap()
-                })),
+                }))
+                .children(s.lost_settings.then(|| lost_settings(s, k))),
         )
         .child(scroller(
             k,
@@ -105,6 +106,36 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .children(hidden(s, k)),
         ))
         .child(bar(s, k))
+}
+
+fn lost_settings(s: &State, k: &Kit) -> El {
+    let l = s.lang;
+    let what = l.t(
+        "Os ajustes guardados não puderam ser lidos. Se você usava pastas protegidas ou prazos por pasta, refaça-os em Ajustes. Até você confirmar, nada vem marcado e só entram projetos parados há 365 dias.",
+        "Your saved settings could not be read. If you used protected folders or limits per folder, redo them in Settings. Until you confirm, nothing comes selected and only projects idle for 365 days are offered.",
+    );
+    row()
+        .key("lost-settings")
+        .w_full()
+        .gap(16.0)
+        .center_y()
+        .child(
+            text(what)
+                .role("status")
+                .font(theme::small())
+                .color(k.c.danger.fg)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            Button::new(l.t("Já conferi", "I checked"))
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Large)
+                .on_press(|s: &mut State, tx: &mut rune::Tx| s.settings_checked(tx))
+                .build(k)
+                .key("checked"),
+        )
 }
 
 /// Uma lista sem linhas diz por quê.
@@ -719,7 +750,10 @@ fn item(s: &State, k: &Kit, it: &Item) -> El {
                 .child(lead)
                 .child(words.grow(1.0).min_w(0.0))
                 .children(it.idle_days.map(|d| {
-                    text(format!("{d} {}", l.t("dias parado", "days idle")))
+                    let limit = it.idle_limit.map_or(String::new(), |n| {
+                        format!(" · {} {n}", l.t("prazo", "limit"))
+                    });
+                    text(format!("{d} {}{limit}", l.t("dias parado", "days idle")))
                         .font(theme::num(theme::small()))
                         .color(k.c.text_muted)
                 }))

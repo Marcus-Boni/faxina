@@ -175,6 +175,20 @@ pub const ALL: &[Scene] = &[
         ];
         s.lost = vec![r"D:\backup".into()];
     }),
+    ("ajustes-prazos", limits),
+    ("ajustes-prazos-en", |s| {
+        limits(s);
+        s.lang = Lang::En;
+    }),
+    ("ajustes-perdidos", |s| {
+        s.lost_settings = true;
+        results(s);
+    }),
+    ("prazo-na-linha", |s| {
+        results(s);
+        s.items.retain(|i| i.idle_days.is_some());
+        s.items.iter_mut().for_each(|i| i.idle_limit = Some(15));
+    }),
     ("limpeza-en", |s| {
         results(s);
         s.lang = Lang::En;
@@ -473,6 +487,16 @@ pub fn remembered(s: &mut State) {
 fn same_as_last(s: &mut State) {
     remembered(s);
     s.choose(Preset::Last);
+}
+fn limits(s: &mut State) {
+    settings(s);
+    s.limits = vec![
+        (r"C:\Users\ana\projetos\testes".into(), 15),
+        (r"C:\Users\ana\clientes".into(), 90),
+        (r"D:\arquivo\contratos".into(), 60),
+    ];
+    s.lost = vec![r"C:\Users\ana\clientes".into()];
+    s.stray = vec![r"D:\arquivo\contratos".into()];
 }
 pub fn history(s: &mut State) {
     remembered(s);

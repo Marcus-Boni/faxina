@@ -170,6 +170,14 @@ pub struct State {
     pub lost: Vec<PathBuf>,
     /// A lista de protegidas não pôde ser gravada.
     pub unsaved: bool,
+    /// Prazo próprio, em dias, para os projetos de uma pasta.
+    pub limits: Vec<(PathBuf, u32)>,
+    /// Os prazos não puderam ser gravados.
+    pub unsaved_limits: bool,
+    /// Pastas com prazo que estão fora das pastas de projetos: não fazem nada.
+    pub stray: Vec<PathBuf>,
+    /// Os ajustes gravados não puderam ser lidos, e com eles podem ter ido pastas protegidas e prazos longos.
+    pub lost_settings: bool,
 }
 
 impl State {
@@ -190,6 +198,14 @@ impl State {
             Some(v.into_iter().map(PathBuf::from).collect())
         };
         let (roots, protected) = (folders("pastas"), folders("protegidas"));
+        let limits = prefs.get::<Vec<(String, u32)>>("prazos");
+        // `Prefs` põe de lado o arquivo que não consegue ler e abre vazio, sem dizer nada.
+        let aside = prefs.path().map(|p| p.with_extension("json.bad"));
+        let [a, b] = ["protegidas", "prazos"].map(|key| prefs.contains(key));
+        let lost_settings = !a && !b && aside.is_some_and(|p| p.exists())
+            || a && protected.is_none()
+            || b && limits.is_none();
+        let limits = limits.unwrap_or_default().into_iter();
         let away = prefs.get::<Vec<String>>("ocultos").unwrap_or_default();
         let hidden = Group::ALL.into_iter();
         let hidden = hidden
@@ -248,6 +264,10 @@ impl State {
             protected: protected.unwrap_or_default(),
             lost: vec![],
             unsaved: false,
+            limits: limits.map(|(p, days)| (p.into(), days)).collect(),
+            unsaved_limits: false,
+            stray: vec![],
+            lost_settings,
         }
     }
 
@@ -268,11 +288,17 @@ impl State {
     pub fn roots(&self) -> &[PathBuf] {
         self.roots.as_deref().unwrap_or(&self.detected)
     }
-    fn config(&self) -> Config {
+    pub fn config(&self) -> Config {
+        // Sem saber os prazos que havia, vale o mais longo.
+        let (stale_days, limits) = if self.lost_settings {
+            (365, vec![])
+        } else {
+            (self.stale_days, self.limits.clone())
+        };
         Config {
             project_roots: self.roots().to_vec(),
-            stale_days: self.stale_days,
-            limits: vec![],
+            stale_days,
+            limits,
             protected: self.protected.clone(),
         }
     }
@@ -372,9 +398,8 @@ impl State {
                     h.update(move |s, _| s.detected = found);
                 }
                 // Aqui e não na tela: uma pasta de rede que saiu do ar demora a responder.
-                let mut lost = cfg.protected.clone();
-                lost.retain(|p| !p.exists());
-                h.update(move |s, _| s.lost = lost);
+                let (lost, stray) = no_effect(&cfg);
+                h.update(move |s, _| (s.lost, s.stray) = (lost, stray));
                 let sender = Mutex::new(h.clone());
                 let analyze = if everything {
                     faxina_core::analyze
@@ -447,7 +472,7 @@ impl State {
             AnalyzeEvent::Item(it) => {
                 if !Self::selectable(&it) {
                     self.checked.remove(&it.id);
-                } else if it.preselect && !self.touched.contains(&it.id) {
+                } else if it.preselect && !self.lost_settings && !self.touched.contains(&it.id) {
                     self.checked.insert(it.id.clone());
                 }
                 match self.items.iter_mut().find(|i| i.id == it.id) {
@@ -1019,6 +1044,32 @@ impl State {
         self.save("dias", &days);
         self.refresh(tx);
     }
+    pub fn set_limits(&mut self, limits: Vec<(PathBuf, u32)>, tx: &mut Tx) {
+        let v: Vec<(String, u32)> = limits
+            .iter()
+            .map(|(p, days)| (p.display().to_string(), *days))
+            .collect();
+        self.unsaved_limits = !self.save("prazos", &v);
+        self.limits = limits;
+        self.refresh(tx);
+    }
+    /// Quem já estava na lista mantém o prazo. Uma pasta nova começa com o mais longo: diminuir é decisão da pessoa.
+    pub fn set_limit_folders(&mut self, folders: Vec<PathBuf>, tx: &mut Tx) {
+        let known = |p: &PathBuf| self.limits.iter().find(|l| l.0 == *p).map(|l| l.1);
+        let first = self.stale_days.max(90);
+        let limits = folders
+            .into_iter()
+            .map(|p| (known(&p).unwrap_or(first), p))
+            .map(|(days, p)| (p, days))
+            .collect();
+        self.set_limits(limits, tx);
+    }
+    /// A pessoa conferiu os ajustes: grava as duas listas como estão, para o aviso não voltar, e refaz a análise.
+    pub fn settings_checked(&mut self, tx: &mut Tx) {
+        self.lost_settings = false;
+        self.set_limits(self.limits.clone(), tx);
+        self.set_protected(self.protected.clone(), tx);
+    }
     /// Refaz a lista com o ajuste novo, sem derrubar uma limpeza ou relatório na tela. A simulação aberta cai: apagar
     /// pelo ajuste antigo levaria um projeto que a pessoa acabou de proteger.
     fn refresh(&mut self, tx: &mut Tx) {
@@ -1062,6 +1113,18 @@ pub fn loose(t: &Tree, at: u32) -> (usize, u64) {
         .physical
         .saturating_sub(here.children.iter().map(size).sum());
     (here.children.partition_point(|c| size(c) >= bytes), bytes)
+}
+
+/// Pastas de Ajustes que não existem agora, e as que têm prazo mas estão fora das pastas de projetos.
+pub fn no_effect(cfg: &Config) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let with_limit = || cfg.limits.iter().map(|l| &l.0);
+    let lost = cfg.protected.iter().chain(with_limit());
+    let lost = lost.filter(|p| !p.exists()).cloned().collect();
+    let real = |p: &PathBuf| p.canonicalize().ok();
+    let roots: Vec<PathBuf> = cfg.project_roots.iter().filter_map(real).collect();
+    let apart = |p: PathBuf| !roots.iter().any(|r| r.starts_with(&p) || p.starts_with(r));
+    let stray = with_limit().filter(|p| real(p).is_some_and(apart));
+    (lost, stray.cloned().collect())
 }
 
 /// Roda fora da tela. Se o trabalho falhar no meio, `broke` devolve a tela a um estado que responde.

@@ -1,7 +1,7 @@
 use crate::lang::Lang;
 use crate::record::Record;
 use crate::scenes;
-use crate::state::{Flow, State, loose};
+use crate::state::{Flow, State, loose, no_effect};
 use crate::ui::{explore::matching, on_key, view};
 use faxina_core::{AnalyzeEvent, CleanEvent, Plan, Size};
 use rune::prefs::Prefs;
@@ -9,6 +9,12 @@ use rune::{Color, Env, Key, KeyEvent, Mods, Runtime};
 
 fn state() -> State {
     State::new(Prefs::memory(), Lang::Pt)
+}
+/// Uma pasta vazia só deste teste.
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("faxina-app-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 fn show(scene: fn(&mut State), size: (f32, f32), dark: bool) -> Runtime<State> {
     let mut s = state();
@@ -891,15 +897,124 @@ fn a_protected_list_that_was_not_saved_says_so() {
     let settings: fn(&mut State) = |s| s.screen = crate::state::Screen::Settings;
     let mut rt = show(settings, (1080.0, 740.0), true);
     let warned = |rt: &mut Runtime<State>| {
-        rt.update(|s, tx| s.set_protected(vec![r"C:\meu".into()], tx));
         rt.frame(1.0 / 60.0);
         rt.settle_all();
-        format!("{:?}", rt.elements()).contains("Não deu para gravar esta lista")
+        let shown = format!("{:?}", rt.elements());
+        shown.matches("Não deu para gravar esta lista").count()
     };
-    assert!(!warned(&mut rt));
+    rt.update(|s, tx| s.set_protected(vec![r"C:\meu".into()], tx));
+    rt.update(|s, tx| s.set_limits(vec![(r"C:\meu".into(), 90)], tx));
+    let none = warned(&mut rt);
     // Um arquivo no lugar da pasta: gravar ali falha sempre.
     rt.state.prefs = Prefs::at(concat!(env!("CARGO_MANIFEST_DIR"), r"\Cargo.toml\p.json"));
-    assert!(warned(&mut rt) && rt.state.protected.len() == 1);
+    rt.update(|s, tx| s.set_protected(vec![r"C:\meu".into()], tx));
+    let one = warned(&mut rt);
+    rt.update(|s, tx| s.set_limits(vec![(r"C:\meu".into(), 90)], tx));
+    let both = warned(&mut rt);
+    assert_eq!((none, 2 * one), (0, both));
+    assert!(one > 0 && rt.state.protected.len() == 1 && rt.state.limits.len() == 1);
+}
+
+/// O prazo da pasta só protege se chegar ao motor, e uma simulação feita com o prazo antigo não pode ser confirmada.
+#[test]
+fn a_limit_reaches_the_engine_and_closes_the_preview() {
+    let mut rt = show(scenes::review, (1080.0, 740.0), true);
+    rt.state.confirm = true;
+    rt.update(|s, tx| s.set_limits(vec![(r"C:\clientes".into(), 90)], tx));
+    let s = &mut rt.state;
+    assert!(matches!(s.flow, Flow::Pick) && s.approved().is_none());
+    assert_eq!(s.config().limits, [(r"C:\clientes".into(), 90)]);
+    assert_eq!(s.config().stale_days, 30);
+}
+
+/// "Detectar sozinho" refaz as pastas de projetos; o prazo de 90 dias do cliente não pode ir junto.
+#[test]
+fn limits_are_remembered_and_survive_detecting_folders() {
+    let dir = scratch("prazos");
+    let open = || State::new(Prefs::at(dir.join("p.json")), Lang::Pt);
+    let mut rt = Runtime::new(open(), view, (1080.0, 740.0), Env::new(true, 1.0));
+    let folders = |of: &[&str]| of.iter().map(std::path::PathBuf::from).collect();
+    rt.update(|s, tx| s.set_limits(vec![(r"C:\clientes".into(), 60)], tx));
+    rt.update(|s, tx| s.set_limit_folders(folders(&[r"C:\clientes", r"C:\testes"]), tx));
+    let both = [(r"C:\clientes".into(), 60), (r"C:\testes".into(), 90)];
+    assert_eq!(rt.state.limits, both);
+    rt.update(|s, tx| s.detect_roots(tx));
+    assert_eq!(open().limits, both);
+    // Um prazo geral mais longo vale também para a pasta nova.
+    rt.update(|s, tx| s.set_days(200, tx));
+    rt.update(|s, tx| s.set_limit_folders(folders(&[r"C:\nova"]), tx));
+    assert_eq!(rt.state.limits, [(r"C:\nova".into(), 200)]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Sem os ajustes, o Faxina não sabe mais o que era protegido: oferece menos e avisa, até a pessoa conferir.
+#[test]
+fn unreadable_settings_offer_less_until_checked() {
+    let dir = scratch("perdidos");
+    let file = dir.join("p.json");
+    let open = || State::new(Prefs::at(&file), Lang::Pt);
+    let npm = {
+        let mut s = state();
+        scenes::results(&mut s);
+        s.items.into_iter().find(|i| i.id == "npm").unwrap()
+    };
+    let found = |s: &mut State| {
+        s.on_analyze(AnalyzeEvent::Item(Box::new(npm.clone())));
+        s.checked.contains("npm")
+    };
+    assert!(!open().lost_settings);
+    // O arquivo inteiro, e depois cada lista sozinha.
+    let broken = ["{ quebrado", r#"{"prazos": 3}"#, r#"{"protegidas": "x"}"#];
+    for text in broken {
+        std::fs::write(&file, text).unwrap();
+        let mut rt = Runtime::new(open(), view, (1080.0, 740.0), Env::new(true, 1.0));
+        rt.state.limits = vec![(r"C:\testes".into(), 15)];
+        rt.frame(0.0);
+        let warned = |rt: &Runtime<State>| format!("{:?}", rt.elements()).contains("Já conferi");
+        assert!(warned(&rt), "{text}");
+        let cfg = rt.state.config();
+        assert_eq!((cfg.stale_days, cfg.limits.len()), (365, 0));
+        assert!(!found(&mut rt.state));
+        rt.update(|s, tx| s.settings_checked(tx));
+        rt.frame(1.0);
+        rt.settle_all();
+        assert!(!warned(&rt));
+        let cfg = rt.state.config();
+        assert_eq!((cfg.stale_days, cfg.limits.len()), (30, 1));
+        assert!(found(&mut rt.state));
+        assert!(!open().lost_settings, "{text}");
+        assert_eq!(open().limits.len(), 1);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_folder_with_a_limit_says_when_it_does_nothing() {
+    let dir = scratch("fora");
+    for d in ["projetos/cliente", "outra"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let mut cfg = state().config();
+    cfg.project_roots = vec![dir.join("projetos")];
+    cfg.protected = vec![dir.join("sumiu")];
+    // Dentro da pasta de projetos, em volta dela, com outra caixa, fora e inexistente.
+    let of = ["projetos/cliente", "", "PROJETOS", "outra", "apagada"];
+    cfg.limits = of.map(|d| (dir.join(d), 15)).into();
+    let (lost, stray) = no_effect(&cfg);
+    assert_eq!(lost, [dir.join("sumiu"), dir.join("apagada")]);
+    assert_eq!(stray, [dir.join("outra")]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_row_says_which_limit_was_used() {
+    let mut rt = show(scenes::results, (1080.0, 740.0), true);
+    let said = |rt: &Runtime<State>| format!("{:?}", rt.elements()).contains("parado · prazo 15");
+    assert!(!said(&rt));
+    let idle = rt.state.items.iter_mut().find(|i| i.idle_days.is_some());
+    idle.unwrap().idle_limit = Some(15);
+    rt.frame(1.0);
+    assert!(said(&rt));
 }
 
 /// O tamanho com "até" é um teto: dizer "4,1 GB agora" prometeria o que ninguém mediu.
