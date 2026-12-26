@@ -166,6 +166,24 @@ fn cleanup() {
     cmd(r"set NPM_CONFIG_CACHE=%LOCALAPPDATA%\npm-cache&& npm cache add typescript@5.9.2");
     cmd("pip download --no-deps -d %RUNNER_TEMP%\\pip numpy");
 
+    // O pnpm, com o cache mudado na configuração dele: o comando tem que limpar o lugar que o Faxina conferiu, não esse.
+    let used = root.join("com-pnpm");
+    put(used.join("src/index.js"), 100);
+    cmd("npm install --global pnpm@10.30.1");
+    cmd(r"cd /d %USERPROFILE%\faxina-teste\com-pnpm&& pnpm add is-odd@3.0.1");
+    cmd(r"cd /d %USERPROFILE%\faxina-teste\com-pnpm&& pnpm store add typescript@5.9.2");
+    let local = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap());
+    let dlx = |cache: &Path| cache.join("dlx").join("a".repeat(32));
+    let (checked, moved) = (
+        dlx(&local.join("pnpm-cache")),
+        dlx(&home.join("outro-pnpm")),
+    );
+    for d in [&checked, &moved] {
+        put(d.join("pkg/index.js"), 100);
+        age(d);
+    }
+    cmd(r"pnpm config set cache-dir %USERPROFILE%\outro-pnpm");
+
     // Um aplicativo feito com Electron: sai o cache, fica o que é da pessoa.
     let app = PathBuf::from(env::var_os("APPDATA").unwrap()).join("FaxinaTeste");
     let mine = [
@@ -239,11 +257,20 @@ fn cleanup() {
     assert!(report.steps.iter().any(|s| s.id.starts_with("app-cache:")));
     assert!(mine.iter().all(|f| app.join(f).exists()));
     assert!(!caches.iter().any(|f| app.join(f).exists()));
-    for id in ["npm", "pip"] {
-        let s = report.steps.iter().find(|s| s.id == id);
+    for id in ["npm", "pip", "pnpm"] {
+        let s = report
+            .steps
+            .iter()
+            .find(|s| s.id.split(':').next() == Some(id));
         let s = s.unwrap_or_else(|| panic!("{id} não foi limpo"));
         assert!(s.error.is_none() && s.freed > 0, "{s:?}");
     }
+    assert!(!checked.join("pkg").exists() && moved.join("pkg/index.js").exists());
+    // O pacote que um projeto usa continua no armazém: dá para refazer sem internet.
+    fs::remove_dir_all(used.join("node_modules")).unwrap();
+    cmd(
+        r"cd /d %USERPROFILE%\faxina-teste\com-pnpm&& pnpm install --offline --frozen-lockfile&& node -e require('is-odd')",
+    );
     // As ferramentas seguem funcionando depois.
     cmd("npm --version && pip --version && git --version && cargo --version");
 }
