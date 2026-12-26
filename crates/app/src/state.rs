@@ -259,6 +259,7 @@ impl State {
         Config {
             project_roots: self.roots().to_vec(),
             stale_days: self.stale_days,
+            limits: vec![],
             protected: self.protected.clone(),
         }
     }

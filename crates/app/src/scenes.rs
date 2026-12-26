@@ -192,6 +192,7 @@ fn item(
         blocked: None,
         preselect: risk == Risk::Safe,
         idle_days: None,
+        idle_limit: None,
         by_hand: false,
         disk: (group != Group::Containers).then_some('C'),
     }

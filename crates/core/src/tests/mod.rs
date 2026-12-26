@@ -1,6 +1,7 @@
 //! Tudo aqui acontece dentro de uma pasta descartável, criada e apagada por cada teste.
 mod caches;
 mod in_use;
+mod limits;
 mod report;
 mod runner;
 mod safety;
@@ -74,6 +75,7 @@ impl Lab {
         let cfg = Config {
             project_roots: vec![at("code")],
             stale_days: 30,
+            limits: vec![],
             protected: vec![],
         };
         Self { base, env, cfg }
@@ -131,8 +133,9 @@ impl Lab {
     }
     fn found(&self) -> Vec<Entry> {
         let (cancel, mut out) = (AtomicBool::new(false), vec![]);
+        let limits = projects::Limits::new(&self.cfg);
         projects::scan(&self.at("code"), &cancel, &mut |u| {
-            out.extend(projects::entries(&self.env, &self.cfg, u, &cancel))
+            out.extend(projects::entries(&self.env, &limits, u, &cancel))
         });
         out
     }

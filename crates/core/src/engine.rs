@@ -116,6 +116,7 @@ pub(crate) fn analyze_in(
         env.measured.lock().unwrap().clear();
     }
     let guard = Guard::new(env, cfg);
+    let limits = projects::Limits::new(cfg);
     let (done, total) = (AtomicU32::new(0), AtomicU32::new(0));
     let (tx, rx) = channel::<Job>();
     let rx = Mutex::new(rx);
@@ -171,7 +172,7 @@ pub(crate) fn analyze_in(
                         Job::Temp => found(catalog::temp(env, cancel)),
                         Job::Docker => found(docker::prune(env, cancel).into_iter().collect()),
                         Job::Pnpm => found(packages::pnpm(env, cancel)),
-                        Job::Project(unit) => found(projects::entries(env, cfg, unit, cancel)),
+                        Job::Project(unit) => found(projects::entries(env, &limits, unit, cancel)),
                     }
                     done.fetch_add(1, Relaxed);
                     progress();

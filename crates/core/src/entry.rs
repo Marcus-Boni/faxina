@@ -75,6 +75,7 @@ impl Entry {
             blocked: None,
             preselect: false,
             idle_days: None,
+            idle_limit: None,
             by_hand: false,
             disk: None,
         };

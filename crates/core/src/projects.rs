@@ -340,14 +340,67 @@ pub(crate) fn holds_clone(modules: &Path) -> bool {
     })
 }
 
+/// Há quantos dias um projeto precisa estar parado. Toda dúvida resolve para o prazo maior, que oferece menos.
+pub(crate) struct Limits {
+    general: u32,
+    /// Pasta real, prazo, e se ele só pode aumentar o que valeria sem ele.
+    rules: Vec<(PathBuf, u32, bool)>,
+}
+
+impl Limits {
+    pub fn new(cfg: &Config) -> Self {
+        // Com zero, tudo pareceria parado.
+        let sane = |days: u32| days.clamp(1, 365);
+        let rule = |(dir, days): &(PathBuf, u32)| {
+            if let Ok(real) = dir.canonicalize() {
+                return Some((real, sane(*days), false));
+            }
+            // Renomeada, ou não abre: os projetos dela podem estar ali por perto, e um prazo longo não cai em silêncio.
+            let near = dir.ancestors().skip(1);
+            let near = near.filter_map(|a| a.canonicalize().ok()).next()?;
+            Some((near, sane(*days), true))
+        };
+        Self {
+            general: sane(cfg.stale_days),
+            rules: cfg.limits.iter().filter_map(rule).collect(),
+        }
+    }
+
+    /// `None`: não dá para saber onde o projeto está de verdade.
+    fn days(&self, root: &Path) -> Option<u32> {
+        if self.rules.is_empty() {
+            return Some(self.general);
+        }
+        let root = root.canonicalize().ok()?;
+        let around = self.rules.iter().filter(|r| !r.2 && root.starts_with(&r.0));
+        let closest = around.max_by_key(|r| (r.0.components().count(), r.1));
+        // O projeto é julgado inteiro, com o que há dentro dele: um prazo longo em uma subpasta segura tudo.
+        let holds =
+            |r: &&(PathBuf, u32, bool)| r.0.starts_with(&root) || r.2 && root.starts_with(&r.0);
+        let least = self.rules.iter().filter(holds).map(|r| r.1).max();
+        Some(
+            closest
+                .map_or(self.general, |r| r.1)
+                .max(least.unwrap_or(0)),
+        )
+    }
+}
+
 /// Uma linha na tela por projeto e por tipo de pasta. Vazio se o projeto não está comprovadamente parado.
-pub(crate) fn entries(env: &Env, cfg: &Config, mut unit: Unit, cancel: &AtomicBool) -> Vec<Entry> {
-    let stale = cfg.stale_days * DAY;
-    let Some(last) = last_touched(env, &mut unit, stale, cancel) else {
+pub(crate) fn entries(
+    env: &Env,
+    limits: &Limits,
+    mut unit: Unit,
+    cancel: &AtomicBool,
+) -> Vec<Entry> {
+    let Some(limit) = limits.days(&unit.root) else {
+        return vec![];
+    };
+    let Some(last) = last_touched(env, &mut unit, limit * DAY, cancel) else {
         return vec![];
     };
     let idle = (age(last).as_secs() / DAY.as_secs()) as u32;
-    if idle < cfg.stale_days {
+    if idle < limit {
         return vec![];
     }
     unit.modules.retain(|m| !holds_clone(m));
@@ -370,6 +423,7 @@ pub(crate) fn entries(env: &Env, cfg: &Config, mut unit: Unit, cancel: &AtomicBo
         // Um servidor do projeto no ar usa as dependências dele. Com o perfil inteiro em git, tudo estaria em uso.
         e.workplace = Some(unit.root.clone()).filter(|r| !env.home.starts_with(r));
         e.item.idle_days = Some(idle);
+        e.item.idle_limit = Some(limit).filter(|l| *l != limits.general);
         e
     };
     let pnpm = unit
@@ -459,7 +513,7 @@ pub(crate) fn lookup(env: &Env, cfg: &Config, id: &str, cancel: &AtomicBool) -> 
     if unit.kind == Kind::Plain && above.any(|a| MARKS.iter().any(|m| exists(&a.join(m)))) {
         return None;
     }
-    entries(env, cfg, unit, cancel)
+    entries(env, &Limits::new(cfg), unit, cancel)
         .into_iter()
         .find(|e| e.item.id == id)
 }

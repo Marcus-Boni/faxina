@@ -116,6 +116,8 @@ pub struct Item {
     pub preselect: bool,
     /// Dias sem alteração, para projetos parados.
     pub idle_days: Option<u32>,
+    /// O prazo que valeu para o projeto, quando não é o geral.
+    pub idle_limit: Option<u32>,
     /// "Marcar tudo" pula: custa caro refazer, e a pessoa decide um a um.
     pub by_hand: bool,
     /// Disco do Windows que ganha o espaço. O que o Docker solta fica no disco virtual dele.
@@ -127,6 +129,8 @@ pub struct Config {
     /// Pastas onde procurar projetos.
     pub project_roots: Vec<PathBuf>,
     pub stale_days: u32,
+    /// Prazo próprio, em dias, para os projetos de uma pasta.
+    pub limits: Vec<(PathBuf, u32)>,
     /// Pastas que a pessoa mandou nunca tocar, nem o que está dentro nem o que está em volta.
     pub protected: Vec<PathBuf>,
 }
