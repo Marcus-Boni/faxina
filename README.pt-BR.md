@@ -30,7 +30,7 @@ Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde fica
 - **Mudar o cache de lugar:** se outro disco tem mais espaço livre, mostra o comando que leva o cache do npm ou do pip para lá e depois acha o que ficou para trás. Depois, o Ctrl+K mostra como trazer de volta.
 - **Teclado:** Ctrl+K busca qualquer ação, menos apagar.
 
-O Faxina só roda quando você abre. Não fica na bandeja nem envia dados para lugar nenhum.
+Ao abrir a janela, o Faxina consulta o GitHub uma vez. Se houver uma versão estável mais nova, um link na lateral abre a publicação no navegador. Você pode desligar a consulta em **Ajustes → Verificar atualizações ao abrir**. Não há download automático, telemetria nem envio de dados da análise. A limpeza funciona sem internet e o programa não fica na bandeja.
 
 ## Linha de comando
 

@@ -12,6 +12,7 @@ mod state;
 mod tests;
 mod theme;
 mod ui;
+mod update;
 
 use lang::Lang;
 use rune::prefs::Prefs;
@@ -85,7 +86,14 @@ fn main() {
             s.placement = Some(p);
             false
         })
-        .on_ready(move |_| ready.update(|s, tx| s.analyze(tx)))
+        .on_ready(move |_| {
+            ready.update(move |s, tx| {
+                if !headless {
+                    s.check_for_update();
+                }
+                s.analyze(tx);
+            })
+        })
         .on_close_request(|s: &mut State, _| {
             if s.can_close() {
                 CloseResponse::Close

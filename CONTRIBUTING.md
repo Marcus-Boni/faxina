@@ -25,7 +25,9 @@ The scenes are listed in `crates/app/src/scenes.rs`.
 2. The list of protected folders is checked at the moment of deletion, not only on screen.
 3. Tests that delete work only in temporary folders they create.
 4. Each item says what is lost. Items that lose data never come selected.
-5. No network, no telemetry, nothing in the background.
+5. No telemetry or background service. Only the desktop window may check the latest public GitHub release at startup, when enabled. Keep scans, cleanup, CLI and automated tests offline by default.
+
+To preview the update link with simulated versions, use `cargo run -p faxina -- --scene atualizacao --snap update.png`. To exercise the live GitHub request and check the URL emitted by the link, run `cargo test -p faxina update_from_github -- --ignored --nocapture`.
 
 ## Where things go
 

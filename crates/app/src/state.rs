@@ -7,6 +7,7 @@ use crate::lang::Lang;
 use crate::map::{self, Marks, Tile};
 use crate::memory::Memory;
 use crate::record::{self, Record};
+use crate::update::{self, Release};
 use faxina_core::disk::{
     tree::{self, Tree},
     walk::Stats,
@@ -119,6 +120,8 @@ pub struct State {
     pub placement: Option<WindowPlacement>,
     pub handle: Option<AppHandle<State>>,
     pub screen: Screen,
+    pub check_updates: bool,
+    pub update: Option<Release>,
 
     pub volumes: Vec<Volume>,
     pub items: Vec<Item>,
@@ -219,7 +222,8 @@ pub struct State {
 }
 
 /// Tudo o que o Faxina grava nas preferências.
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 13] = [
+    "atualizacoes",
     "tema",
     "idioma",
     "dias",
@@ -313,7 +317,10 @@ impl State {
             .collect();
         let order = Order::from_saved(prefs.get("ordem"));
         let compact = prefs.get("compacta").unwrap_or(false);
+        let check_updates = prefs.get("atualizacoes").unwrap_or(!lost_settings);
         Self {
+            check_updates,
+            update: None,
             kits: [crate::theme::kit(false), crate::theme::kit(true)],
             lang,
             scheme,
@@ -481,6 +488,33 @@ impl State {
                 self.checked.insert(id.clone());
             }
             self.own(&id, !all);
+        }
+    }
+
+    pub fn check_for_update(&self) {
+        let Some(h) = self.handle.clone() else { return };
+        if !self.check_updates {
+            return;
+        }
+        work(
+            "faxina-versao",
+            h.clone(),
+            move || {
+                if let Some(body) = update::latest()
+                    && let Some(release) = update::newer(env!("CARGO_PKG_VERSION"), &body)
+                {
+                    h.update(move |s, tx| s.offer_update(release, tx));
+                }
+            },
+            |_, _| {},
+        );
+    }
+
+    pub fn offer_update(&mut self, release: Release, tx: &mut Tx) {
+        // Pode ter sido desligado enquanto a consulta estava em andamento.
+        if self.check_updates {
+            tx.announce(release.label(self.lang), LiveRegion::Polite);
+            self.update = Some(release);
         }
     }
 

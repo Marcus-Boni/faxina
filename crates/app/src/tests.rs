@@ -563,7 +563,7 @@ fn a_new_list_starts_at_the_top() {
     assert_ne!(s.explore.list(), c);
 }
 
-/// Só o clique abre a página, e é o navegador que acessa a internet.
+/// A consulta automática não abre o navegador.
 #[test]
 fn versions_open_in_the_browser_and_only_on_request() {
     let mut rt = show(scenes::settings, (1080.0, 1200.0), true);
@@ -574,6 +574,74 @@ fn versions_open_in_the_browser_and_only_on_request() {
         rt.take_url_requests(),
         ["https://github.com/Marcus-Boni/faxina/releases"]
     );
+}
+
+#[test]
+fn update_does_not_take_focus_and_opens_only_its_release() {
+    let url = "https://github.com/Marcus-Boni/faxina/releases/tag/v0.6.0";
+    for dark in [true, false] {
+        let mut rt = show(scenes::results, crate::ui::SMALLEST, dark);
+        rt.update(|_, tx| tx.focus("simulate", true));
+        rt.frame(0.0);
+        assert_eq!(focus(&rt), "simulate");
+        assert!(spoken(&rt, "update").is_empty());
+        let body = br#"{"tag_name":"v0.6.0","draft":false,"prerelease":false,"html_url":"https://example.org"}"#;
+        let release = crate::update::newer("0.5.0", body).unwrap();
+        rt.update(move |s, tx| s.offer_update(release, tx));
+        rt.frame(0.0);
+        rt.settle_all();
+        assert_eq!(spoken(&rt, "update"), "Versão 0.6.0 disponível");
+        assert_eq!(focus(&rt), "simulate");
+        assert!(rt.take_url_requests().is_empty());
+        rt.click("update");
+        rt.frame(0.0);
+        assert_eq!(rt.take_url_requests(), [url]);
+        rt.update(|s, tx| {
+            s.lang = Lang::En;
+            tx.focus("update", true);
+        });
+        rt.frame(0.0);
+        assert_eq!(spoken(&rt, "update"), "Version 0.6.0 available");
+        press(&mut rt, Key::Enter, false);
+        assert_eq!(rt.take_url_requests(), [url]);
+    }
+}
+
+#[test]
+fn disabling_update_checks_persists_and_ignores_a_late_response() {
+    let mut rt = show(scenes::settings, (1080.0, 1600.0), true);
+    assert!(rt.state.check_updates);
+    rt.click("check-updates");
+    rt.frame(0.0);
+    assert!(!rt.state.check_updates);
+    let mut sample = state();
+    scenes::update(&mut sample);
+    let release = sample.update.unwrap();
+    rt.update(move |s, tx| s.offer_update(release, tx));
+    rt.frame(0.0);
+    assert!(rt.state.update.is_none());
+    let prefs = std::mem::replace(&mut rt.state.prefs, Prefs::memory());
+    assert!(!State::new(prefs, Lang::Pt).check_updates);
+}
+
+#[test]
+#[ignore = "consulta a publicação real no GitHub"]
+fn update_from_github_opens_the_published_page() {
+    let body = crate::update::latest().expect("GitHub indisponível");
+    let data: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let release = crate::update::newer("0.5.0", &body).unwrap();
+    let mut rt = show(scenes::results, crate::ui::SMALLEST, true);
+    rt.update(move |s, tx| s.offer_update(release, tx));
+    rt.frame(0.0);
+    rt.settle_all();
+    let label = spoken(&rt, "update");
+    assert!(label.contains(data["tag_name"].as_str().unwrap().trim_start_matches('v')));
+    assert!(rt.take_url_requests().is_empty());
+    rt.click("update");
+    rt.frame(0.0);
+    let urls = rt.take_url_requests();
+    assert_eq!(urls, [data["html_url"].as_str().unwrap()]);
+    println!("0.5.0 → {label} → {}", urls[0]);
 }
 
 #[test]
