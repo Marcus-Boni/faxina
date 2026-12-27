@@ -569,7 +569,7 @@ fn folders(s: &State, k: &Kit, f: Folders) -> El {
                             );
                         })
                         .build(k)
-                        .key("add"),
+                        .key(format!("{}-add", f.key)),
                 ),
         )
         .children(f.note)

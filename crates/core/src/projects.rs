@@ -450,11 +450,27 @@ fn by_rules(
     let Some(project) = limits.days(&unit.root) else {
         return vec![];
     };
-    let Some(last) = last_touched(env, &mut unit, project * DAY, cancel) else {
+    let mut names = vec![];
+    let Some(last) = last_touched(env, &mut unit, project * DAY, &mut names, cancel) else {
         return vec![];
     };
+    let root = unit.root.clone();
     let mut out = vec![];
+    // Só ao lado de um arquivo que o git enxerga: dentro de uma pasta toda ignorada pode morar outro projeto, em uso e
+    // sem nada que diga o que ali é descartável.
+    let known = |rule: &Rule, p: &Path| {
+        let dir = p.parent().and_then(|d| d.strip_prefix(&root).ok());
+        let Some(dir) = dir.and_then(Path::to_str) else {
+            return false;
+        };
+        let dir = dir.replace('\\', "/").to_lowercase();
+        names.iter().any(|n| {
+            let (at, file) = n.rsplit_once('/').unwrap_or(("", n));
+            at == dir && rule.beside(file)
+        })
+    };
     for (rule, mut paths) in limits.own.iter().zip(std::mem::take(&mut unit.ruled)) {
+        paths.retain(|p| known(rule, p));
         let limit = project.max(rule.days.clamp(1, 365));
         let idle = days(last);
         if idle < limit {
@@ -526,7 +542,7 @@ fn usual(env: &Env, limits: &Limits, mut unit: Unit, cancel: &AtomicBool) -> Vec
     let Some(limit) = limits.days(&unit.root) else {
         return vec![];
     };
-    let Some(last) = last_touched(env, &mut unit, limit * DAY, cancel) else {
+    let Some(last) = last_touched(env, &mut unit, limit * DAY, &mut vec![], cancel) else {
         return vec![];
     };
     let idle = days(last);
@@ -636,11 +652,13 @@ pub(crate) fn lookup(env: &Env, cfg: &Config, id: &str, cancel: &AtomicBool) -> 
         .find(|e| e.item.id == id)
 }
 
-/// Última alteração feita por gente. `None` = não deu para saber, ou é recente: o projeto não está parado.
+/// Última alteração feita por gente. `None` = não deu para saber, ou é recente: o projeto não está parado. `seen` recebe
+/// os arquivos que o git enxerga.
 fn last_touched(
     env: &Env,
     unit: &mut Unit,
     stale: Duration,
+    seen: &mut Vec<String>,
     cancel: &AtomicBool,
 ) -> Option<SystemTime> {
     // Instalar ou compilar hoje é usar o projeto, mesmo sem mudar uma linha. É barato de ver e descarta a maioria, por
@@ -690,6 +708,7 @@ fn last_touched(
         if !unit.nested.iter().all(|r| idle(r, &mut newest)) {
             return None;
         }
+        *seen = names;
     }
     // Conta também o que não vai ser oferecido, como um `node_modules` que ninguém mandou o git ignorar.
     let in_use = |p: &Path| judged.iter().any(|(top, idle)| !idle && p.starts_with(top));

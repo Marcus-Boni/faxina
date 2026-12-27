@@ -5,7 +5,7 @@ use crate::measure::{self, DRIVE_FIXED, wide};
 use crate::model::*;
 use crate::projects::Unit;
 use crate::{catalog, clean as cleaning, docker, packages, projects};
-use faxina_disk::lock::programs;
+use faxina_disk::lock::{programs, without_asker};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -248,7 +248,8 @@ pub(crate) fn simulate_in(env: &Env, cfg: &Config, items: &[Item], cancel: &Canc
         Mutex::new(vec![]),
         catalog::Memo::default(),
     );
-    let open = programs();
+    // A limpeza pergunta de novo, sem este desconto.
+    let open = without_asker(programs());
     std::thread::scope(|s| {
         for _ in 0..WORKERS {
             s.spawn(|| {

@@ -1159,23 +1159,17 @@ fn moving_a_cache_is_offered_only_when_it_helps() {
     scenes::results(&mut s);
     let found = |s: &State| crate::ui::movable(s);
     assert_eq!(found(&s).len(), 1);
-    let guide = crate::ui::Guide {
+    let mut guide = crate::ui::Guide {
         of: found(&s)[0],
         folder: r"D:\npm-cache".into(),
         account: "S-1-5-21-1".into(),
-        copied: None,
+        copied: false,
     };
-    let [go, back] = guide.commands();
-    // A pasta nasce fechada antes de o npm passar a usá-la.
+    // A variável só muda se a pasta nasceu e foi fechada para as outras contas.
     assert_eq!(
-        go.lines().collect::<Vec<_>>(),
-        [
-            r#"md "D:\npm-cache""#,
-            r#"icacls "D:\npm-cache" /inheritance:r /grant:r "*S-1-5-21-1:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F""#,
-            r#"setx NPM_CONFIG_CACHE "D:\npm-cache""#,
-        ]
+        guide.command(),
+        r#"cmd /c "md D:\npm-cache && icacls D:\npm-cache /inheritance:r /grant:r *S-1-5-21-1:(OI)(CI)F *S-1-5-18:(OI)(CI)F && setx NPM_CONFIG_CACHE D:\npm-cache""#
     );
-    assert_eq!(back, r"reg delete HKCU\Environment /v NPM_CONFIG_CACHE /f");
     // Sem permissão por pasta não dá para fechá-la.
     s.volumes[1].ntfs = false;
     assert!(found(&s).is_empty());
@@ -1187,7 +1181,21 @@ fn moving_a_cache_is_offered_only_when_it_helps() {
     let at = npm(&s);
     s.items[at].disk = Some('D');
     assert!(found(&s).is_empty() && named(&s) == 0);
+    // Foi a variável que o pôs lá: o guia ensina a volta, e o comando apaga a variável.
+    s.placed = vec![("npm", r"D:\npm-cache".into())];
+    guide.of = found(&s)[0];
+    assert_eq!(
+        guide.of.name(Lang::Pt),
+        "Trazer o cache do npm de volta para o disco C:"
+    );
+    assert_eq!(
+        guide.command(),
+        r#"powershell -NoProfile -Command "[Environment]::SetEnvironmentVariable('NPM_CONFIG_CACHE', '', 'User')""#
+    );
+    // Quem escolheu outra pasta no C: perderia essa escolha.
     s.items[at].disk = Some('C');
+    assert!(found(&s).is_empty() && named(&s) == 0);
+    s.placed.clear();
     // O outro disco está mais cheio, ou não há outro.
     s.volumes[1].free = 1;
     assert!(found(&s).is_empty());
@@ -1217,11 +1225,86 @@ fn the_move_guide_opens_copies_and_closes() {
     press(&mut rt, rune::Key::Command('k'), false);
     assert!(rt.state.screen == crate::state::Screen::Clean && rt.state.palette.is_none());
     assert!(!format!("{:?}", rt.elements()).contains("Copiado"));
-    rt.click("cmd-0/copy");
+    rt.click("copy-command");
     rt.frame(1.0);
     assert!(format!("{:?}", rt.elements()).contains("Copiado"));
     press(&mut rt, rune::Key::Escape, false);
     assert!(rt.state.moving.is_none());
+    // Reaberto, mostra a mesma pasta, mesmo que ela já exista.
+    let folder = rt.state.guided[0].folder.clone();
+    rt.state.guided[0].folder = format!("{folder}-criada");
+    rt.click("move-npm");
+    assert_eq!(
+        rt.state.moving.as_ref().unwrap().folder,
+        format!("{folder}-criada")
+    );
+}
+
+/// A lista de ações muda sozinha quando uma limpeza termina: o Enter faz a que estava marcada, ou nada.
+#[test]
+fn the_marked_action_stays_the_same_when_the_list_changes() {
+    let mut rt = show(scenes::cleaning, (1080.0, 740.0), true);
+    let open = |rt: &mut Runtime<State>| {
+        press(rt, rune::Key::Command('k'), false);
+        rt.frame(1.0);
+        rt.settle_all();
+    };
+    open(&mut rt);
+    let first = |s: &State| crate::ui::matching(s, "")[0].name.clone();
+    assert_eq!(first(&rt.state), "Parar a limpeza");
+    press(&mut rt, rune::Key::Down, false);
+    rt.update(|s, _| scenes::results(s));
+    rt.update(|s, _| s.flow = Flow::Pick);
+    rt.frame(1.0);
+    assert_eq!(first(&rt.state), "Analisar de novo");
+    press(&mut rt, rune::Key::Enter, false);
+    assert!(rt.state.screen == crate::state::Screen::Explore && rt.state.palette.is_none());
+
+    // A marcada sumiu.
+    let mut rt = show(scenes::cleaning, (1080.0, 740.0), true);
+    open(&mut rt);
+    rt.update(|s, _| s.flow = Flow::Pick);
+    rt.frame(1.0);
+    press(&mut rt, rune::Key::Enter, false);
+    assert!(rt.state.palette.is_some() && rt.state.analyzing.is_none());
+    press(&mut rt, rune::Key::Escape, false);
+
+    // Parar vale daqui, e uma vez só.
+    let mut rt = show(scenes::cleaning, (1080.0, 740.0), true);
+    open(&mut rt);
+    press(&mut rt, rune::Key::Enter, false);
+    assert!(matches!(&rt.state.flow, Flow::Cleaning(r) if r.stopping));
+    assert!(crate::ui::matching(&rt.state, "parar a limpeza").is_empty());
+}
+
+/// "Proteger uma pasta" e as outras levam ao botão certo dos Ajustes, sem abrir a janela de escolher.
+#[test]
+fn folder_actions_land_on_their_button() {
+    for (find, key) in [
+        ("adicionar projetos", "roots-add"),
+        ("outro prazo", "limits-add"),
+        ("proteger", "protected-add"),
+        ("criar regra", "input"),
+    ] {
+        let mut rt = show(scenes::results, (1080.0, 740.0), true);
+        rt.update(|s, _| s.palette = Some(crate::ui::Palette::open(s, find)));
+        rt.frame(1.0);
+        rt.settle_all();
+        assert_eq!(crate::ui::matching(&rt.state, find).len(), 1, "{find}");
+        press(&mut rt, rune::Key::Enter, false);
+        rt.frame(1.0);
+        rt.settle_all();
+        assert_eq!(focus(&rt), key, "{find}");
+    }
+}
+
+/// Trocar de tela pelo teclado fecha o painel Exibir.
+#[test]
+fn leaving_the_screen_closes_the_view_panel() {
+    let mut rt = show(scenes::results, (1080.0, 740.0), true);
+    rt.update(|s, _| s.options = true);
+    press(&mut rt, rune::Key::Command('4'), false);
+    assert!(!rt.state.options);
 }
 
 fn rule(folder: &str, beside: &str, days: u32) -> faxina_core::Rule {
@@ -1847,7 +1930,11 @@ fn no_action_deletes_or_confirms_from_any_screen() {
 #[test]
 fn the_action_search_works_from_the_keyboard_alone() {
     let mut rt = show(scenes::results, (860.0, 480.0), true);
-    let at = |rt: &Runtime<State>| rt.state.palette.as_ref().map(|p| p.at);
+    let at = |rt: &Runtime<State>| {
+        let p = rt.state.palette.as_ref()?;
+        let mut shown = crate::ui::matching(&rt.state, &p.find.text).into_iter();
+        shown.position(|a| a.name == p.at)
+    };
     press(&mut rt, Key::Command('k'), false);
     rt.frame(1.0);
     rt.settle_all();

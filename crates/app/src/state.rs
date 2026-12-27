@@ -156,6 +156,10 @@ pub struct State {
     pub palette: Option<crate::ui::Palette>,
     /// O guia para mudar um cache de disco, quando aberto.
     pub moving: Option<crate::ui::Guide>,
+    /// Os guias já abertos nesta sessão.
+    pub guided: Vec<crate::ui::Guide>,
+    /// Os caches que uma variável do Windows já manda para outra pasta.
+    pub placed: Vec<(&'static str, PathBuf)>,
     working: Cancel,
     pub close_when_done: bool,
     /// O que a última limpeza ia fazer, para saber o que faltou.
@@ -343,6 +347,8 @@ impl State {
             confirm: false,
             palette: None,
             moving: None,
+            guided: vec![],
+            placed: vec![],
             working: Cancel::default(),
             close_when_done: false,
             asked: vec![],
@@ -498,6 +504,7 @@ impl State {
         self.stale = false;
         self.progress = (0, 0);
         self.volumes = faxina_core::volumes();
+        self.placed = crate::ui::placed();
         self.generation += 1;
         let (generation, cancel, mut cfg) = (self.generation, Cancel::default(), self.config());
         self.analyzing = Some(cancel.clone());
@@ -984,6 +991,7 @@ impl State {
 
     pub fn enter(&mut self, to: Screen) {
         self.screen = to;
+        self.options = false;
         // Durante a limpeza a barra soma sobre o que foi lido no começo.
         if to == Screen::Explore && self.handle.is_some() && !matches!(self.flow, Flow::Cleaning(_))
         {

@@ -259,6 +259,26 @@ pub fn programs() -> Vec<Program> {
     .collect()
 }
 
+/// Tira quem pergunta: `faxina simulate <projeto>` cita a pasta sem usá-la, e quem o chamou repete a mesma linha.
+pub fn without_asker(mut programs: Vec<Program>) -> Vec<Program> {
+    let all = processes().unwrap_or_default();
+    let me = std::process::id();
+    let (mut at, mut above) = (me, vec![]);
+    while let Some(p) = all.iter().find(|p| p.pid == at)
+        && !above.contains(&p.ppid)
+    {
+        at = p.ppid;
+        above.push(at);
+    }
+    programs.retain(|p| p.pid != me);
+    for p in &mut programs {
+        if above.contains(&p.pid) {
+            p.line.clear();
+        }
+    }
+    programs
+}
+
 /// Quem roda ou está dentro desta pasta, ou a cita na linha de comando. O node e o python leem um script e o fecham:
 /// nenhum arquivo fica preso, mas o próximo `require` quebra se a pasta sumir.
 pub fn running_in(programs: &[Program], dir: &Path) -> Vec<String> {
@@ -486,6 +506,28 @@ mod tests {
             p.line
                 .contains(&*plain(&exe.file_stem().unwrap().to_string_lossy()))
         );
+    }
+    #[test]
+    fn who_asks_does_not_count_as_using_the_folder() {
+        let me = std::process::id();
+        let all = processes().unwrap();
+        let above = all.iter().find(|p| p.pid == me).unwrap().ppid;
+        let dir = Path::new(r"C:\nao\existe\app");
+        let citing = |pid, cwd: &str| Program {
+            pid,
+            image: String::new(),
+            line: plain(&format!(
+                r#"faxina simulate "node_modules:{}""#,
+                dir.display()
+            )),
+            cwd: plain(cwd),
+        };
+        let left = |list| running_in(&without_asker(list), dir).len();
+        assert_eq!(running_in(&[citing(me, "")], dir).len(), 1);
+        assert_eq!(left(vec![citing(me, ""), citing(above, "")]), 0);
+        // Quem chamou e está mesmo dentro da pasta conta, assim como qualquer outro programa.
+        assert_eq!(left(vec![citing(above, r"C:\nao\existe\app")]), 1);
+        assert_eq!(left(vec![citing(4, "")]), 1);
     }
     /// `node server.js` aberto na pasta não a cita em lugar nenhum.
     #[test]

@@ -8,11 +8,21 @@ use rune::{ColorScheme, El, Key, KeyEvent, TextEdit, Tx, col, row, spacer, text}
 use rune_kit::search::Fold;
 use rune_kit::{Dialog, Kit, TextInput, glyphs};
 
-#[derive(Default)]
 pub struct Palette {
     pub find: TextEdit,
-    /// A linha marcada, contada no que a busca deixou.
-    pub at: usize,
+    /// O nome da ação marcada. A posição não serve: a lista muda sozinha quando uma análise ou uma limpeza termina, e o
+    /// Enter faria outra coisa.
+    pub at: String,
+}
+
+impl Palette {
+    pub fn open(s: &State, find: &str) -> Self {
+        let first = matching(s, find).into_iter().next();
+        Self {
+            find: TextEdit::new(find),
+            at: first.map(|a| a.name).unwrap_or_default(),
+        }
+    }
 }
 
 type Run = Box<dyn Fn(&mut State, &mut Tx)>;
@@ -65,6 +75,14 @@ pub fn actions(s: &State) -> Vec<Action> {
         let keys = if pick { "Ctrl+R" } else { "" };
         let name = l.t("Analisar de novo", "Analyze again");
         add(name.into(), keys, Box::new(run));
+    }
+    if matches!(&s.flow, Flow::Cleaning(r) if !r.stopping) {
+        let run = |s: &mut State, _: &mut Tx| {
+            s.enter(Screen::Clean);
+            s.stop();
+        };
+        let name = l.t("Parar a limpeza", "Stop the cleanup");
+        add(name.into(), "", Box::new(run));
     }
     if s.can_simulate() {
         let run = |s: &mut State, _: &mut Tx| {
@@ -168,7 +186,7 @@ pub fn actions(s: &State) -> Vec<Action> {
         for m in super::movable(s) {
             let run = move |s: &mut State, _: &mut Tx| {
                 s.enter(Screen::Clean);
-                s.moving = super::Guide::open(m);
+                super::Guide::open(s, m);
             };
             add(m.name(l), "", Box::new(run));
         }
@@ -201,12 +219,30 @@ pub fn actions(s: &State) -> Vec<Action> {
             };
             add(name, "", Box::new(move |s, tx| s.set_days(d, tx)));
         }
-        let run = |s: &mut State, tx: &mut Tx| {
-            s.enter(Screen::Settings);
-            tx.focus_when_shown_in("settings-list", "rule-folder", true);
-        };
-        let name = l.t("Criar uma regra sua", "Create a rule of your own");
-        add(name.into(), "", Box::new(run));
+        for (key, name) in [
+            (
+                "roots-add",
+                l.t("Adicionar uma pasta de projetos", "Add a project folder"),
+            ),
+            (
+                "limits-add",
+                l.t("Dar outro prazo a uma pasta", "Give a folder its own limit"),
+            ),
+            (
+                "protected-add",
+                l.t("Proteger uma pasta", "Protect a folder"),
+            ),
+            (
+                "rule-folder",
+                l.t("Criar uma regra sua", "Create a rule of your own"),
+            ),
+        ] {
+            let run = move |s: &mut State, tx: &mut Tx| {
+                s.enter(Screen::Settings);
+                tx.focus_when_shown_in("settings-list", key, true);
+            };
+            add(name.into(), "", Box::new(run));
+        }
         if s.roots.is_some() {
             let name = l.t(
                 "Detectar as pastas de projetos sozinho",
@@ -292,7 +328,7 @@ pub fn matching(s: &State, find: &str) -> Vec<Action> {
 pub fn toggle(s: &mut State) {
     s.options = false;
     s.palette = match s.palette {
-        None if !s.confirm => Some(Palette::default()),
+        None if !s.confirm => Some(Palette::open(s, "")),
         _ => None,
     };
 }
@@ -308,11 +344,12 @@ fn run(s: &mut State, name: &str, tx: &mut Tx) {
 fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(p) = &s.palette else { return false };
     let shown = matching(s, &p.find.text);
-    let (at, last) = (
-        p.at.min(shown.len().saturating_sub(1)),
-        shown.len().max(1) - 1,
-    );
+    let last = shown.len().max(1) - 1;
+    let marked = shown.iter().position(|a| a.name == p.at);
+    let at = marked.unwrap_or(0);
     let to = match e.key {
+        // A ação marcada sumiu: a seta marca a primeira.
+        Key::Down | Key::Up if marked.is_none() => 0,
         Key::Down if at == last => 0,
         Key::Down => at + 1,
         Key::Up if at == 0 => last,
@@ -320,16 +357,16 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::PageDown => (at + 8).min(last),
         Key::PageUp => at.saturating_sub(8),
         Key::Enter => {
-            if let Some(a) = shown.get(at) {
-                run(s, &a.name, tx);
+            if marked.is_some() {
+                run(s, &shown[at].name, tx);
             }
             return true;
         }
         _ => return false,
     };
     tx.scroll_into_view(format!("act-{to}"));
-    if let Some(p) = &mut s.palette {
-        p.at = to;
+    if let (Some(p), Some(a)) = (&mut s.palette, shown.get(to)) {
+        p.at = a.name.clone();
     }
     true
 }
@@ -338,19 +375,21 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(p) = &s.palette else { return };
     let l = s.lang;
     let shown = matching(s, &p.find.text);
-    let at = p.at.min(shown.len().saturating_sub(1));
+    let at = shown.iter().position(|a| a.name == p.at);
     let find = l.t("O que você quer fazer?", "What do you want to do?");
     let input = TextInput::new(&p.find)
         .placeholder(find)
         .label(find)
         .leading_icon(&glyphs::SEARCH)
         .width(None)
-        .active_descendant((!shown.is_empty()).then(|| format!("act-{at}")))
+        .active_descendant(at.map(|i| format!("act-{i}")))
         .on_key_preview(on_key)
         // Outra busca é outra lista: a marca volta ao começo.
         .on_change(|s: &mut State, _| {
-            if let Some(p) = &mut s.palette {
-                p.at = 0;
+            if let Some(p) = &s.palette {
+                let first = matching(s, &p.find.text).into_iter().next();
+                let first = first.map(|a| a.name).unwrap_or_default();
+                s.palette.as_mut().unwrap().at = first;
             }
         })
         .on_edit_opt(|s: &mut State| s.palette.as_mut().map(|p| &mut p.find))
@@ -362,7 +401,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
         let mut line = row()
             .key(format!("act-{i}"))
             .role("option")
-            .a11y_selected(i == at)
+            .a11y_selected(at == Some(i))
             .label(a.name.clone())
             .h(36.0)
             .w_full()
@@ -370,7 +409,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .gap(12.0)
             .center_y()
             .radius(8.0)
-            .fill(if i == at {
+            .fill(if at == Some(i) {
                 k.c.layer_02
             } else {
                 k.c.layer_02.alpha(0.0)
@@ -378,7 +417,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .border(
                 1.0,
                 k.c.text_base
-                    .alpha((i == at && k.is_increased_contrast()) as u8 as f32),
+                    .alpha((at == Some(i) && k.is_increased_contrast()) as u8 as f32),
             )
             .hover(k.c.hover)
             .on_press(move |s: &mut State, tx: &mut Tx| run(s, &name, tx))

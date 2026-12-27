@@ -1,74 +1,108 @@
-//! Guia para levar o cache do npm ou do pip a outro disco. O Faxina só ensina: quem muda é a pessoa.
+//! Guia para levar o cache do npm ou do pip a outro disco, e trazer de volta. O Faxina só ensina: quem muda é a pessoa.
 use crate::lang::Lang;
 use crate::state::State;
 use crate::theme;
 use rune::{El, LiveRegion, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use std::path::{Path, PathBuf};
 
 /// Qual cache, e para onde.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Move {
     tool: &'static str,
     to: char,
+    /// De volta à pasta de costume.
+    back: bool,
 }
 
-/// O guia aberto, com o que os comandos precisam.
+/// O guia aberto, com o que o comando precisa.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Guide {
     pub of: Move,
+    /// A pasta nova; na volta, a que fica para trás.
     pub folder: String,
     /// O SID da conta, única dona da pasta nova.
     pub account: String,
-    /// O último comando copiado.
-    pub copied: Option<usize>,
+    pub copied: bool,
+}
+
+fn var(tool: &str) -> &'static str {
+    match tool {
+        "npm" => "NPM_CONFIG_CACHE",
+        _ => "PIP_CACHE_DIR",
+    }
+}
+
+/// Os caches que uma variável já manda para outra pasta.
+pub fn placed() -> Vec<(&'static str, PathBuf)> {
+    let set = |tool| Some((tool, PathBuf::from(std::env::var_os(var(tool))?)));
+    let all = ["npm", "pip"].into_iter().filter_map(set);
+    all.filter(|(_, p)| !p.as_os_str().is_empty()).collect()
 }
 
 impl Guide {
-    /// Escolhe um nome livre: uma pasta que já existe pode ser de outra pessoa.
-    pub fn open(of: Move) -> Option<Self> {
-        let name = |n: u32| match n {
-            1 => format!(r"{}:\{}-cache", of.to, of.tool),
-            _ => format!(r"{}:\{}-cache-{n}", of.to, of.tool),
+    pub fn open(s: &mut State, of: Move) {
+        // Reaberto na mesma sessão, ensina a mesma pasta: se o comando já rodou, um nome novo deixaria a primeira perdida.
+        s.moving = s.guided.iter().find(|g| g.of == of).cloned();
+        if s.moving.is_none() {
+            s.moving = Self::new(s, of);
+            s.guided.extend(s.moving.clone());
+        }
+    }
+    fn new(s: &State, of: Move) -> Option<Self> {
+        let folder = if of.back {
+            let (_, at) = s.placed.iter().find(|p| p.0 == of.tool)?;
+            at.display().to_string()
+        } else {
+            // Um nome livre: uma pasta que já existe pode ser de outra pessoa.
+            let name = |n: u32| match n {
+                1 => format!(r"{}:\{}-cache", of.to, of.tool),
+                _ => format!(r"{}:\{}-cache-{n}", of.to, of.tool),
+            };
+            let free = |p: &String| Path::new(p).symlink_metadata().is_err();
+            (1..100).map(name).find(free)?
         };
-        let free = |p: &String| std::path::Path::new(p).symlink_metadata().is_err();
         Some(Self {
             of,
-            folder: (1..100).map(name).find(free)?,
+            folder,
             account: faxina_core::sid()?,
-            copied: None,
+            copied: false,
         })
     }
-    /// Levar e trazer de volta. Servem no PowerShell e no Prompt de Comando.
-    pub fn commands(&self) -> [String; 2] {
-        let (dir, me, var) = (&self.folder, &self.account, self.of.var());
-        [
-            // Na raiz de um disco, toda conta do PC pode mexer: outra pessoa trocaria os pacotes guardados.
-            format!(
-                "md \"{dir}\"\nicacls \"{dir}\" /inheritance:r /grant:r \"*{me}:(OI)(CI)F\" \"*S-1-5-18:(OI)(CI)F\"\nsetx {var} \"{dir}\""
-            ),
-            format!(r"reg delete HKCU\Environment /v {var} /f"),
-        ]
+    /// Serve no PowerShell e no Prompt de Comando.
+    pub fn command(&self) -> String {
+        let (dir, me, var) = (&self.folder, &self.account, var(self.of.tool));
+        if self.of.back {
+            // O `reg delete` não avisa o Windows, e os programas reabertos ainda receberiam o valor velho. Um texto vazio
+            // apaga a variável; `$null` seria trocado pelo terminal de fora.
+            return format!(
+                "powershell -NoProfile -Command \"[Environment]::SetEnvironmentVariable('{var}', '', 'User')\""
+            );
+        }
+        // Na raiz de um disco, toda conta do PC pode mexer: outra pessoa trocaria os pacotes guardados. Numa linha só, a
+        // variável só muda se a pasta foi criada e fechada. O caminho nunca tem espaço.
+        format!(
+            "cmd /c \"md {dir} && icacls {dir} /inheritance:r /grant:r *{me}:(OI)(CI)F *S-1-5-18:(OI)(CI)F && setx {var} {dir}\""
+        )
     }
 }
 
 impl Move {
-    fn var(&self) -> &'static str {
-        match self.tool {
-            "npm" => "NPM_CONFIG_CACHE",
-            _ => "PIP_CACHE_DIR",
-        }
-    }
     pub fn name(&self, l: Lang) -> String {
-        match l {
-            Lang::Pt => format!("Levar o cache do {} para o disco {}:", self.tool, self.to),
-            Lang::En => format!("Move the {} cache to drive {}:", self.tool, self.to),
+        let (tool, to) = (self.tool, self.to);
+        match (l, self.back) {
+            (Lang::Pt, false) => format!("Levar o cache do {tool} para o disco {to}:"),
+            (Lang::En, false) => format!("Move the {tool} cache to drive {to}:"),
+            (Lang::Pt, true) => format!("Trazer o cache do {tool} de volta para o disco {to}:"),
+            (Lang::En, true) => format!("Bring the {tool} cache back to drive {to}:"),
         }
     }
 }
 
-/// O que vale a pena levar: o cache que está no disco do Windows, se outro disco fixo tem mais espaço livre e guarda
-/// permissões por pasta (NTFS). O cargo fica
-/// de fora: a pasta dele guarda também programas e credenciais.
+/// O que dá para mudar de lugar. Vale a pena levar o cache que está na pasta de costume, no disco do Windows, se outro
+/// disco fixo tem mais espaço livre e guarda permissões por pasta (NTFS); e dá para trazer de volta o que uma variável pôs
+/// em outro disco. Quem escolheu outra pasta no disco do Windows já sabe mudá-la, e levar perderia essa escolha. O cargo
+/// fica de fora: a pasta dele guarda também programas e credenciais.
 pub fn movable(s: &State) -> Vec<Move> {
     let Some(here) = s.volumes.first() else {
         return vec![];
@@ -76,20 +110,18 @@ pub fn movable(s: &State) -> Vec<Move> {
     let others = s.volumes[1..]
         .iter()
         .filter(|v| v.ntfs && v.free > here.free);
-    let Some(to) = others.max_by_key(|v| v.free) else {
-        return vec![];
+    let roomy = others.max_by_key(|v| v.free).map(|v| v.letter);
+    let one = |tool: &'static str| {
+        let at = s.visible().find(|i| i.id == tool)?.disk?;
+        let placed = s.placed.iter().any(|p| p.0 == tool);
+        let (to, back) = match (placed, at == here.letter) {
+            (false, true) => (roomy?, false),
+            (true, false) => (here.letter, true),
+            _ => return None,
+        };
+        Some(Move { tool, to, back })
     };
-    ["npm", "pip"]
-        .into_iter()
-        .filter(|id| {
-            s.visible()
-                .any(|i| i.id == *id && i.disk == Some(here.letter))
-        })
-        .map(|tool| Move {
-            tool,
-            to: to.letter,
-        })
-        .collect()
+    ["npm", "pip"].into_iter().filter_map(one).collect()
 }
 
 /// O botão na linha aberta do npm ou do pip.
@@ -99,7 +131,7 @@ pub fn button(s: &State, k: &Kit, id: &str) -> Option<El> {
         Button::new(m.name(s.lang))
             .variant(ButtonVariant::Outline)
             .control_size(ControlSize::Large)
-            .on_press(move |s: &mut State| s.moving = Guide::open(m))
+            .on_press(move |s: &mut State| Guide::open(s, m))
             .build(k)
             .key(format!("move-{id}")),
     )
@@ -108,7 +140,7 @@ pub fn button(s: &State, k: &Kit, id: &str) -> Option<El> {
 pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(g) = &s.moving else { return };
     let l = s.lang;
-    let (m, tool) = (g.of, g.of.tool);
+    let (m, tool, folder) = (g.of, g.of.tool, &g.folder);
     let say = |t: String| {
         text(t)
             .font(theme::body())
@@ -116,87 +148,115 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .wrap()
             .w_full()
     };
-    let [go, back] = g.commands();
-    let command = |i: usize, line: String| {
-        let copied = g.copied == Some(i);
-        let label = match copied {
-            true => l.t("Copiado", "Copied"),
-            false => l.t("Copiar", "Copy"),
-        };
-        let copy = line.clone();
-        row()
-            .key(format!("cmd-{i}"))
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .child(
-                text(line.clone())
-                    .font(theme::mono())
-                    .color(k.c.text_base)
-                    .selectable(true)
-                    .wrap()
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .child(
-                Button::new(label)
-                    .variant(ButtonVariant::Outline)
-                    .control_size(ControlSize::Large)
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        tx.copy(copy.clone());
-                        tx.announce(s.lang.t("Copiado", "Copied"), LiveRegion::Polite);
-                        if let Some(g) = &mut s.moving {
-                            g.copied = Some(i);
-                        }
-                    })
-                    .build(k)
-                    .label(format!("{label}: {line}"))
-                    .key("copy"),
-            )
+    let line = g.command();
+    let label = match g.copied {
+        true => l.t("Copiado", "Copied"),
+        false => l.t("Copiar", "Copy"),
     };
-    let steps = match l {
-        Lang::Pt => [
+    let copy = line.clone();
+    let command = row()
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .child(
+            text(line.clone())
+                .font(theme::mono())
+                .color(k.c.text_base)
+                .selectable(true)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            Button::new(label)
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Large)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    tx.copy(copy.clone());
+                    tx.announce(s.lang.t("Copiado", "Copied"), LiveRegion::Polite);
+                    if let Some(g) = &mut s.moving {
+                        g.copied = true;
+                    }
+                })
+                .build(k)
+                .label(format!("{label}: {line}"))
+                .key("copy-command"),
+        );
+    let (what, steps) = match (l, m.back) {
+        (Lang::Pt, false) => (
             format!(
-                "1. Abra o PowerShell ou o Prompt de Comando e rode as três linhas. Elas criam a pasta, fecham para outras contas do computador e avisam o {tool}:"
+                "O Faxina não muda nada sozinho. Você roda um comando, e o {tool} passa a guardar os pacotes no outro disco."
             ),
+            [
+                format!(
+                    "1. Abra o PowerShell ou o Prompt de Comando e rode a linha abaixo. Ela cria a pasta, fecha para outras contas do computador e avisa o {tool}. Se der erro, o {tool} continua como estava."
+                ),
+                "2. Feche e abra de novo os terminais, o editor e o Faxina. Só então eles usam a pasta nova.".to_owned(),
+                format!(
+                    "3. Analise de novo. O que ficou no disco antigo aparece como \"Cache antigo do {tool}\", e você limpa por aqui."
+                ),
+                format!(
+                    "Para desfazer depois, abra o item do {tool} na lista: este botão passa a trazer o cache de volta."
+                ),
+            ],
+        ),
+        (Lang::En, false) => (
             format!(
-                "2. Feche e abra de novo os terminais, o editor e o Faxina. Só então eles usam a pasta nova."
+                "Faxina changes nothing by itself. You run one command, and {tool} starts keeping packages on the other drive."
             ),
+            [
+                format!(
+                    "1. Open PowerShell or Command Prompt and run the line below. It creates the folder, closes it to other accounts on this computer and tells {tool}. If it fails, {tool} stays as it was."
+                ),
+                "2. Close and reopen your terminals, editor and Faxina. Only then do they use the new folder.".to_owned(),
+                format!(
+                    "3. Analyze again. What stayed on the old drive shows up as \"Old {tool} cache\", and you can clean it here."
+                ),
+                format!(
+                    "To undo it later, open the {tool} item in the list: this button will then bring the cache back."
+                ),
+            ],
+        ),
+        (Lang::Pt, true) => (
             format!(
-                "3. Analise de novo. O que ficou no disco antigo aparece como \"Cache antigo do {tool}\", e você limpa por aqui."
+                "O Faxina não muda nada sozinho. Você roda um comando, e o {tool} volta a guardar os pacotes na pasta de costume."
             ),
-            "Para voltar ao lugar de antes, rode e reabra tudo:".to_owned(),
-        ],
-        Lang::En => [
+            [
+                "1. Abra o PowerShell ou o Prompt de Comando e rode a linha abaixo.".to_owned(),
+                "2. Feche e abra de novo os terminais, o editor e o Faxina.".to_owned(),
+                format!(
+                    "3. O que ficou em {folder} não aparece mais no Faxina. Se a pasta só tem o cache do {tool}, apague-a pelo Explorador de Arquivos."
+                ),
+                format!("O {tool} baixa de novo os pacotes de que precisar."),
+            ],
+        ),
+        (Lang::En, true) => (
             format!(
-                "1. Open PowerShell or Command Prompt and run the three lines. They create the folder, close it to other accounts on this computer and tell {tool}:"
+                "Faxina changes nothing by itself. You run one command, and {tool} goes back to keeping packages in its usual folder."
             ),
-            format!(
-                "2. Close and reopen your terminals, editor and Faxina. Only then do they use the new folder."
-            ),
-            format!(
-                "3. Analyze again. What stayed on the old drive shows up as \"Old {tool} cache\", and you can clean it here."
-            ),
-            "To go back to the previous place, run this and reopen everything:".to_owned(),
-        ],
+            [
+                "1. Open PowerShell or Command Prompt and run the line below.".to_owned(),
+                "2. Close and reopen your terminals, editor and Faxina.".to_owned(),
+                format!(
+                    "3. What stayed in {folder} no longer shows up in Faxina. If the folder only holds the {tool} cache, delete it in File Explorer."
+                ),
+                format!("{tool} downloads again the packages it needs."),
+            ],
+        ),
     };
-    let [first, second, third, undo] = steps;
+    let [first, second, third, last] = steps;
     let body = col()
         .w_full()
         .px(16.0)
         .pb(16.0)
         .gap(12.0)
         .child(say(first))
-        .child(command(0, go))
+        .child(command)
         .child(say(second))
         .child(say(third))
-        .child(say(undo).color(k.c.text_muted))
-        .child(command(1, back));
+        .child(say(last).color(k.c.text_muted));
     Dialog::new("move", m.name(l))
-        .description(match l {
-            Lang::Pt => format!("O Faxina não muda nada sozinho. Você roda os comandos, e o {tool} passa a guardar os pacotes no outro disco."),
-            Lang::En => format!("Faxina changes nothing by itself. You run the commands, and {tool} starts keeping packages on the other drive."),
-        })
+        .description(what)
         .width(560.0)
         .fit()
         .body_scrollable(true)

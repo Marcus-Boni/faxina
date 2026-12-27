@@ -9,7 +9,7 @@ pub use palette::Palette;
 #[cfg(test)]
 pub use palette::{actions, matching};
 mod relocate;
-pub use relocate::{Guide, movable};
+pub use relocate::{Guide, movable, placed};
 mod settings;
 
 use crate::icons;

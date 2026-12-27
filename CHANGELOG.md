@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Command line that only reads: `faxina list` shows what can be cleaned and `faxina simulate` shows what would be deleted, both with `--json`. There is no command to delete.
 - Ctrl+K opens a search with every action except deleting, and Ctrl+1 to Ctrl+4 change screens. The menu shows the shortcut.
 - Your own rules, in Settings: a folder name, a file that must sit next to it and the idle days. Faxina looks inside your project folders and offers only what git ignores, when both the project and the folder are idle. It never comes selected.
-- Guide to move the npm or pip cache to another drive, when that drive has more free space. You run the commands, which also close the new folder to other accounts; Faxina changes nothing.
+- Guide to move the npm or pip cache to another drive, when that drive has more free space. You run one command, which also closes the new folder to other accounts; Faxina changes nothing. The same button later shows how to bring the cache back.
 - The npm and pip caches left in the old place after moving are found and can be cleaned.
 
 ### Fixed

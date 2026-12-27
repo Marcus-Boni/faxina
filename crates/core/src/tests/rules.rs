@@ -36,7 +36,7 @@ fn a_rule_offers_only_the_folder_next_to_its_file() {
     lab.put("code/app/docs/gen/x.bin", "x");
     age(&lab.at("code/app"), 100);
     let gen_ = lab.at("code/app/app/gen");
-    assert_eq!(lab.ruled(), [gen_.clone()]);
+    assert_eq!(lab.ruled(), std::slice::from_ref(&gen_));
     let e = &lab.found()[0];
     assert!(e.item.by_hand && e.item.risk == Risk::Loss && !e.item.preselect);
     assert_eq!(e.min_age, Some(30 * measure::DAY));
@@ -47,6 +47,32 @@ fn a_rule_offers_only_the_folder_next_to_its_file() {
         lab.cfg.rules = vec![rule("gen", other, 30)];
         assert!(lab.ruled().is_empty(), "{other}");
     }
+}
+
+/// Numa pasta toda ignorada pode morar outro projeto, e o git não diz nada dele: nem se está em uso, nem o que é gerado.
+#[test]
+fn a_rule_needs_git_to_see_the_file_beside_the_folder() {
+    for ignore in ["private\n", "*\n!.gitignore\n!private/\n!private/leia.md\n"] {
+        let mut lab = Lab::new();
+        lab.with_gen("code/app");
+        lab.put("code/app/.gitignore", ignore);
+        lab.put("code/app/private/a.csproj", "");
+        lab.put("code/app/private/leia.md", "");
+        lab.put("code/app/private/gen/x.bin", "x");
+        age(&lab.at("code/app"), 100);
+        // Em uso hoje.
+        lab.put("code/app/private/Program.cs", "x");
+        let private = lab.at("code/app/private");
+        let found = lab.ruled();
+        assert!(!found.iter().any(|p| p.starts_with(&private)), "{ignore}");
+    }
+    // Uma pasta com o mesmo nome dentro da que já sai não conta duas vezes.
+    let mut lab = Lab::new();
+    lab.with_gen("code/app");
+    lab.put("code/app/app/gen/sub/b.csproj", "");
+    lab.put("code/app/app/gen/sub/gen/x.bin", "x");
+    age(&lab.at("code/app"), 100);
+    assert_eq!(lab.ruled(), [lab.at("code/app/app/gen")]);
 }
 
 /// O que o git enxerga pode ser trabalho da pessoa, e sem git não dá para saber.

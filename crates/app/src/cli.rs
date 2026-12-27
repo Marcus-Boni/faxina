@@ -8,12 +8,16 @@ use faxina_core::{Action, Cancel, Item, Plan, Risk, Size};
 use rune::prefs::Prefs;
 use serde_json::{Value, json};
 use std::io::Write;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+use windows_sys::Win32::Globalization::WideCharToMultiByte;
+use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
 use windows_sys::Win32::System::Console::{
-    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
-    SetStdHandle,
+    ATTACH_PARENT_PROCESS, AttachConsole, GetConsoleOutputCP, GetStdHandle, STD_ERROR_HANDLE,
+    STD_OUTPUT_HANDLE, SetStdHandle,
 };
 
 #[derive(PartialEq, Eq, Debug)]
@@ -51,7 +55,7 @@ fn parse(args: &[String]) -> Result<(Ask, bool), &str> {
 /// Um comando, ou só a janela? As outras opções com traço são do Rune.
 pub fn asked(args: &[String]) -> bool {
     args.first().is_some_and(|a| {
-        !a.starts_with('-') || ["--help", "-h", "--version", "-V"].contains(&a.as_str())
+        !a.starts_with('-') || ["--help", "-h", "--version", "-V", "--json"].contains(&a.as_str())
     })
 }
 
@@ -339,10 +343,39 @@ fn ascii(v: &Value) -> String {
 
 /// Quem lia pode ter fechado: não é motivo para o programa quebrar.
 fn say(what: &str) -> i32 {
-    writeln!(std::io::stdout(), "{what}").is_err() as i32
+    let out = spoken(&std::io::stdout(), &format!("{what}\n"));
+    std::io::stdout().write_all(&out).is_err() as i32
 }
 fn complain(what: &str) {
-    _ = writeln!(std::io::stderr(), "{what}");
+    let out = spoken(&std::io::stderr(), &format!("{what}\n"));
+    _ = std::io::stderr().write_all(&out);
+}
+
+/// O texto como o outro lado vai ler: outro programa do terminal espera a página de código do console, e o Git Bash e os
+/// arquivos, UTF-8.
+fn spoken(to: &impl AsRawHandle, text: &str) -> Vec<u8> {
+    // SAFETY: só consultas; o handle é o da saída, aberto enquanto o programa vive.
+    let (kind, page) = unsafe { (GetFileType(to.as_raw_handle()), GetConsoleOutputCP()) };
+    if kind != FILE_TYPE_PIPE || page == 0 || std::env::var_os("MSYSTEM").is_some() {
+        return text.into();
+    }
+    paged(text, page)
+}
+fn paged(text: &str, page: u32) -> Vec<u8> {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    // O máximo de bytes por letra em qualquer página do Windows.
+    let mut out = vec![0; wide.len() * 4];
+    let (from, len) = (wide.as_ptr(), wide.len() as i32);
+    // SAFETY: os dois textos vão com o próprio tamanho.
+    let n = unsafe {
+        let to = out.as_mut_ptr();
+        WideCharToMultiByte(page, 0, from, len, to, out.len() as i32, null(), null_mut())
+    };
+    if n == 0 {
+        return text.into();
+    }
+    out.truncate(n as usize);
+    out
 }
 
 /// shortcut: o terminal não espera um programa de janela terminar quando a saída vai para a tela; quem precisar disso
@@ -393,12 +426,23 @@ mod tests {
             ("list npm", "npm"),
             ("simulate --yes", "--yes"),
             ("simulate npm --force", "--force"),
+            ("--json list", "--json"),
         ] {
             assert_eq!(parse(&words(line)), Err(bad), "{line}");
         }
         // Uma palavra solta nunca abre a janela calada; as opções do Rune seguem com ele.
-        assert!(asked(&words("clean")) && asked(&words("--version")));
+        for line in ["clean", "--version", "--json list"] {
+            assert!(asked(&words(line)), "{line}");
+        }
         assert!(!asked(&words("--scene limpeza")) && !asked(&[]));
+    }
+
+    /// 850 é a página do console num Windows em português.
+    #[test]
+    fn accents_arrive_as_the_terminal_reads_them() {
+        assert_eq!(paged("até é\n", 850), b"at\x82 \x82\n");
+        assert_eq!(paged("até", 65001), "até".as_bytes());
+        assert!(paged("", 850).is_empty());
     }
 
     #[test]

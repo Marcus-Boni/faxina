@@ -194,22 +194,16 @@ pub const ALL: &[Scene] = &[
         settings(s);
         s.forced = Some(night_sky());
     }),
-    ("acoes", |s| {
-        results(s);
-        s.palette = Some(Default::default());
-    }),
+    ("acoes", |s| act(s, "")),
     ("acoes-busca", |s| act(s, "projeto")),
     ("acoes-nada", |s| act(s, "apagar")),
     ("acoes-en", |s| {
-        act(s, "s");
         s.lang = Lang::En;
+        act(s, "s");
     }),
     ("acoes-explorar", |s| {
         tree(s);
-        s.palette = Some(crate::ui::Palette {
-            at: 5,
-            ..Default::default()
-        });
+        s.palette = Some(crate::ui::Palette::open(s, ""));
     }),
     ("contraste-acoes", |s| {
         act(s, "");
@@ -219,6 +213,12 @@ pub const ALL: &[Scene] = &[
     ("mudar-cache-en", |s| {
         moving(s, "pip");
         s.lang = Lang::En;
+    }),
+    ("mudar-cache-volta-linha", moving_back),
+    ("mudar-cache-volta", |s| {
+        moving_back(s);
+        let of = crate::ui::movable(s)[0];
+        crate::ui::Guide::open(s, of);
     }),
     ("mudar-cache-linha", |s| {
         moving(s, "npm");
@@ -622,8 +622,16 @@ fn moving(s: &mut State, id: &str) {
         of,
         folder: format!(r"D:\{id}-cache"),
         account: "S-1-5-21-1004336348-1177238915-682003330-1001".into(),
-        copied: None,
+        copied: false,
     });
+}
+fn moving_back(s: &mut State) {
+    moving(s, "npm");
+    s.moving = None;
+    s.placed = vec![("npm", r"D:\npm-cache".into())];
+    s.items.retain(|i| i.group == Group::Packages);
+    s.items.iter_mut().find(|i| i.id == "npm").unwrap().disk = Some('D');
+    s.open = Some("npm".into());
 }
 fn rules(s: &mut State) {
     settings(s);
@@ -759,10 +767,7 @@ pub fn two_disks(s: &mut State) {
 }
 fn act(s: &mut State, find: &str) {
     results(s);
-    s.palette = Some(crate::ui::Palette {
-        find: rune::TextEdit::new(find),
-        at: 0,
-    });
+    s.palette = Some(crate::ui::Palette::open(s, find));
 }
 pub fn cleaning(s: &mut State) {
     review(s);
