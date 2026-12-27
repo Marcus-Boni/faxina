@@ -180,7 +180,7 @@ pub struct State {
     /// Uma falha do próprio Faxina interrompeu a análise ou a simulação.
     pub trouble: bool,
     /// Arquivo com o registro da última limpeza.
-    pub record: Option<PathBuf>,
+    pub record: record::Status,
 
     pub explore: Explore,
     /// Fora de `Explore`: outra varredura ou outro disco não mudam o jeito de ver.
@@ -365,7 +365,7 @@ impl State {
             previewed: None,
             zoom: std::cell::Cell::new(1.0),
             trouble: false,
-            record: None,
+            record: record::Status::Missing,
             explore: Explore::default(),
             show: Show::default(),
             map_area: std::cell::Cell::new([596.0, 280.0]),
@@ -847,7 +847,7 @@ impl State {
         self.volumes = faxina_core::volumes();
         self.working = Cancel::default();
         self.asked = plan.steps.iter().map(|p| p.item.clone()).collect();
-        self.record = None;
+        self.record = record::Status::Missing;
         let steps: Vec<_> = plan
             .steps
             .iter()
@@ -876,15 +876,18 @@ impl State {
             move || {
                 // Com o disco cheio pode não dar para gravar, e é aí que a limpeza mais faz falta: segue sem registro.
                 let record = dir.and_then(|d| Record::start(&d, lang, &plan).ok());
-                let path = record.as_ref().map(|r| r.path.clone());
-                h.update(move |s, _| s.record = path);
+                if let Some(r) = &record {
+                    // Se a limpeza falhar no meio, o plano já gravado continua acessível.
+                    let path = r.path.clone();
+                    h.update(move |s, _| s.record = record::Status::Partial(path));
+                }
                 let record = Mutex::new(record);
                 let sender = Mutex::new((h.clone(), Instant::now()));
                 let report = faxina_core::clean(&cfg, plan, &cancel, &|e| {
                     if let CleanEvent::Finished { result, .. } = &e
                         && let Some(r) = record.lock().unwrap().as_mut()
                     {
-                        let _ = r.step(result);
+                        r.step(result);
                     }
                     let mut s = sender.lock().unwrap();
                     if matches!(e, CleanEvent::Freed { .. }) {
@@ -898,10 +901,14 @@ impl State {
                         tx.motion(motion::SMOOTH);
                     });
                 });
-                if let Some(r) = record.lock().unwrap().as_mut() {
-                    let _ = r.end(&report);
-                }
-                h.update(move |s, tx| s.finish(report, tx));
+                let status = record
+                    .into_inner()
+                    .unwrap()
+                    .map_or(record::Status::Missing, |r| r.end(&report));
+                h.update(move |s, tx| {
+                    s.record = status;
+                    s.finish(report, tx);
+                });
             },
             |s, tx| {
                 let report = s.broken(faxina_core::volumes());
@@ -929,7 +936,8 @@ impl State {
             e.old |= touched && (e.tree.is_some() || e.scanning.is_some());
         }
         let rest = self.shortfall(&report).unwrap_or_default();
-        tx.announce(format!("{title} {rest}"), LiveRegion::Polite);
+        let warning = self.record.warning(self.lang).unwrap_or_default();
+        tx.announce(format!("{title} {rest} {warning}"), LiveRegion::Polite);
         self.flow = Flow::Done(report);
         tx.focus("again", tx.focus_visible());
         self.items.clear();

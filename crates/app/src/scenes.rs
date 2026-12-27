@@ -116,6 +116,14 @@ pub const ALL: &[Scene] = &[
     }),
     ("limpando", cleaning),
     ("relatorio", done),
+    ("relatorio-sem-registro", |s| {
+        done(s);
+        s.record = crate::record::Status::Missing;
+    }),
+    ("relatorio-incompleto", |s| {
+        done(s);
+        s.record = crate::record::Status::Partial(r"C:\registros\limpeza.txt".into());
+    }),
     ("simulacao-dois-discos", |s| {
         review(s);
         on_two_disks(s);
@@ -812,7 +820,7 @@ fn run(s: &mut State) {
 pub fn done(s: &mut State) {
     review(s);
     s.asked = plan(s).steps.into_iter().map(|p| p.item).collect();
-    s.record = Some(r"C:\registros\limpeza.txt".into());
+    s.record = crate::record::Status::Complete(r"C:\registros\limpeza.txt".into());
     let mut steps: Vec<_> = plan(s).steps.iter().map(result).collect();
     steps[0].skipped_total = 12;
     steps[0].skipped = vec![Skipped {

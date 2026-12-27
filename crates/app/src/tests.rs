@@ -309,6 +309,41 @@ fn a_crash_while_cleaning_becomes_a_report() {
 }
 
 #[test]
+fn record_warnings_keep_the_results_and_only_offer_existing_files() {
+    use crate::record::Status;
+    let mut rt = show(scenes::done, crate::ui::SMALLEST, true);
+    assert!(spoken(&rt, "record-warning").is_empty());
+    assert_eq!(spoken(&rt, "record"), "Abrir registro");
+    for (status, lang, message, button) in [
+        (Status::Missing, Lang::Pt, "Registro não salvo", ""),
+        (
+            Status::Partial("parcial.txt".into()),
+            Lang::En,
+            "Incomplete record",
+            "Open record",
+        ),
+    ] {
+        rt.update(move |s, _| {
+            s.lang = lang;
+            s.record = status;
+        });
+        rt.frame(0.0);
+        rt.settle_all();
+        assert!(spoken(&rt, "record-warning").starts_with(message));
+        assert_eq!(spoken(&rt, "record"), button);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("r-0"))
+        );
+        let Flow::Done(report) = &rt.state.flow else {
+            panic!()
+        };
+        assert_eq!(rt.state.unfinished(report).len(), 2);
+    }
+}
+
+#[test]
 fn every_cleanup_leaves_a_record() {
     let dir = std::env::temp_dir().join(format!("faxina-registro-{}", std::process::id()));
     let mut s = state();
@@ -327,9 +362,11 @@ fn every_cleanup_leaves_a_record() {
     let Flow::Done(report) = &s.flow else {
         panic!()
     };
-    report.steps.iter().for_each(|x| r.step(x).unwrap());
-    r.end(report).unwrap();
-    let text = std::fs::read_to_string(&r.path).unwrap();
+    report.steps.iter().for_each(|x| r.step(x));
+    let crate::record::Status::Complete(path) = r.end(report) else {
+        panic!()
+    };
+    let text = std::fs::read_to_string(&path).unwrap();
     for part in ["chroma.exe", "bun.exe", "uv está em uso", "Fim da limpeza"] {
         assert!(text.contains(part), "{part}");
     }
@@ -348,8 +385,8 @@ fn every_cleanup_leaves_a_record() {
     )
     .unwrap();
     let left = std::fs::read_dir(&dir).unwrap().count();
-    assert!(left == 51 && r.path.exists() && last.path.exists());
-    drop((r, last));
+    assert!(left == 51 && path.exists() && last.path.exists());
+    drop(last);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

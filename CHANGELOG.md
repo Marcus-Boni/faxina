@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 ### Added
 
 - The desktop app checks GitHub at startup and shows a sidebar link when a newer stable version is available. You can turn off the check in Settings. Nothing is downloaded or installed automatically.
+- The cleanup report now warns you if the local record could not be saved or is incomplete. You can still review every result on screen and open a partial record.
 
 ## [0.6.0] - 2026-12-26
 
