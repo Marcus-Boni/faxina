@@ -86,6 +86,52 @@ fn official_command_respects_the_protected_list() {
     assert!(lab.plan("yarn", Group::Packages).steps.is_empty());
 }
 
+/// Quem leva o cache para outro disco fica com o velho no lugar: ele aparece à parte, sem o comando, que só conhece o novo.
+#[test]
+fn a_moved_cache_shows_what_was_left_behind() {
+    for (id, var, usual, piece) in [
+        ("npm", "NPM_CONFIG_CACHE", "local/npm-cache", "_cacache/x"),
+        ("npx", "NPM_CONFIG_CACHE", "local/npm-cache", "_npx/ab/x"),
+        ("pip", "PIP_CACHE_DIR", "local/pip/cache", "http-v2/0/a/f"),
+    ] {
+        let mut lab = Lab::new();
+        let old = lab.put(&format!("{usual}/{piece}"), "x");
+        let left = format!("{id}-old");
+        let steps = |lab: &Lab| names(&lab.plan(&left, Group::Packages)).len();
+        assert_eq!(steps(&lab), 0, "{id}");
+        // A mesma pasta escrita de outro jeito, ou uma dentro da outra, ainda é o cache em uso.
+        for same in [
+            usual.to_uppercase(),
+            format!("{usual}/novo"),
+            "local".into(),
+        ] {
+            lab.var(var, &same);
+            assert_eq!(steps(&lab), 0, "{id}: {same}");
+        }
+        junction(&lab.at("atalho"), &lab.at(usual));
+        lab.var(var, "atalho");
+        assert_eq!(steps(&lab), 0, "{id}");
+
+        lab.var(var, "outro/cache");
+        assert_eq!(steps(&lab), 1, "{id}");
+        let new = lab.put(&format!("outro/cache/{piece}"), "x");
+        assert_eq!(steps(&lab), 1, "{id}");
+        lab.clean(lab.plan(&left, Group::Packages));
+        assert!(!old.exists() && new.exists(), "{id}");
+    }
+}
+
+/// O lugar antigo virou um atalho: o que há do outro lado não é resto de nada.
+#[test]
+fn a_shortcut_in_the_old_place_is_not_left_behind() {
+    let mut lab = Lab::new();
+    lab.put("terceiro/_cacache/x", "x");
+    fs::create_dir_all(lab.at("local")).unwrap();
+    junction(&lab.at("local/npm-cache"), &lab.at("terceiro"));
+    lab.var("NPM_CONFIG_CACHE", "outro/cache");
+    assert!(names(&lab.plan("npm-old", Group::Packages)).is_empty());
+}
+
 /// Um .npmrc ou pip.ini pode apontar para outro lugar: a ferramenta recebe a pasta que a tela mostrou.
 #[test]
 fn the_tool_is_told_which_folder_was_shown() {

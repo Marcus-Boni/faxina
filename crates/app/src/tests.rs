@@ -1130,6 +1130,64 @@ fn limits_do_not_change_during_a_cleanup() {
     assert_eq!(rt.state.rules.len(), 1);
 }
 
+/// O guia só existe quando mudar ajuda, e ensina o comando com a pasta do disco que ele diz.
+#[test]
+fn moving_a_cache_is_offered_only_when_it_helps() {
+    let mut s = state();
+    scenes::results(&mut s);
+    let found = |s: &State| crate::ui::movable(s);
+    assert_eq!(found(&s).len(), 1);
+    assert_eq!(
+        found(&s)[0].commands(),
+        [
+            r#"setx NPM_CONFIG_CACHE "D:\npm-cache""#,
+            r"reg delete HKCU\Environment /v NPM_CONFIG_CACHE /f",
+        ]
+    );
+    let named = |s: &State| crate::ui::matching(s, "levar cache npm").len();
+    assert_eq!(named(&s), 1);
+    // Já está no outro disco.
+    let npm = |s: &State| s.items.iter().position(|i| i.id == "npm").unwrap();
+    let at = npm(&s);
+    s.items[at].disk = Some('D');
+    assert!(found(&s).is_empty() && named(&s) == 0);
+    s.items[at].disk = Some('C');
+    // O outro disco está mais cheio, ou não há outro.
+    s.volumes[1].free = 1;
+    assert!(found(&s).is_empty());
+    s.volumes.truncate(1);
+    assert!(found(&s).is_empty());
+    s.volumes.clear();
+    assert!(found(&s).is_empty());
+}
+
+#[test]
+fn the_move_guide_opens_copies_and_closes() {
+    let mut rt = show(
+        |s| {
+            scenes::results(s);
+            s.open = Some("npm".into());
+            s.items.retain(|i| i.id == "npm");
+        },
+        (1080.0, 740.0),
+        true,
+    );
+    rt.click("move-npm");
+    rt.frame(1.0);
+    rt.settle_all();
+    assert!(rt.state.moving.is_some());
+    // Os atalhos da tela de trás não valem, nem a busca de ações abre por cima.
+    press(&mut rt, rune::Key::Command('4'), false);
+    press(&mut rt, rune::Key::Command('k'), false);
+    assert!(rt.state.screen == crate::state::Screen::Clean && rt.state.palette.is_none());
+    assert!(!format!("{:?}", rt.elements()).contains("Copiado"));
+    rt.click("cmd-0/copy");
+    rt.frame(1.0);
+    assert!(format!("{:?}", rt.elements()).contains("Copiado"));
+    press(&mut rt, rune::Key::Escape, false);
+    assert!(rt.state.moving.is_none());
+}
+
 fn rule(folder: &str, beside: &str, days: u32) -> faxina_core::Rule {
     faxina_core::Rule {
         folder: folder.into(),

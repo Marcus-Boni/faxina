@@ -24,9 +24,43 @@ fn rebuild(id: impl Into<String>, name: Text, pt: &'static str, en: &'static str
     Entry::new(id, name, Group::Packages, Risk::Rebuild, Text::new(pt, en))
 }
 
+/// O que a ferramenta deixou no lugar de costume depois que a pessoa mudou o cache para outra pasta. O comando dela só
+/// conhece o lugar novo.
+fn left(id: &str, pt: &'static str, en: &'static str) -> Entry {
+    let unused = Text::new(
+        "O cache mudou de pasta, e este ficou para trás. A ferramenta não usa mais o que está aqui.",
+        "The cache moved to another folder and this one was left behind. The tool no longer uses what is here.",
+    );
+    Entry::new(id, Text::new(pt, en), Group::Packages, Risk::Safe, unused)
+}
+
+fn left_behind(env: &Env) -> Vec<Entry> {
+    let mut out = vec![];
+    if let Some(npm) = env.left_behind("NPM_CONFIG_CACHE", &env.local.join("npm-cache")) {
+        out.push(
+            left("npm-old", "Cache antigo do npm", "Old npm cache").delete([npm.join("_cacache")]),
+        );
+        // Um servidor MCP aberto antes da mudança ainda roda daqui.
+        out.push(
+            rebuild(
+                "npx-old",
+                Text::new("Ferramentas antigas abertas com npx", "Old tools opened with npx"),
+                "Ficaram na pasta antiga do npm. Feche antes os servidores MCP e outras ferramentas abertas com npx.",
+                "Left in the old npm folder. First close MCP servers and other tools opened with npx.",
+            )
+            .delete(inside(&npm.join("_npx"))),
+        );
+    }
+    if let Some(pip) = env.left_behind("PIP_CACHE_DIR", &env.local.join(r"pip\cache")) {
+        out.push(left("pip-old", "Cache antigo do pip", "Old pip cache").delete([pip]));
+    }
+    out
+}
+
 pub(crate) fn all(env: &Env) -> Vec<Entry> {
     let mut out = node(env);
     out.extend(python(env));
+    out.extend(left_behind(env));
     out.extend(others(env));
     let rustup = env.dir("RUSTUP_HOME", env.home.join(".rustup"));
     out.extend(versions(

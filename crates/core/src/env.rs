@@ -1,5 +1,6 @@
 //! Onde as coisas ficam nesta máquina. Os testes trocam tudo por pastas de mentira.
 use crate::measure::Measured;
+use crate::measure::exists;
 use faxina_disk::lock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -91,6 +92,18 @@ impl Env {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or(usual)
+    }
+
+    /// O lugar de costume, quando a variável já aponta para outro e o antigo ficou para trás, ocupando espaço.
+    pub fn left_behind(&self, var: &str, usual: &Path) -> Option<PathBuf> {
+        let now = self.dir(var, usual.into());
+        let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        let real = |p: &Path| p.canonicalize().map_or_else(|_| lower(p), |p| lower(&p));
+        // Um dentro do outro ainda é o cache em uso.
+        let apart = |a: &Path, b: &Path| !a.starts_with(b) && !b.starts_with(a);
+        // Um atalho no lugar antigo leva a uma pasta que não é dele.
+        (exists(usual) && apart(&lower(&now), &lower(usual)) && apart(&real(&now), &real(usual)))
+            .then(|| usual.into())
     }
 
     /// Todas as instalações de um programa, na ordem do PATH.

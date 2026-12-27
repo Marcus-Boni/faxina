@@ -882,6 +882,7 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
         .children((!it.close_first.is_empty()).then(|| line(format!("{} {}", l.t("Feche antes:", "Close first:"), it.close_first.join(", ")))))
         .children(lines.into_iter().enumerate().map(|(i, p)| text(p).key(format!("p-{i}")).font(theme::mono()).color(k.c.text_muted).truncate_middle().w_full().align(Align::Start)))
         .children((more > 0).then(|| line(format!("+ {}", l.items(more)))))
+        .children(super::relocate::button(s, k, &it.id).map(|b| row().w_full().pt(4.0).child(b)))
 }
 
 pub fn shown(p: &std::path::Path) -> String {

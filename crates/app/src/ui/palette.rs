@@ -164,6 +164,15 @@ pub fn actions(s: &State) -> Vec<Action> {
             add(name, "", Box::new(move |s, _| s.show_group(g, on)));
         }
     }
+    if pick {
+        for m in super::movable(s) {
+            let run = move |s: &mut State, _: &mut Tx| {
+                s.enter(Screen::Clean);
+                s.moving = Some(m);
+            };
+            add(m.name(l), "", Box::new(run));
+        }
+    }
     explore(s, &mut add);
     for (scheme, name) in [
         (

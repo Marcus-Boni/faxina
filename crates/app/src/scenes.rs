@@ -206,6 +206,17 @@ pub const ALL: &[Scene] = &[
         act(s, "");
         s.forced = Some(night_sky());
     }),
+    ("mudar-cache", |s| moving(s, "npm")),
+    ("mudar-cache-en", |s| {
+        moving(s, "pip");
+        s.lang = Lang::En;
+    }),
+    ("mudar-cache-linha", |s| {
+        moving(s, "npm");
+        s.moving = None;
+        s.items.retain(|i| i.group == Group::Packages);
+        s.open = Some("npm".into());
+    }),
     ("ajustes", settings),
     ("ajustes-protegidas", |s| {
         settings(s);
@@ -589,6 +600,15 @@ fn unread(s: &mut State) {
     (s.lost_settings, s.unread_settings) = (true, true);
     results(s);
     s.toggle("temp");
+}
+fn moving(s: &mut State, id: &str) {
+    results(s);
+    let mut pip = s.items.iter().find(|i| i.id == "npm").unwrap().clone();
+    pip.id = "pip".into();
+    pip.name = Text::new("Cache do pip", "pip cache");
+    s.items.push(pip);
+    let all = crate::ui::movable(s).into_iter();
+    s.moving = all.zip(["npm", "pip"]).find(|m| m.1 == id).map(|m| m.0);
 }
 fn rules(s: &mut State) {
     settings(s);

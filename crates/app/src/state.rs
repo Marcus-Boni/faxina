@@ -154,6 +154,8 @@ pub struct State {
     pub confirm: bool,
     /// A busca de ações (Ctrl+K), quando aberta.
     pub palette: Option<crate::ui::Palette>,
+    /// O guia para mudar um cache de disco, quando aberto.
+    pub moving: Option<crate::ui::Move>,
     working: Cancel,
     pub close_when_done: bool,
     /// O que a última limpeza ia fazer, para saber o que faltou.
@@ -340,6 +342,7 @@ impl State {
             left_out: 0,
             confirm: false,
             palette: None,
+            moving: None,
             working: Cancel::default(),
             close_when_done: false,
             asked: vec![],

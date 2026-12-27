@@ -8,6 +8,8 @@ mod palette;
 pub use palette::Palette;
 #[cfg(test)]
 pub use palette::{actions, matching};
+mod relocate;
+pub use relocate::{Move, movable};
 mod settings;
 
 use crate::icons;
@@ -63,6 +65,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Screen::History => history::view(s, k),
         Screen::Settings => settings::view(s, k),
     };
+    relocate::view(s, k, &mut layer);
     palette::view(s, k, &mut layer);
     let ins = cx.chrome_insets();
     let base = row()
@@ -464,6 +467,13 @@ pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
     // Confirmar ou desistir: nada mais.
     if s.confirm {
         return false;
+    }
+    if s.moving.is_some() {
+        let close = e.key == rune::Key::Escape;
+        if close {
+            s.moving = None;
+        }
+        return close;
     }
     match &e.key {
         rune::Key::Command('k') => {
