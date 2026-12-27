@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
 ### Added
 
 - Command line that only reads: `faxina list` shows what can be cleaned and `faxina simulate` shows what would be deleted, both with `--json`. There is no command to delete.
@@ -124,7 +126,8 @@ First release.
 - The program is not code-signed, so SmartScreen may warn on first run.
 - Compacting the Docker virtual disk is explained step by step, not automated.
 
-[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Marcus-Boni/faxina/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Marcus-Boni/faxina/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Marcus-Boni/faxina/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Marcus-Boni/faxina/compare/v0.2.0...v0.3.0
