@@ -428,7 +428,7 @@ fn chain(procs: &[Proc], pid: u32, started: impl Fn(u32) -> Option<u64>) -> Vec<
     out
 }
 
-fn ft(t: FILETIME) -> u64 {
+pub(crate) fn ft(t: FILETIME) -> u64 {
     (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64
 }
 fn wide(s: &[u16]) -> String {

@@ -29,6 +29,10 @@ type SavedPlacement = (
 );
 
 fn main() {
+    // Os processos do check-up são este mesmo executável e só existem para acabar. Antes de tudo: quanto menos fizerem, melhor.
+    if faxina_core::disk::checkup::run_child_if_asked() {
+        return;
+    }
     // O mesmo executável serve de ajudante elevado: só lê o índice do disco e sai.
     if faxina_core::disk::elevate::run_helper_if_asked() {
         return;

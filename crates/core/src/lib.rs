@@ -4,6 +4,7 @@ mod account;
 mod ai;
 mod apps;
 mod catalog;
+pub mod checkup;
 mod clean;
 mod docker;
 pub mod engine;

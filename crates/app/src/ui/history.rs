@@ -257,7 +257,7 @@ fn section(
         }))
 }
 
-fn line(k: &Kit, name: &str, under: String, right: Option<String>) -> El {
+pub fn line(k: &Kit, name: &str, under: String, right: Option<String>) -> El {
     col()
         .role("listitem")
         .w_full()

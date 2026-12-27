@@ -2151,7 +2151,7 @@ fn keys_stay_inside_the_action_search_and_the_confirmation() {
     assert!(s.palette.is_none() && s.screen == crate::state::Screen::Clean && s.confirm);
 
     let mut rt = show(scenes::results, (860.0, 480.0), true);
-    press(&mut rt, Key::Command('4'), false);
+    press(&mut rt, Key::Command('5'), false);
     assert_eq!(rt.state.screen, crate::state::Screen::Settings);
 }
 
@@ -2170,4 +2170,69 @@ fn what_cannot_be_done_now_is_not_offered() {
     assert!(has(&s, "simular") && has(&s, "analisar"));
     s.checked.clear();
     assert!(!has(&s, "simular"));
+}
+
+fn found(rt: &mut Runtime<State>, stuck: Option<usize>) {
+    let c = faxina_core::checkup::Checkup {
+        stuck,
+        machine: Default::default(),
+        graphics: vec![],
+    };
+    rt.update(|s, tx| s.checked_up(c, tx));
+    rt.frame(1.0);
+    rt.settle_all();
+}
+
+/// O resultado só diz o que o teste provou, e só ensina a resolver quando há o que resolver.
+#[test]
+fn the_checkup_says_only_what_it_found() {
+    let mut rt = show(scene("checkup"), (1080.0, 740.0), true);
+    let has = |rt: &Runtime<State>, key: &str| {
+        let mut all = rt.elements().into_iter();
+        all.any(|e| e.key.as_deref() == Some(key))
+    };
+    assert!(!has(&rt, "result"));
+    for (stuck, title, todo) in [
+        (Some(0), "Estão saindo, sim", false),
+        (Some(3), "Ainda não dá para dizer", false),
+        (Some(18), "Não: eles se acumulam", true),
+        (None, "Não deu para testar agora", false),
+    ] {
+        rt.state.checking = true;
+        found(&mut rt, stuck);
+        assert!(!rt.state.checking && has(&rt, "result"), "{stuck:?}");
+        assert!(format!("{:?}", rt.elements()).contains(title), "{title}");
+        assert_eq!(has(&rt, "todo"), todo, "{stuck:?}");
+    }
+}
+
+/// Durante a limpeza ou outro check-up não começa um novo, nem pelo botão, nem pela busca de ações.
+#[test]
+fn a_checkup_waits_for_the_cleanup() {
+    let offered = |s: &State| acts(s, "fazer check-up").len();
+    let mut s = state();
+    scenes::results(&mut s);
+    assert!(s.can_check_up() && offered(&s) == 1);
+    s.checking = true;
+    assert!(!s.can_check_up() && offered(&s) == 0);
+    s.checking = false;
+    scenes::cleaning(&mut s);
+    assert!(!s.can_check_up() && offered(&s) == 0);
+}
+
+#[test]
+fn time_since_the_last_restart() {
+    use crate::ui::checkup::lasting;
+    let minutes = |n: u64| std::time::Duration::from_secs(n * 60);
+    for (n, pt, en) in [
+        (0, "0 minutos", "0 minutes"),
+        (1, "1 minuto", "1 minute"),
+        (60, "1 hora", "1 hour"),
+        (125, "2 horas e 5 minutos", "2 hours and 5 minutes"),
+        (1440 + 8 * 60 + 9, "1 dia e 8 horas", "1 day and 8 hours"),
+        (3 * 1440, "3 dias", "3 days"),
+    ] {
+        assert_eq!(lasting(Lang::Pt, minutes(n)), pt);
+        assert_eq!(lasting(Lang::En, minutes(n)), en);
+    }
 }

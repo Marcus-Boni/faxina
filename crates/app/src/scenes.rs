@@ -102,6 +102,32 @@ pub const ALL: &[Scene] = &[
         history(s);
         s.forced = Some(night_sky());
     }),
+    ("checkup", |s| {
+        results(s);
+        s.screen = Screen::Checkup;
+    }),
+    ("checkup-testando", |s| {
+        checkup(s, Some(0), 0);
+        s.checkup = None;
+        s.checking = true;
+    }),
+    ("checkup-certo", |s| checkup(s, Some(0), 1_564)),
+    ("checkup-acumulado", |s| checkup(s, Some(0), 48_210)),
+    ("checkup-problema", |s| checkup(s, Some(18), 262_144)),
+    ("checkup-problema-en", |s| {
+        checkup(s, Some(18), 262_144);
+        s.lang = Lang::En;
+    }),
+    ("checkup-incerto", |s| checkup(s, Some(1), 1_580)),
+    ("checkup-sem-teste", |s| checkup(s, None, 1_564)),
+    ("checkup-limpando", |s| {
+        cleaning(s);
+        s.screen = Screen::Checkup;
+    }),
+    ("contraste-checkup", |s| {
+        checkup(s, Some(18), 262_144);
+        s.forced = Some(night_sky());
+    }),
     ("simulacao", review),
     ("simulacao-longa", long_review),
     ("confirmar", confirm),
@@ -676,6 +702,32 @@ fn limits(s: &mut State) {
     ];
     s.lost = vec![r"C:\Users\ana\clientes".into()];
     s.stray = vec![r"D:\arquivo\contratos".into()];
+}
+fn checkup(s: &mut State, stuck: Option<usize>, kept: u64) {
+    use faxina_core::disk::checkup::{Graphics, Machine};
+    results(s);
+    s.screen = Screen::Checkup;
+    let card = |name: &str, version: &str, date: &str| Graphics {
+        name: name.into(),
+        version: version.into(),
+        date: Some(date.into()),
+    };
+    s.checkup = Some(faxina_core::checkup::Checkup {
+        stuck,
+        machine: Machine {
+            kept: Some(kept),
+            kernel: Some((3 << 30) + kept * (64 << 10)),
+            up: std::time::Duration::from_secs(32 * 3600),
+        },
+        graphics: vec![
+            card(
+                "Placa integrada Exemplo 780",
+                "32.0.12011.1036",
+                "2025-08-12",
+            ),
+            card("Placa dedicada Exemplo 4060", "31.0.15.5222", "2026-04-03"),
+        ],
+    });
 }
 pub fn history(s: &mut State) {
     remembered(s);

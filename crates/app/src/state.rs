@@ -8,6 +8,7 @@ use crate::map::{self, Marks, Tile};
 use crate::memory::Memory;
 use crate::record::{self, Record};
 use crate::update::{self, Release};
+use faxina_core::checkup::Checkup;
 use faxina_core::disk::{
     tree::{self, Tree},
     walk::Stats,
@@ -32,6 +33,7 @@ pub enum Screen {
     Clean,
     Explore,
     History,
+    Checkup,
     Settings,
 }
 
@@ -185,6 +187,11 @@ pub struct State {
     pub trouble: bool,
     /// Arquivo com o registro da última limpeza.
     pub record: record::Status,
+
+    /// O último check-up desta sessão.
+    pub checkup: Option<Checkup>,
+    /// Um check-up está em curso.
+    pub checking: bool,
 
     pub explore: Explore,
     /// Fora de `Explore`: outra varredura ou outro disco não mudam o jeito de ver.
@@ -372,6 +379,8 @@ impl State {
             zoom: std::cell::Cell::new(1.0),
             trouble: false,
             record: record::Status::Missing,
+            checkup: None,
+            checking: false,
             explore: Explore::default(),
             show: Show::default(),
             map_area: std::cell::Cell::new([596.0, 280.0]),
@@ -1056,6 +1065,46 @@ impl State {
         }
     }
 
+    // ---- check-up ----
+
+    /// A limpeza abre e fecha programas e ocupa o disco: o teste não diria nada de confiável.
+    pub fn can_check_up(&self) -> bool {
+        !self.checking && !matches!(self.flow, Flow::Cleaning(_))
+    }
+    pub fn check_up(&mut self, tx: &mut Tx) {
+        let Some(h) = self.handle.clone() else { return };
+        if !self.can_check_up() {
+            return;
+        }
+        self.checkup = None;
+        tx.announce(
+            self.lang.t("Fazendo o check-up", "Running the checkup"),
+            LiveRegion::Polite,
+        );
+        self.checking = work(
+            "faxina-checkup",
+            h.clone(),
+            move || {
+                let found = Checkup::run();
+                h.update(move |s, tx| s.checked_up(found, tx));
+            },
+            |s, tx| {
+                let nothing = Checkup {
+                    stuck: None,
+                    machine: Default::default(),
+                    graphics: vec![],
+                };
+                s.checked_up(nothing, tx);
+            },
+        );
+    }
+    pub fn checked_up(&mut self, found: Checkup, tx: &mut Tx) {
+        let (title, what) = crate::ui::checkup::outcome(self.lang, &found);
+        tx.announce(format!("{title}. {what}"), LiveRegion::Polite);
+        self.checking = false;
+        self.checkup = Some(found);
+    }
+
     // ---- explorar ----
 
     pub fn enter(&mut self, to: Screen) {
@@ -1581,7 +1630,7 @@ mod tests {
                 .iter()
                 .any(|e| e.key.as_deref() == Some("drive-status"))
         );
-        rt.key(KeyEvent::from(Key::Command('4')));
+        rt.key(KeyEvent::from(Key::Command('5')));
         rt.frame(0.0);
         assert_eq!(rt.state.screen, Screen::Settings);
         assert!(rt.state.reading_drives);

@@ -27,6 +27,7 @@ To remove it, delete the extracted folder and `%APPDATA%\dev.faxina.app`, where 
 - **Report:** compares free space before and after. Files in use are kept, and the report names the program holding them.
 - **Explore:** shows the largest folders, as a list or as a map with what can be cleaned in blue, and the largest files. A file that appears in several folders counts once, so the number can be lower than in File Explorer.
 - **History:** how much each month gave back, what fills up again and what grew the most. It stays on this computer.
+- **Checkup:** on some computers a defect makes Windows keep programs that have already closed, and memory disappears without Task Manager showing why. The checkup opens 20 small processes of Faxina itself, checks whether they left memory and says what to do if they did not. It only reads: it does not close programs or promise to speed up the computer.
 - **Limit per folder:** you say after how many days without changes a project counts as idle, with a different number for each folder.
 - **Your own rules:** name a generated folder only you know about, such as `obj` next to `*.csproj`. Faxina offers it only in idle projects, only if git ignores the folder and sees the file next to it, and never selected.
 - **Move a cache:** if another drive has more free space, shows the command that sends the npm or pip cache there, then finds what stayed behind. Ctrl+K later shows how to bring it back.

@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+### Added
+
+- Checkup screen: tests whether programs that close are really leaving memory. A defect, often in a driver, can make Windows keep them until the computer gets slow, and Task Manager does not show it. Faxina opens 20 small processes of its own, checks whether Windows let them go and, if not, says what to do. It runs only when you ask, needs no administrator permission and closes none of your programs.
+
+### Changed
+
+- Ctrl+4 now opens Checkup. Settings moved to Ctrl+5.
+
 ## [0.7.0] - 2026-12-27
 
 If you use 0.6.0 or earlier, close Faxina and extract the new ZIP to update manually. Your settings and cleanup history stay in your Windows profile.
