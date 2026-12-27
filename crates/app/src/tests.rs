@@ -2,7 +2,7 @@ use crate::lang::Lang;
 use crate::record::Record;
 use crate::scenes;
 use crate::state::{Flow, Show, State, loose, no_effect};
-use crate::ui::{explore::matching, on_key, view};
+use crate::ui::{actions, explore::matching, matching as acts, on_key, view};
 use faxina_core::{AnalyzeEvent, CleanEvent, Group, Plan, Risk, Size, StepResult, Text};
 use rune::prefs::Prefs;
 use rune::{Color, Env, Key, KeyEvent, Mods, Runtime};
@@ -1625,4 +1625,126 @@ fn an_empty_folder_offers_nothing() {
     rt.frame(1.0);
     let shown = format!("{:?}", rt.elements());
     assert!(shown.contains("O que perde dados ou está bloqueado aparece só em Limpeza."));
+}
+
+/// A busca de ações faz tudo, menos apagar: em nenhuma tela ela confirma, começa uma limpeza ou marca um item que perde
+/// dados.
+#[test]
+fn no_action_deletes_or_confirms_from_any_screen() {
+    let losing = |s: &State| -> Vec<String> {
+        let lose = |i: &&faxina_core::Item| i.risk == faxina_core::Risk::Loss || i.by_hand;
+        s.chosen().filter(lose).map(|i| i.id.clone()).collect()
+    };
+    for (scene, of) in scenes::ALL {
+        let mut names = vec![];
+        for i in 0.. {
+            let mut s = state();
+            of(&mut s);
+            let mut rt = Runtime::new(s, view, (860.0, 480.0), Env::new(true, 1.0));
+            let (confirm, before) = (rt.state.confirm, losing(&rt.state));
+            let cleaning = matches!(rt.state.flow, Flow::Cleaning(_));
+            let mut all = actions(&rt.state);
+            if i >= all.len() {
+                break;
+            }
+            let a = all.swap_remove(i);
+            names.push(a.name.clone());
+            // Estas duas só abrem outro programa.
+            let opens = ["registros", "records", "vers"];
+            if opens.iter().any(|x| a.name.contains(x)) {
+                continue;
+            }
+            rt.update(move |s, tx| (a.run)(s, tx));
+            let s = &rt.state;
+            let was = format!("{scene}: {}", names[i]);
+            assert!(confirm || !s.confirm, "{was}");
+            assert_eq!(matches!(s.flow, Flow::Cleaning(_)), cleaning, "{was}");
+            let new = losing(s).into_iter().find(|id| !before.contains(id));
+            assert!(
+                new.is_none() || names[i].contains("esfazer"),
+                "{was}: {new:?}"
+            );
+        }
+        let total = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), total, "nomes repetidos em {scene}");
+        let deletes = |n: &&String| n.contains("pagar") || n.to_lowercase().contains("delete");
+        assert_eq!(names.iter().find(deletes), None);
+    }
+}
+
+#[test]
+fn the_action_search_works_from_the_keyboard_alone() {
+    let mut rt = show(scenes::results, (860.0, 480.0), true);
+    let at = |rt: &Runtime<State>| rt.state.palette.as_ref().map(|p| p.at);
+    press(&mut rt, Key::Command('k'), false);
+    rt.frame(1.0);
+    rt.settle_all();
+    assert_eq!(at(&rt), Some(0));
+    // A seta para cima dá a volta, e a linha marcada fica à vista.
+    press(&mut rt, Key::Up, false);
+    rt.frame(2.0);
+    rt.settle_all();
+    let last = actions(&rt.state).len() - 1;
+    assert_eq!(at(&rt), Some(last));
+    let rect = |key: &str| {
+        let mut all = rt.elements().into_iter();
+        all.find(|e| e.key.as_deref() == Some(key)).unwrap().rect
+    };
+    let (line, list) = (rect(&format!("act-{last}")), rect("palette-list"));
+    assert!(
+        line[1] + line[3] <= list[1] + list[3] + 1.0,
+        "{line:?} {list:?}"
+    );
+    // Escrever procura, sem acento e fora de ordem, e volta ao começo.
+    for c in "historico ir".chars() {
+        press(&mut rt, Key::Text(c.to_string()), false);
+    }
+    rt.frame(3.0);
+    assert_eq!(at(&rt), Some(0));
+    press(&mut rt, Key::Enter, false);
+    assert!(rt.state.palette.is_none());
+    assert_eq!(rt.state.screen, crate::state::Screen::History);
+}
+
+/// Atrás da busca aberta há uma simulação e uma pasta: Esc, Backspace e os atalhos não podem mexer nelas.
+#[test]
+fn keys_stay_inside_the_action_search_and_the_confirmation() {
+    let mut rt = show(scenes::review, (860.0, 480.0), true);
+    press(&mut rt, Key::Command('k'), false);
+    rt.frame(1.0);
+    press(&mut rt, Key::Command('1'), false);
+    press(&mut rt, Key::Backspace, false);
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.palette.is_none() && matches!(rt.state.flow, Flow::Review(_)));
+    // Por cima da confirmação, nada abre nem troca de tela.
+    rt.state.confirm = true;
+    rt.frame(2.0);
+    for c in ['k', '2', 'r'] {
+        press(&mut rt, Key::Command(c), false);
+    }
+    let s = &rt.state;
+    assert!(s.palette.is_none() && s.screen == crate::state::Screen::Clean && s.confirm);
+
+    let mut rt = show(scenes::results, (860.0, 480.0), true);
+    press(&mut rt, Key::Command('4'), false);
+    assert_eq!(rt.state.screen, crate::state::Screen::Settings);
+}
+
+/// Uma ação que deixou de valer entre a tela e o Enter não faz nada.
+#[test]
+fn what_cannot_be_done_now_is_not_offered() {
+    let has = |s: &State, find: &str| !acts(s, find).is_empty();
+    let mut rt = show(scenes::cleaning, (860.0, 480.0), true);
+    let s = &mut rt.state;
+    for no in ["analisar", "simular", "meta", "ocultar", "parado depois"] {
+        assert!(!has(s, no), "{no}");
+    }
+    assert!(has(s, "ir explorar") && has(s, "tema"));
+    let mut s = state();
+    scenes::results(&mut s);
+    assert!(has(&s, "simular") && has(&s, "analisar"));
+    s.checked.clear();
+    assert!(!has(&s, "simular"));
 }

@@ -185,6 +185,27 @@ pub const ALL: &[Scene] = &[
         settings(s);
         s.forced = Some(night_sky());
     }),
+    ("acoes", |s| {
+        results(s);
+        s.palette = Some(Default::default());
+    }),
+    ("acoes-busca", |s| act(s, "projeto")),
+    ("acoes-nada", |s| act(s, "apagar")),
+    ("acoes-en", |s| {
+        act(s, "s");
+        s.lang = Lang::En;
+    }),
+    ("acoes-explorar", |s| {
+        tree(s);
+        s.palette = Some(crate::ui::Palette {
+            at: 5,
+            ..Default::default()
+        });
+    }),
+    ("contraste-acoes", |s| {
+        act(s, "");
+        s.forced = Some(night_sky());
+    }),
     ("ajustes", settings),
     ("ajustes-protegidas", |s| {
         settings(s);
@@ -657,6 +678,13 @@ pub fn two_disks(s: &mut State) {
     review(s);
     on_two_disks(s);
     run(s);
+}
+fn act(s: &mut State, find: &str) {
+    results(s);
+    s.palette = Some(crate::ui::Palette {
+        find: rune::TextEdit::new(find),
+        at: 0,
+    });
 }
 pub fn cleaning(s: &mut State) {
     review(s);

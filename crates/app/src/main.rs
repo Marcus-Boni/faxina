@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Faxina: devolve o espaço que as ferramentas de desenvolvimento ocupam no disco.
+mod cli;
 mod icons;
 mod lang;
 mod map;
@@ -30,6 +31,12 @@ fn main() {
     // O mesmo executável serve de ajudante elevado: só lê o índice do disco e sai.
     if faxina_core::disk::elevate::run_helper_if_asked() {
         return;
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Antes de tudo o que é da janela: funciona com o app aberto e não o traz para a frente.
+    if cli::asked(&args) {
+        let system = Lang::from_system(&rune::system_languages());
+        std::process::exit(cli::run(&args, &cli::saved(APP_ID), system));
     }
     rune::set_app_id(APP_ID);
     if let Err(e) = rune::set_app_icon(include_bytes!("../assets/icon.png")) {

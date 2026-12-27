@@ -152,6 +152,8 @@ pub struct State {
     /// Marcados que a simulação deixou de fora por ainda estarem sendo medidos.
     pub left_out: usize,
     pub confirm: bool,
+    /// A busca de ações (Ctrl+K), quando aberta.
+    pub palette: Option<crate::ui::Palette>,
     working: Cancel,
     pub close_when_done: bool,
     /// O que a última limpeza ia fazer, para saber o que faltou.
@@ -221,6 +223,10 @@ const KEYS: [&str; 11] = [
 
 impl State {
     pub fn new(prefs: Prefs, lang: Lang) -> Self {
+        let memory = Memory::open(&prefs, record::today());
+        Self::with(prefs, memory, lang)
+    }
+    pub fn with(prefs: Prefs, memory: Memory, lang: Lang) -> Self {
         let scheme = match prefs.get::<String>("tema").as_deref() {
             Some("claro") => ColorScheme::Light,
             Some("escuro") => ColorScheme::Dark,
@@ -265,7 +271,7 @@ impl State {
             kits: [crate::theme::kit(false), crate::theme::kit(true)],
             lang,
             scheme,
-            memory: Memory::open(&prefs, record::today()),
+            memory,
             prefs,
             placement: None,
             handle: None,
@@ -293,6 +299,7 @@ impl State {
             unfolded: BTreeMap::new(),
             left_out: 0,
             confirm: false,
+            palette: None,
             working: Cancel::default(),
             close_when_done: false,
             asked: vec![],

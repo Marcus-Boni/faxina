@@ -1,8 +1,13 @@
 //! Casca do app e as peças que mais de uma tela usa.
 mod clean;
+pub use clean::shown;
 pub mod explore;
 mod flow;
 mod history;
+mod palette;
+pub use palette::Palette;
+#[cfg(test)]
+pub use palette::{actions, matching};
 mod settings;
 
 use crate::icons;
@@ -58,6 +63,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Screen::History => history::view(s, k),
         Screen::Settings => settings::view(s, k),
     };
+    palette::view(s, k, &mut layer);
     let ins = cx.chrome_insets();
     let base = row()
         .w_full()
@@ -116,39 +122,48 @@ fn sidebar(s: &State, k: &Kit) -> El {
                 .w_full()
                 .px(10.0)
                 .gap(2.0)
-                .child(nav(
-                    s,
-                    k,
-                    Screen::Clean,
-                    &icons::BROOM,
-                    s.lang.t("Limpeza", "Clean up"),
-                ))
-                .child(nav(
-                    s,
-                    k,
-                    Screen::Explore,
-                    &icons::PIE,
-                    s.lang.t("Explorar", "Explore"),
-                ))
-                .child(nav(
-                    s,
-                    k,
-                    Screen::History,
-                    &glyphs::CLOCK,
-                    s.lang.t("Histórico", "History"),
-                )),
+                .child(nav(s, k, 0, &icons::BROOM))
+                .child(nav(s, k, 1, &icons::PIE))
+                .child(nav(s, k, 2, &glyphs::CLOCK)),
         )
         .child(spacer())
-        .child(col().w_full().px(10.0).pb(12.0).child(nav(
-            s,
-            k,
-            Screen::Settings,
-            &icons::SLIDERS,
-            s.lang.t("Ajustes", "Settings"),
-        )))
+        .child(
+            col()
+                .w_full()
+                .px(10.0)
+                .pb(12.0)
+                .gap(2.0)
+                .child(find(s, k))
+                .child(nav(s, k, 3, &icons::SLIDERS)),
+        )
 }
 
-fn nav(s: &State, k: &Kit, to: Screen, ic: &'static Icon, label: &'static str) -> El {
+/// Mostra que existe o Ctrl+K a quem ainda não sabe.
+fn find(s: &State, k: &Kit) -> El {
+    let label = s.lang.t("Buscar ação", "Find action");
+    row()
+        .key("find-action")
+        .h(36.0)
+        .w_full()
+        .px(10.0)
+        .gap(10.0)
+        .center_y()
+        .radius(8.0)
+        .role("button")
+        .focusable(true)
+        .label(label)
+        .shortcut_hint("Ctrl+K")
+        .hover(k.c.hover)
+        .on_press(|s: &mut State| palette::toggle(s))
+        .child(icon(&glyphs::SEARCH, 16.0).color(k.c.text_muted))
+        .child(text(label).font(theme::strong()).color(k.c.text_muted))
+        .child(spacer())
+        .child(palette::keys(k, "Ctrl+K"))
+}
+
+fn nav(s: &State, k: &Kit, i: usize, ic: &'static Icon) -> El {
+    let to = palette::SCREENS[i];
+    let label = palette::screen(s.lang, to);
     let on = s.screen == to;
     let ink = if on { k.c.text_base } else { k.c.text_muted };
     row()
@@ -176,6 +191,8 @@ fn nav(s: &State, k: &Kit, to: Screen, ic: &'static Icon, label: &'static str) -
                 .alpha((on && k.is_increased_contrast()) as u8 as f32),
         )
         .on_press(move |s: &mut State| s.enter(to))
+        .help(label)
+        .help_keys(["Ctrl", ["1", "2", "3", "4"][i]])
         .child(icon(ic, 16.0).color(ink))
         .child(text(label).font(theme::strong()).color(ink))
 }
@@ -436,7 +453,27 @@ pub fn para(k: &Kit, t: impl Into<String>) -> El {
 }
 
 pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    // Com a busca de ações aberta, os atalhos da tela de trás não valem.
+    if s.palette.is_some() {
+        let close = matches!(e.key, rune::Key::Command('k') | rune::Key::Escape);
+        if close {
+            s.palette = None;
+        }
+        return close;
+    }
+    // Confirmar ou desistir: nada mais.
+    if s.confirm {
+        return false;
+    }
     match &e.key {
+        rune::Key::Command('k') => {
+            palette::toggle(s);
+            true
+        }
+        rune::Key::Command(c @ '1'..='4') => {
+            s.enter(palette::SCREENS[*c as usize - '1' as usize]);
+            true
+        }
         rune::Key::Command('r') if s.screen == Screen::Clean && matches!(s.flow, Flow::Pick) => {
             s.analyze(tx);
             true
@@ -455,8 +492,7 @@ pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
         }
         rune::Key::Escape
             if s.screen == Screen::Clean
-                && matches!(s.flow, Flow::Review(_) | Flow::Simulating)
-                && !s.confirm =>
+                && matches!(s.flow, Flow::Review(_) | Flow::Simulating) =>
         {
             s.back(tx);
             true

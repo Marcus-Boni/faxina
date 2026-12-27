@@ -9,7 +9,7 @@ use rune_kit::{
 };
 use std::path::PathBuf;
 
-const DAYS: [u32; 4] = [15, 30, 60, 90];
+pub const DAYS: [u32; 4] = [15, 30, 60, 90];
 const RELEASES: &str = "https://github.com/Marcus-Boni/faxina/releases";
 
 pub fn view(s: &State, k: &Kit) -> El {
@@ -189,24 +189,13 @@ pub fn view(s: &State, k: &Kit) -> El {
     let records = Button::new(l.t("Abrir pasta", "Open folder"))
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Large)
-        .on_press(|s: &mut State, tx: &mut Tx| {
-            let Some(dir) = s.records() else { return };
-            // Antes da primeira limpeza ela ainda não existe.
-            let _ = std::fs::create_dir_all(&dir);
-            if let Err(e) = tx.open_path(&dir) {
-                eprintln!("registros: {e:?}");
-            }
-        })
+        .on_press(open_records)
         .build(k)
         .key("records");
     let versions = Button::new(l.t("Ver versões", "See versions"))
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Large)
-        .on_press(|_: &mut State, tx: &mut Tx| {
-            if let Err(e) = tx.open_url(RELEASES) {
-                eprintln!("versões: {e:?}");
-            }
-        })
+        .on_press(open_versions)
         .build(k)
         .key("versions");
     super::page("settings").child(scroller(
@@ -253,6 +242,21 @@ pub fn view(s: &State, k: &Kit) -> El {
                 versions,
             )),
     ))
+}
+
+pub fn open_records(s: &mut State, tx: &mut Tx) {
+    let Some(dir) = s.records() else { return };
+    // Antes da primeira limpeza ela ainda não existe.
+    let _ = std::fs::create_dir_all(&dir);
+    if let Err(e) = tx.open_path(&dir) {
+        eprintln!("registros: {e:?}");
+    }
+}
+
+pub fn open_versions(_: &mut State, tx: &mut Tx) {
+    if let Err(e) = tx.open_url(RELEASES) {
+        eprintln!("versões: {e:?}");
+    }
 }
 
 fn note(what: &'static str, color: rune::Color) -> El {
