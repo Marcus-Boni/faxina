@@ -18,7 +18,7 @@ use windows_sys::Win32::System::Threading::*;
 /// Quantos processos o teste abre, um de cada vez.
 pub const COUNT: usize = 20;
 /// Para abrir todos. Passou disso, o computador está ocupado demais para o teste dizer algo.
-const OPENING: Duration = Duration::from_secs(10);
+const OPENING: Duration = Duration::from_secs(20);
 /// Para os últimos sumirem: antivírus e afins ainda olham por um instante o processo que acabou.
 const SETTLING: Duration = Duration::from_secs(10);
 const CHILD: &str = "--checkup-child";

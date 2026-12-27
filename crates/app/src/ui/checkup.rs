@@ -31,7 +31,10 @@ pub fn view(s: &State, k: &Kit) -> El {
         .build(k)
         .key("go-checkup");
     let beside = if s.checking {
-        Some(l.t("Leva alguns segundos.", "Takes a few seconds."))
+        Some(l.t(
+            "Leva alguns segundos, ou mais se o computador estiver ocupado.",
+            "Takes a few seconds, or longer if the computer is busy.",
+        ))
     } else if cleaning {
         Some(l.t(
             "Espere a limpeza terminar.",
@@ -77,7 +80,7 @@ pub fn view(s: &State, k: &Kit) -> El {
                         s.checking
                             .then(|| Spinner::new().essential(true).color(k.c.bg_accent).build(k)),
                     )
-                    .children(beside.map(|t| para(k, t).key("beside"))),
+                    .children(beside.map(|t| para(k, t).key("beside").grow(1.0).min_w(0.0))),
             )
             .children(s.checkup.as_ref().map(|c| result(s, k, c))),
     ))
