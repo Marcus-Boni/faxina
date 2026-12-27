@@ -5,12 +5,11 @@ use crate::theme;
 use rune::{ColorScheme, El, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Divider, Field, IconButton, IconButtonVariant, Kit,
-    SegmentedControl, TextInput,
+    SegmentedControl, Switch, TextInput,
 };
 use std::path::PathBuf;
 
 pub const DAYS: [u32; 4] = [15, 30, 60, 90];
-const RELEASES: &str = "https://github.com/Marcus-Boni/faxina/releases";
 
 pub fn view(s: &State, k: &Kit) -> El {
     let l = s.lang;
@@ -184,6 +183,23 @@ pub fn view(s: &State, k: &Kit) -> El {
         .on_press(open_records)
         .build(k)
         .key("records");
+    let check = l.t(
+        "Verificar atualizações ao abrir",
+        "Check for updates at startup",
+    );
+    let updates = Switch::new(s.check_updates)
+        .label(check)
+        .hide_label()
+        .on_toggle(|s: &mut State| {
+            let enabled = !s.check_updates;
+            if s.save("atualizacoes", &enabled) {
+                s.check_updates = enabled;
+                s.update = None;
+            }
+        })
+        .build(k)
+        .py(4.0)
+        .key("check-updates");
     let versions = Button::new(l.t("Ver versões", "See versions"))
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Large)
@@ -227,12 +243,18 @@ pub fn view(s: &State, k: &Kit) -> El {
                 records,
             ))
             .child(setting(
+                "updates",
+                check,
+                Some(l.t(
+                    "Consulta o GitHub uma vez ao abrir a janela. Não envia dados da análise nem baixa atualizações.",
+                    "Checks GitHub once when the window opens. No scan data is sent and no updates are downloaded.",
+                )),
+                updates,
+            ))
+            .child(setting(
                 "version",
                 concat!("Faxina ", env!("CARGO_PKG_VERSION")),
-                Some(l.t(
-                    "O Faxina não acessa a internet para procurar versões novas. O botão abre a página delas no navegador.",
-                    "Faxina does not go online to look for new versions. The button opens their page in your browser.",
-                )),
+                None,
                 versions,
             )),
     ))
@@ -248,7 +270,7 @@ pub fn open_records(s: &mut State, tx: &mut Tx) {
 }
 
 pub fn open_versions(_: &mut State, tx: &mut Tx) {
-    if let Err(e) = tx.open_url(RELEASES) {
+    if let Err(e) = tx.open_url(crate::update::RELEASES) {
         eprintln!("versões: {e:?}");
     }
 }

@@ -20,7 +20,10 @@ use rune::tok::motion;
 use rune::{
     ColorScheme, Cx, El, Icon, TextStyle, Transition, Tx, col, el, icon, row, spacer, text,
 };
-use rune_kit::{Badge, BadgeVariant, Kit, RollingText, TooltipAppearance, TooltipStyle, glyphs};
+use rune_kit::{
+    Badge, BadgeVariant, Kit, Link, LinkUnderline, LinkVariant, RollingText, TooltipAppearance,
+    TooltipStyle, glyphs,
+};
 use std::collections::BTreeSet;
 
 /// Menor janela em que as telas cabem.
@@ -136,6 +139,23 @@ fn sidebar(s: &State, k: &Kit) -> El {
                 .px(10.0)
                 .pb(12.0)
                 .gap(2.0)
+                .children(s.update.as_ref().map(|release| {
+                    Link::new(release.label(s.lang))
+                        .variant(LinkVariant::Muted)
+                        .underline(LinkUnderline::Always)
+                        .font(theme::small())
+                        .trailing_icon(&icons::REVEAL)
+                        .href(&release.url)
+                        .help(
+                            s.lang
+                                .t("Ver publicação no GitHub", "View release on GitHub"),
+                        )
+                        .wrap_anywhere()
+                        .build(k)
+                        .key("update")
+                        .px(10.0)
+                        .py(8.0)
+                }))
                 .child(find(s, k))
                 .child(nav(s, k, 3, &icons::SLIDERS)),
         )

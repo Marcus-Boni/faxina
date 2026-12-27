@@ -14,6 +14,7 @@ const GB: u64 = 1 << 30;
 type Scene = (&'static str, fn(&mut State));
 pub const ALL: &[Scene] = &[
     ("limpeza", results),
+    ("atualizacao", update),
     ("detalhes", |s| {
         results(s);
         s.items.retain(|i| {
@@ -375,6 +376,14 @@ fn del(p: &str) -> Action {
 }
 fn gb(x: f64) -> u64 {
     (x * GB as f64) as u64
+}
+
+pub fn update(s: &mut State) {
+    results(s);
+    s.update = crate::update::newer(
+        "0.5.0",
+        br#"{"tag_name":"v0.6.0","draft":false,"prerelease":false}"#,
+    );
 }
 
 pub fn results(s: &mut State) {

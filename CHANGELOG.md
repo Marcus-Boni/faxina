@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+### Added
+
+- The desktop app checks GitHub at startup and shows a sidebar link when a newer stable version is available. You can turn off the check in Settings. Nothing is downloaded or installed automatically.
+
 ## [0.6.0] - 2026-12-26
 
 ### Added

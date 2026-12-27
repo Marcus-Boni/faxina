@@ -32,7 +32,7 @@ To remove it, delete the extracted folder and `%APPDATA%\dev.faxina.app`, where 
 - **Move a cache:** if another drive has more free space, shows the command that sends the npm or pip cache there, then finds what stayed behind. Ctrl+K later shows how to bring it back.
 - **Keyboard:** Ctrl+K finds any action, except deleting.
 
-Faxina runs only while it is open. It does not stay in the tray or send data anywhere.
+When the window opens, Faxina checks GitHub once. If a newer stable version is available, a sidebar link opens the release in your browser. Turn off the check in **Settings → Check for updates at startup**. There are no automatic downloads or telemetry, and no scan data is sent. Cleanup works offline and Faxina does not stay in the tray.
 
 ## Command line
 
