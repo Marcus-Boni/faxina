@@ -111,9 +111,10 @@ impl Ended {
         let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, self.pid) };
         if h.is_null() {
             let e = io::Error::last_os_error();
-            // É assim que o Windows diz que esse número não existe.
-            return match e.raw_os_error() {
-                Some(c) if c == ERROR_INVALID_PARAMETER as i32 => Ok(false),
+            // O primeiro diz que esse número não existe. O segundo, que agora ele é de outro programa: o nosso já abriu
+            // uma vez.
+            return match e.raw_os_error().map(|c| c as u32) {
+                Some(ERROR_INVALID_PARAMETER | ERROR_ACCESS_DENIED) => Ok(false),
                 _ => Err(e),
             };
         }
@@ -321,6 +322,10 @@ mod tests {
             ..me
         };
         assert!(!before.is_here().unwrap());
+        // O número foi para um processo que o Windows não nos deixa abrir: o 0 não existe e o 4 é o próprio sistema.
+        for pid in [0, 4] {
+            assert!(!Ended { pid, start: 1 }.is_here().unwrap());
+        }
     }
 
     /// Nem um processo que não abre, nem um que falha, nem um que não acaba viram "está tudo certo".
