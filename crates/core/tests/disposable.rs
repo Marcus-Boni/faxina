@@ -67,6 +67,8 @@ fn age(path: &Path) {
         for e in fs::read_dir(path).unwrap() {
             age(&e.unwrap().path());
         }
+    } else if path.metadata().unwrap().permissions().readonly() {
+        return; // o git guarda os objetos assim, e o Windows não deixa mudar a data
     }
     const BACKUP_SEMANTICS: u32 = 0x0200_0000; // sem isto o Windows não abre pastas
     let f = fs::OpenOptions::new()
