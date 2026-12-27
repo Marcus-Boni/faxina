@@ -56,6 +56,16 @@ pub fn view(s: &State, k: &Kit) -> El {
         }));
     let body = if e.scanning.is_some() {
         scanning(s, k)
+    } else if s.volumes.is_empty() {
+        let message = if s.reading_drives {
+            l.t("Procurando discos…", "Looking for drives…")
+        } else {
+            l.t(
+                "Nenhum disco disponível. Abra Explorar de novo para tentar outra vez.",
+                "No drives available. Reopen Explore to try again.",
+            )
+        };
+        para(k, message).key("drive-status").role("status")
     } else if let Some(t) = &e.tree {
         tree(s, k, t)
     } else {

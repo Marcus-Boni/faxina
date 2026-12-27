@@ -24,6 +24,7 @@ use windows_sys::Win32::System::Console::{
 enum Ask {
     Help,
     Version,
+    CheckUi,
     List,
     /// Os itens pedidos; vazio = os que o app marcaria sozinho.
     Simulate(Vec<String>),
@@ -42,6 +43,7 @@ fn parse(args: &[String]) -> Result<(Ask, bool), &str> {
     let ask = match args[0].as_str() {
         "help" | "--help" | "-h" => Ask::Help,
         "version" | "--version" | "-V" => Ask::Version,
+        "check-ui" if args.len() == 1 => Ask::CheckUi,
         "list" => Ask::List,
         "simulate" => return Ok((Ask::Simulate(words), json)),
         other => return Err(other),
@@ -78,6 +80,7 @@ pub fn run(args: &[String], prefs: &Path, system: Lang) -> i32 {
     let wanted = match ask {
         Ask::Help => return say(help(l)),
         Ask::Version => return say(concat!("Faxina ", env!("CARGO_PKG_VERSION"))),
+        Ask::CheckUi => return preview_button(l).map_or(1, |label| say(&label)),
         Ask::List => None,
         Ask::Simulate(ids) => Some(ids),
     };
@@ -148,6 +151,30 @@ fn choose(s: &mut State, ids: Vec<String>) -> Result<(), String> {
 pub fn saved(app: &str) -> PathBuf {
     let base = std::env::var_os("APPDATA").unwrap_or_default();
     Path::new(&base).join(app).join("prefs.json")
+}
+
+/// Teste do pacote distribuído. A versão de produção ignora as opções de diagnóstico
+/// do Rune. Monta a tela em memória, sem abrir a janela nem iniciar uma análise real.
+fn preview_button(lang: Lang) -> Option<String> {
+    let mut s = State::new(Prefs::memory(), lang);
+    crate::scenes::results(&mut s);
+    let mut rt = rune::Runtime::new(
+        s,
+        crate::ui::view,
+        crate::ui::SMALLEST,
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.elements()
+        .into_iter()
+        .find(|e| {
+            e.key.as_deref() == Some("simulate")
+                && e.role == "button"
+                && !e.disabled
+                && e.rect[2] > 0.0
+                && e.rect[3] > 0.0
+        })?
+        .label
 }
 
 /// Os ajustes do app, sem gravar nada: `Prefs` põe de lado um arquivo estragado, e aqui só se lê.
@@ -423,6 +450,14 @@ mod tests {
         let mut s = State::new(Prefs::memory(), Lang::Pt);
         scenes::results(&mut s);
         s
+    }
+
+    #[test]
+    fn package_check_uses_the_real_preview_button_in_both_languages() {
+        assert_eq!(parse(&words("check-ui")), Ok((Ask::CheckUi, false)));
+        assert!(parse(&words("check-ui --json")).is_err());
+        assert_eq!(preview_button(Lang::Pt).as_deref(), Some("Simular limpeza"));
+        assert_eq!(preview_button(Lang::En).as_deref(), Some("Preview cleanup"));
     }
 
     #[test]

@@ -116,6 +116,14 @@ pub const ALL: &[Scene] = &[
     }),
     ("limpando", cleaning),
     ("relatorio", done),
+    ("relatorio-sem-registro", |s| {
+        done(s);
+        s.record = crate::record::Status::Missing;
+    }),
+    ("relatorio-incompleto", |s| {
+        done(s);
+        s.record = crate::record::Status::Partial(r"C:\registros\limpeza.txt".into());
+    }),
     ("simulacao-dois-discos", |s| {
         review(s);
         on_two_disks(s);
@@ -125,17 +133,22 @@ pub const ALL: &[Scene] = &[
     ("limpando-dois-discos", two_disks),
     ("relatorio-dois-discos", |s| {
         done(s);
-        let Flow::Done(r) = &mut s.flow else { return };
+        let Flow::Done(r, snapshot) = &mut s.flow else {
+            return;
+        };
         r.disks.push(DiskChange {
             letter: 'D',
             before: 334 * GB,
             after: 338 * GB,
         });
         s.volumes[1].free += 4 * GB;
+        snapshot[1].free = s.volumes[1].free;
     }),
     ("relatorio-parado", |s| {
         done(s);
-        let Flow::Done(r) = &mut s.flow else { return };
+        let Flow::Done(r, _) = &mut s.flow else {
+            return;
+        };
         r.steps.truncate(2);
         r.cancelled = true;
     }),
@@ -812,7 +825,7 @@ fn run(s: &mut State) {
 pub fn done(s: &mut State) {
     review(s);
     s.asked = plan(s).steps.into_iter().map(|p| p.item).collect();
-    s.record = Some(r"C:\registros\limpeza.txt".into());
+    s.record = crate::record::Status::Complete(r"C:\registros\limpeza.txt".into());
     let mut steps: Vec<_> = plan(s).steps.iter().map(result).collect();
     steps[0].skipped_total = 12;
     steps[0].skipped = vec![Skipped {
@@ -827,15 +840,18 @@ pub fn done(s: &mut State) {
     steps[1].freed = 0;
     let before = s.volumes[0].free;
     s.volumes[0].free += steps.iter().map(|x| x.freed).sum::<u64>();
-    s.flow = Flow::Done(Report {
-        disks: vec![DiskChange {
-            letter: 'C',
-            before,
-            after: s.volumes[0].free,
-        }],
-        steps,
-        cancelled: false,
-    });
+    s.flow = Flow::Done(
+        Report {
+            disks: vec![DiskChange {
+                letter: 'C',
+                before,
+                after: s.volumes[0].free,
+            }],
+            steps,
+            cancelled: false,
+        },
+        s.volumes.clone(),
+    );
 }
 /// Um dos temas de contraste que vêm no Windows 11.
 fn night_sky() -> rune::SystemContrast {

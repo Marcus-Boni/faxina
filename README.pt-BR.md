@@ -11,7 +11,7 @@ Limpador de disco para quem programa no Windows. Encontra os caches que as ferra
 Baixe o zip em [Releases](https://github.com/Marcus-Boni/faxina/releases), extraia e abra o `faxina.exe`. Não há instalador. O programa não tem assinatura digital, então o Windows pode mostrar um aviso do SmartScreen na primeira vez. Para conferir que o arquivo veio deste repositório:
 
 ```powershell
-gh attestation verify faxina-v0.6.0-windows-x64.zip --repo Marcus-Boni/faxina
+gh attestation verify faxina-v0.7.0-windows-x64.zip --repo Marcus-Boni/faxina
 ```
 
 Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde ficam os ajustes, os registros das limpezas e o histórico. O cache gráfico em `%LOCALAPPDATA%\rune\pipeline-cache` é pequeno e dividido com outros programas feitos em Rune.

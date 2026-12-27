@@ -446,15 +446,22 @@ pub fn done(s: &State, r: &Report, k: &Kit) -> El {
         }));
     let never = s.asked.iter().skip(r.steps.len()).enumerate();
     let body = col()
+        .children(s.record.warning(l).map(|warning| {
+            Callout::warning()
+                .title(warning)
+                .build(k)
+                .key("record-warning")
+                .label(warning)
+        }))
         .children(r.steps.iter().enumerate().map(|(i, x)| result(s, k, i, x)))
         .children(never.map(|(i, x)| not_run(s, k, i, x)));
     let foot = footer(k)
-        .children(s.record.as_ref().map(|_| {
+        .children(s.record.path().map(|_| {
             Button::new(l.t("Abrir registro", "Open record"))
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::ExtraLarge)
                 .on_press(|s: &mut State, tx: &mut Tx| {
-                    if let Some(p) = &s.record
+                    if let Some(p) = s.record.path()
                         && let Err(e) = tx.open_path(p)
                     {
                         eprintln!("registro: {e:?}");

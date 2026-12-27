@@ -274,7 +274,7 @@ fn changing_project_settings_keeps_the_other_choices() {
 fn the_report_says_what_was_left_and_offers_only_that() {
     let mut s = state();
     scenes::done(&mut s);
-    let Flow::Done(r) = &s.flow else { panic!() };
+    let Flow::Done(r, _) = &s.flow else { panic!() };
     let said = s.shortfall(r).unwrap();
     assert_eq!(said, "1 item falhou, 12 arquivos ficaram.");
     let left: Vec<&str> = s.unfinished(r).iter().map(|i| i.id.as_str()).collect();
@@ -299,13 +299,88 @@ fn a_crash_while_cleaning_becomes_a_report() {
     s.asked = s.chosen().cloned().collect();
     let mut now = s.volumes.clone();
     now[0].free += 5 << 30;
-    let r = s.broken(now);
+    let r = s.broken(&now);
     assert_eq!(r.steps.len(), 4);
     assert!(r.steps[..3].iter().all(|x| x.error.is_none()));
     assert!(r.steps[3].error.is_some() && r.steps[3].freed > 0);
     assert_eq!(r.disks[0].after - r.disks[0].before, 5 << 30);
     assert_eq!(s.unfinished(&r).len(), s.asked.len() - 3);
     assert!(matches!(s.flow, Flow::Pick) && s.can_close());
+}
+
+#[test]
+fn the_report_keeps_the_measured_drives_when_explore_finds_different_ones() {
+    let mut rt = show(scenes::cleaning, crate::ui::SMALLEST, true);
+    let report = faxina_core::Report {
+        disks: rt
+            .state
+            .volumes
+            .iter()
+            .map(|v| faxina_core::DiskChange {
+                letter: v.letter,
+                before: v.free,
+                after: v.free + (1 << 30),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    rt.update(move |s, tx| s.finish(report, tx));
+    rt.frame(0.0);
+    rt.settle_all();
+    let bars = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.key.as_deref() == Some("disk-bar"))
+            .filter_map(|e| e.label)
+            .collect::<Vec<_>>()
+    };
+    let before = bars(&rt);
+    assert_eq!(before.len(), 2);
+    assert!(before[0].contains("28,5 GB livres"));
+    press(&mut rt, Key::Command('2'), false);
+    rt.update(|s, _| {
+        let mut replaced = s.volumes[0].clone();
+        replaced.total *= 2;
+        replaced.free = 0;
+        s.drives(vec![replaced]);
+    });
+    press(&mut rt, Key::Command('1'), false);
+    assert_eq!(bars(&rt), before);
+}
+
+#[test]
+fn record_warnings_keep_the_results_and_only_offer_existing_files() {
+    use crate::record::Status;
+    let mut rt = show(scenes::done, crate::ui::SMALLEST, true);
+    assert!(spoken(&rt, "record-warning").is_empty());
+    assert_eq!(spoken(&rt, "record"), "Abrir registro");
+    for (status, lang, message, button) in [
+        (Status::Missing, Lang::Pt, "Registro não salvo", ""),
+        (
+            Status::Partial("parcial.txt".into()),
+            Lang::En,
+            "Incomplete record",
+            "Open record",
+        ),
+    ] {
+        rt.update(move |s, _| {
+            s.lang = lang;
+            s.record = status;
+        });
+        rt.frame(0.0);
+        rt.settle_all();
+        assert!(spoken(&rt, "record-warning").starts_with(message));
+        assert_eq!(spoken(&rt, "record"), button);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("r-0"))
+        );
+        let Flow::Done(report, _) = &rt.state.flow else {
+            panic!()
+        };
+        assert_eq!(rt.state.unfinished(report).len(), 2);
+    }
 }
 
 #[test]
@@ -324,12 +399,14 @@ fn every_cleanup_leaves_a_record() {
     assert!(!text.contains("Fim da limpeza"));
 
     scenes::done(&mut s);
-    let Flow::Done(report) = &s.flow else {
+    let Flow::Done(report, _) = &s.flow else {
         panic!()
     };
-    report.steps.iter().for_each(|x| r.step(x).unwrap());
-    r.end(report).unwrap();
-    let text = std::fs::read_to_string(&r.path).unwrap();
+    report.steps.iter().for_each(|x| r.step(x));
+    let crate::record::Status::Complete(path) = r.end(report) else {
+        panic!()
+    };
+    let text = std::fs::read_to_string(&path).unwrap();
     for part in ["chroma.exe", "bun.exe", "uv está em uso", "Fim da limpeza"] {
         assert!(text.contains(part), "{part}");
     }
@@ -348,8 +425,8 @@ fn every_cleanup_leaves_a_record() {
     )
     .unwrap();
     let left = std::fs::read_dir(&dir).unwrap().count();
-    assert!(left == 51 && r.path.exists() && last.path.exists());
-    drop((r, last));
+    assert!(left == 51 && path.exists() && last.path.exists());
+    drop(last);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1690,7 +1767,7 @@ fn a_cleanup_is_remembered_when_confirmed_and_when_it_ends() {
     assert_eq!(s.memory.last().unwrap().1, ["a", "b"]);
 
     let mut rt = show(scenes::done, (1080.0, 740.0), true);
-    let Flow::Done(r) = std::mem::replace(&mut rt.state.flow, Flow::Pick) else {
+    let Flow::Done(r, _) = std::mem::replace(&mut rt.state.flow, Flow::Pick) else {
         panic!()
     };
     let freed: u64 = r.steps.iter().map(|x| x.freed).sum();
@@ -1838,8 +1915,6 @@ fn a_cleanup_makes_every_scan_old() {
             steps: vec![step],
             ..Default::default()
         };
-        // `finish` lê os discos deste computador, e o D: pode não existir aqui.
-        rt.state.explore.scanning = Some(Default::default());
         rt.update(|s, tx| s.finish(report, tx));
         rt.state
     };
