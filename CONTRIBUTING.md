@@ -29,6 +29,10 @@ The scenes are listed in `crates/app/src/scenes.rs`.
 
 To preview the update link with simulated versions, use `cargo run -p faxina -- --scene atualizacao --snap update.png`. To exercise the live GitHub request and check the URL emitted by the link, run `cargo test -p faxina update_from_github -- --ignored --nocapture`.
 
+## Testing a release ZIP
+
+Run `./scripts/test-release-zip.ps1 -Archive ./faxina-vX.Y.Z-windows-x64.zip -Tag vX.Y.Z` in PowerShell with the package version. The script runs the extracted binary with isolated settings. Its internal `check-ui` command builds the cleanup screen with sample data and prints the preview button label. It works in release builds without opening a window or scanning the machine. Use the development build for Rune flags such as `--scene` and `--tree`.
+
 ## Where things go
 
 - `crates/disk`: reading the disk, deleting safely, finding who holds a file.

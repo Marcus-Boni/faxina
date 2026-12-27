@@ -1,6 +1,6 @@
 # Revisão do Faxina para Windows
 
-O fluxo de limpeza já exige simulação e confirmação. A prioridade é garantir que a janela continue respondendo, que o resultado seja confiável mesmo com o disco cheio e que o pacote entregue tenha passado pelo mesmo fluxo. As propostas abaixo vêm da leitura do código e dos testes. As falhas de disco e de rede descritas são riscos a reproduzir.
+O fluxo de limpeza exige simulação e confirmação. Esta revisão cobre a resposta da janela, a confiabilidade dos registros e a validação do pacote antes da publicação.
 
 ## Atualizações implementadas
 
@@ -8,33 +8,33 @@ Ao abrir a janela, o Faxina consulta a [última publicação estável do GitHub]
 
 Na simulação com a versão instalada 0.5.0, a consulta real trouxe a [v0.6.0](https://github.com/Marcus-Boni/faxina/releases/tag/v0.6.0). O teste da interface registrou o endereço solicitado pelo clique e o comparou com o campo `html_url` da publicação. A abertura desse endereço no navegador confirmou o título da versão. O [teste sem rede](../crates/app/src/tests.rs) também verifica foco, clique e Enter nos dois temas. A cena `atualizacao` permite repetir o cenário mesmo quando o GitHub publicar outra versão.
 
-## Melhorias propostas por prioridade
+## Melhorias implementadas
 
 ### 1. Avisar quando o registro da limpeza ficar incompleto
 
-[A gravação](../crates/app/src/state.rs) descarta os erros de criação, de cada etapa e de encerramento do registro. [O relatório](../crates/app/src/ui/flow.rs) decide se mostra “Abrir registro” pela presença do caminho. Com pouco espaço, a pessoa pode perder o histórico detalhado ou abrir um arquivo parcial sem perceber.
+Se a [gravação](../crates/app/src/record.rs) falhar no início, o [relatório](../crates/app/src/ui/flow.rs) mostra “Registro não salvo” e oculta “Abrir registro”. Se falhar depois de guardar o plano, mostra “Registro incompleto” e mantém o arquivo acessível. A limpeza continua e os resultados por item ficam disponíveis na tela.
 
-Manter a limpeza disponível. Distinguir no relatório “Registro não salvo” de “Registro incompleto” e preservar os resultados por item. O [GitHub Desktop](https://github.com/desktop/desktop/blob/development/docs/installation.md#log-files) também usa registros locais para diagnóstico. Aqui, o ponto crítico é informar quando esses dados faltam.
-
-**Como validar** — Simular falhas na criação, no meio e no fechamento do arquivo. Conferir a mensagem, os itens concluídos e a disponibilidade do botão em cada caso.
+**Como validar** — Os testes simulam um caminho inválido e falhas de escrita durante uma etapa e no encerramento. As cenas `relatorio-sem-registro` e `relatorio-incompleto` permitem conferir os avisos sem apagar arquivos.
 
 ### 2. Evitar que uma unidade lenta trave a janela
 
-[A enumeração](../crates/core/src/engine.rs) verifica se a unidade é fixa, mas consulta o espaço antes de descartar as demais. [A janela](../crates/app/src/state.rs) chama essa rotina ao analisar, iniciar e concluir a limpeza. Uma unidade de rede indisponível pode atrasar até a exibição do resultado.
+[A enumeração](../crates/core/src/engine.rs) descarta unidades de rede e volumes inacessíveis antes de consultar o espaço. [A janela](../crates/app/src/state.rs) solicita os dados em segundo plano, como faz o [WinDirStat com a varredura](https://github.com/windirstat/windirstat/blob/master/windirstat/WinDirStatModel.h). A limpeza mede os discos antes e depois de apagar. O relatório usa os valores daquela operação, mesmo após uma visita a Explorar.
 
-Descartar unidades inelegíveis antes da medição e mover as consultas restantes para fora da thread da janela, como faz o [WinDirStat com a varredura](https://github.com/windirstat/windirstat/blob/master/windirstat/WinDirStatModel.h). Preservar a ordem das medições antes e depois da limpeza.
-
-**Como validar** — Simular uma unidade de rede desconectada e um disco fixo lento. Verificar que a primeira não é medida, que o teclado continua respondendo e que o relatório usa as medições da operação correta.
+**Como validar** — Um teste exclui uma unidade de rede simulada antes da medição. Outro bloqueia a resposta de um disco, navega pelo teclado até Ajustes e confere que a resposta atrasada não substitui as medições de uma nova operação.
 
 ### 3. Testar o ZIP que será publicado
 
-[O fluxo de publicação](../.github/workflows/release.yml) já testa a limpeza em máquina descartável, gera o ZIP e atesta sua procedência. Falta executar o programa extraído desse ZIP. Uma dependência ausente ou um arquivo empacotado incorretamente pode passar pelos testes do código.
+[O fluxo de publicação](../.github/workflows/release.yml) testa o ZIP antes de atestar sua procedência e criar o rascunho, seguindo o exemplo do [VS Code](https://github.com/microsoft/vscode/blob/main/test/smoke/README.md). [O teste](../scripts/test-release-zip.ps1) extrai o pacote em uma pasta temporária, confere os arquivos obrigatórios e compara `--version` com a tag. Depois executa `check-ui` em português e inglês com preferências isoladas. A cada abertura, o programa monta a tela em memória e devolve o texto do botão de simulação se ele estiver habilitado e tiver tamanho visível. O teste confere o texto e verifica se o arquivo de ajustes permaneceu intacto. Qualquer falha impede a publicação.
 
-Seguir a prática do [VS Code de testar a compilação distribuível](https://github.com/microsoft/vscode/blob/main/test/smoke/README.md). Antes de criar o rascunho da publicação, extrair o ZIP em Windows limpo, conferir `--version`, renderizar uma cena e reabrir com preferências de teste. Avaliar também a assinatura do executável com Authenticode, [como no BleachBit](https://www.bleachbit.org/download), para que o Windows possa identificar o publicador.
+**Como validar** — Em PowerShell, execute `./scripts/test-release-zip.ps1 -Archive ./faxina-vX.Y.Z-windows-x64.zip -Tag vX.Y.Z`, substituindo `X.Y.Z` pela versão do pacote em teste. A cena usa dados fictícios e dispensa GPU. A limpeza real continua em uma tarefa separada, na máquina descartável.
 
-**Como validar** — Bloquear a publicação se a versão divergir da tag, a cena falhar ou os ajustes se perderem. Se houver assinatura, verificar o publicador no executável extraído.
+## Para uma etapa futura
 
-### 4. Testar o fluxo com leitor de tela no Windows
+### Assinar o executável
+
+Avaliar Authenticode, [como no BleachBit](https://www.bleachbit.org/download), para permitir que o Windows identifique o publicador.
+
+### Testar o fluxo com leitor de tela no Windows
 
 [Os testes de interface](../crates/app/src/tests.rs) já verificam foco, nomes acessíveis e espaço disponível. Também vale ouvir os anúncios reais, especialmente quando a análise e a consulta de versão terminam quase juntas.
 
