@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+If you use 0.6.0 or earlier, close Faxina and extract the new ZIP to update manually. Your settings and cleanup history stay in your Windows profile.
+
 ### Added
 
 - The desktop app checks GitHub at startup and shows a sidebar link when a newer stable version is available. You can turn off the check in Settings. Nothing is downloaded or installed automatically.
@@ -135,7 +139,8 @@ First release.
 - The program is not code-signed, so SmartScreen may warn on first run.
 - Compacting the Docker virtual disk is explained step by step, not automated.
 
-[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/Marcus-Boni/faxina/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Marcus-Boni/faxina/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Marcus-Boni/faxina/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Marcus-Boni/faxina/compare/v0.3.0...v0.4.0
