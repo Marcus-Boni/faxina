@@ -112,21 +112,27 @@ pub fn movable(s: &State) -> Vec<Move> {
         .filter(|v| v.ntfs && v.free > here.free);
     let roomy = others.max_by_key(|v| v.free).map(|v| v.letter);
     let one = |tool: &'static str| {
-        let at = s.visible().find(|i| i.id == tool)?.disk?;
-        let placed = s.placed.iter().any(|p| p.0 == tool);
-        let (to, back) = match (placed, at == here.letter) {
-            (false, true) => (roomy?, false),
-            (true, false) => (here.letter, true),
-            _ => return None,
+        let placed = s.placed.iter().find(|p| p.0 == tool);
+        let (to, back) = if let Some((_, at)) = placed {
+            // Sem olhar a lista: logo depois da mudança o cache novo está vazio e não aparece nela.
+            let at = at.to_str()?.as_bytes();
+            let other =
+                at.get(1) == Some(&b':') && !at[0].eq_ignore_ascii_case(&(here.letter as u8));
+            other.then_some((here.letter, true))?
+        } else {
+            let at = s.visible().find(|i| i.id == tool)?.disk?;
+            (at == here.letter).then_some((roomy?, false))?
         };
         Some(Move { tool, to, back })
     };
     ["npm", "pip"].into_iter().filter_map(one).collect()
 }
 
-/// O botão na linha aberta do npm ou do pip.
+/// O botão na linha aberta do npm ou do pip, ou na do cache que ficou para trás.
 pub fn button(s: &State, k: &Kit, id: &str) -> Option<El> {
-    let m = movable(s).into_iter().find(|m| m.tool == id)?;
+    let m = movable(s)
+        .into_iter()
+        .find(|m| m.tool == id.trim_end_matches("-old"))?;
     Some(
         Button::new(m.name(s.lang))
             .variant(ButtonVariant::Outline)
@@ -196,7 +202,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     "3. Analise de novo. O que ficou no disco antigo aparece como \"Cache antigo do {tool}\", e você limpa por aqui."
                 ),
                 format!(
-                    "Para desfazer depois, abra o item do {tool} na lista: este botão passa a trazer o cache de volta."
+                    "Para desfazer depois, aperte Ctrl+K e procure \"cache do {tool}\": a ação passa a trazer o cache de volta."
                 ),
             ],
         ),
@@ -213,7 +219,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     "3. Analyze again. What stayed on the old drive shows up as \"Old {tool} cache\", and you can clean it here."
                 ),
                 format!(
-                    "To undo it later, open the {tool} item in the list: this button will then bring the cache back."
+                    "To undo it later, press Ctrl+K and search for \"{tool} cache\": the action will then bring the cache back."
                 ),
             ],
         ),

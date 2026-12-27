@@ -1192,9 +1192,16 @@ fn moving_a_cache_is_offered_only_when_it_helps() {
         guide.command(),
         r#"powershell -NoProfile -Command "[Environment]::SetEnvironmentVariable('NPM_CONFIG_CACHE', '', 'User')""#
     );
-    // Quem escolheu outra pasta no C: perderia essa escolha.
+    // Logo depois da mudança o cache novo está vazio e fora da lista, e a volta continua à mão.
+    let item = s.items.remove(at);
+    assert_eq!(found(&s), [guide.of]);
+    s.items.insert(at, item);
+    // Quem escolheu outra pasta no C: perderia essa escolha, e a rede não é um disco.
     s.items[at].disk = Some('C');
-    assert!(found(&s).is_empty() && named(&s) == 0);
+    for own in [r"c:\meu-cache", r"\\servidor\cache"] {
+        s.placed = vec![("npm", own.into())];
+        assert!(found(&s).is_empty() && named(&s) == 0, "{own}");
+    }
     s.placed.clear();
     // O outro disco está mais cheio, ou não há outro.
     s.volumes[1].free = 1;
@@ -1945,15 +1952,25 @@ fn the_action_search_works_from_the_keyboard_alone() {
     rt.settle_all();
     let last = actions(&rt.state).len() - 1;
     assert_eq!(at(&rt), Some(last));
-    let rect = |key: &str| {
+    let rect = |rt: &Runtime<State>, key: &str| {
         let mut all = rt.elements().into_iter();
         all.find(|e| e.key.as_deref() == Some(key)).unwrap().rect
     };
-    let (line, list) = (rect(&format!("act-{last}")), rect("palette-list"));
+    let (line, list) = (rect(&rt, &format!("act-{last}")), rect(&rt, "palette-list"));
     assert!(
         line[1] + line[3] <= list[1] + list[3] + 1.0,
         "{line:?} {list:?}"
     );
+    // Uma letra ainda deixa mais linhas do que cabem: a marcada volta ao começo, à vista.
+    press(&mut rt, Key::Text("a".into()), false);
+    rt.frame(2.5);
+    rt.settle_all();
+    let (line, list) = (rect(&rt, "act-0"), rect(&rt, "palette-list"));
+    assert!(
+        at(&rt) == Some(0) && line[1] >= list[1] - 1.0,
+        "{line:?} {list:?}"
+    );
+    press(&mut rt, Key::Backspace, false);
     // Escrever procura, sem acento e fora de ordem, e volta ao começo.
     for c in "historico ir".chars() {
         press(&mut rt, Key::Text(c.to_string()), false);

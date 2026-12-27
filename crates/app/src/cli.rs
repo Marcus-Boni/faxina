@@ -351,12 +351,24 @@ fn complain(what: &str) {
     _ = std::io::stderr().write_all(&out);
 }
 
+/// `MSYSTEM` vem do Git Bash, mas passa para o PowerShell e o Prompt abertos de dentro dele, que leem de outro jeito.
+fn git_bash() -> bool {
+    let all = faxina_core::disk::lock::processes().unwrap_or_default();
+    let of = |pid| all.iter().find(|p| p.pid == pid);
+    let parent = of(std::process::id()).and_then(|p| of(p.ppid));
+    std::env::var_os("MSYSTEM").is_some() && !parent.is_some_and(|p| windows_shell(&p.exe))
+}
+fn windows_shell(exe: &str) -> bool {
+    let all = ["powershell.exe", "pwsh.exe", "cmd.exe"];
+    all.iter().any(|x| exe.eq_ignore_ascii_case(x))
+}
+
 /// O texto como o outro lado vai ler: outro programa do terminal espera a página de código do console, e o Git Bash e os
 /// arquivos, UTF-8.
 fn spoken(to: &impl AsRawHandle, text: &str) -> Vec<u8> {
     // SAFETY: só consultas; o handle é o da saída, aberto enquanto o programa vive.
     let (kind, page) = unsafe { (GetFileType(to.as_raw_handle()), GetConsoleOutputCP()) };
-    if kind != FILE_TYPE_PIPE || page == 0 || std::env::var_os("MSYSTEM").is_some() {
+    if kind != FILE_TYPE_PIPE || page == 0 || git_bash() {
         return text.into();
     }
     paged(text, page)

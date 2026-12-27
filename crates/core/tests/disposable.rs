@@ -3,13 +3,17 @@
 use faxina_core::disk::{elevate, tree, walk};
 use faxina_core::*;
 use std::collections::BTreeMap;
-use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
 use std::{env, fs};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_BASIC_INFO, FileBasicInfo, SetFileInformationByHandle,
+};
 
 fn main() {
     if elevate::run_helper_if_asked() {
@@ -61,24 +65,39 @@ fn put(path: PathBuf, bytes: usize) {
     fs::write(path, vec![7; bytes]).unwrap();
 }
 
-/// Data antiga em tudo, de dentro para fora.
+/// Data antiga em tudo, de dentro para fora. A hora da mudança vai junto: sem ela, a pasta conta como mexida hoje.
 fn age(path: &Path) {
     if path.is_dir() {
         for e in fs::read_dir(path).unwrap() {
             age(&e.unwrap().path());
         }
-    } else if path.metadata().unwrap().permissions().readonly() {
-        return; // o git guarda os objetos assim, e o Windows não deixa mudar a data
     }
-    const BACKUP_SEMANTICS: u32 = 0x0200_0000; // sem isto o Windows não abre pastas
+    let t = SystemTime::now() - Duration::from_secs(100 * 86_400);
+    let t = t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() as i64 / 100;
+    let t = t + 116_444_736_000_000_000; // de 1970 para 1601
+    let times = FILE_BASIC_INFO {
+        CreationTime: t,
+        LastAccessTime: t,
+        LastWriteTime: t,
+        ChangeTime: t,
+        FileAttributes: 0,
+    };
+    // FILE_WRITE_ATTRIBUTES e FILE_FLAG_BACKUP_SEMANTICS: serve para pasta e para arquivo só leitura.
     let f = fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(BACKUP_SEMANTICS)
+        .access_mode(0x100)
+        .custom_flags(0x0200_0000)
         .open(path)
         .unwrap();
-    let t = SystemTime::now() - Duration::from_secs(100 * 86_400);
-    f.set_times(fs::FileTimes::new().set_modified(t).set_created(t))
-        .unwrap();
+    // SAFETY: a estrutura é a da classe pedida e o tamanho é o dela.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            f.as_raw_handle(),
+            FileBasicInfo,
+            (&raw const times).cast(),
+            size_of_val(&times) as u32,
+        )
+    };
+    assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
 }
 
 fn analyzed(cfg: &Config) -> Vec<Item> {

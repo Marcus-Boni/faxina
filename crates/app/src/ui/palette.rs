@@ -385,7 +385,8 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .active_descendant(at.map(|i| format!("act-{i}")))
         .on_key_preview(on_key)
         // Outra busca é outra lista: a marca volta ao começo.
-        .on_change(|s: &mut State, _| {
+        .on_change(|s: &mut State, tx: &mut Tx| {
+            tx.scroll_into_view("act-0");
             if let Some(p) = &s.palette {
                 let first = matching(s, &p.find.text).into_iter().next();
                 let first = first.map(|a| a.name).unwrap_or_default();

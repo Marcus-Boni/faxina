@@ -263,13 +263,7 @@ pub fn programs() -> Vec<Program> {
 pub fn without_asker(mut programs: Vec<Program>) -> Vec<Program> {
     let all = processes().unwrap_or_default();
     let me = std::process::id();
-    let (mut at, mut above) = (me, vec![]);
-    while let Some(p) = all.iter().find(|p| p.pid == at)
-        && !above.contains(&p.ppid)
-    {
-        at = p.ppid;
-        above.push(at);
-    }
+    let above: Vec<u32> = chain(&all, me, started).iter().map(|p| p.pid).collect();
     programs.retain(|p| p.pid != me);
     for p in &mut programs {
         if above.contains(&p.pid) {

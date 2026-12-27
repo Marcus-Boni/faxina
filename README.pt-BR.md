@@ -27,7 +27,7 @@ Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde fica
 - **Histórico:** quanto cada mês devolveu, o que enche de novo e o que mais cresceu. Fica só neste computador.
 - **Prazo por pasta:** você diz depois de quantos dias um projeto conta como parado, com um número para cada pasta.
 - **Regras suas:** diga o nome de uma pasta gerada que só você conhece, como `obj` ao lado de `*.csproj`. O Faxina só a oferece em projeto parado, só se o git ignora a pasta e enxerga o arquivo ao lado, e nunca marcada.
-- **Mudar o cache de lugar:** se outro disco tem mais espaço livre, mostra o comando que leva o cache do npm ou do pip para lá e depois acha o que ficou para trás. O mesmo botão, depois, traz de volta.
+- **Mudar o cache de lugar:** se outro disco tem mais espaço livre, mostra o comando que leva o cache do npm ou do pip para lá e depois acha o que ficou para trás. Depois, o Ctrl+K mostra como trazer de volta.
 - **Teclado:** Ctrl+K busca qualquer ação, menos apagar.
 
 O Faxina só roda quando você abre. Não fica na bandeja nem envia dados para lugar nenhum.
