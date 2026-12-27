@@ -1195,6 +1195,12 @@ fn moving_a_cache_is_offered_only_when_it_helps() {
     // Logo depois da mudança o cache novo está vazio e fora da lista, e a volta continua à mão.
     let item = s.items.remove(at);
     assert_eq!(found(&s), [guide.of]);
+    // As palavras que o guia manda procurar.
+    for (l, find) in [(Lang::En, "npm cache"), (Lang::Pt, "cache do npm")] {
+        s.lang = l;
+        let all = crate::ui::matching(&s, find);
+        assert!(all.iter().any(|a| a.name == guide.of.name(l)), "{find}");
+    }
     s.items.insert(at, item);
     // Quem escolheu outra pasta no C: perderia essa escolha, e a rede não é um disco.
     s.items[at].disk = Some('C');

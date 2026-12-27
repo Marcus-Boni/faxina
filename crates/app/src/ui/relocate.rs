@@ -128,11 +128,9 @@ pub fn movable(s: &State) -> Vec<Move> {
     ["npm", "pip"].into_iter().filter_map(one).collect()
 }
 
-/// O botão na linha aberta do npm ou do pip, ou na do cache que ficou para trás.
+/// O botão na linha aberta do npm ou do pip.
 pub fn button(s: &State, k: &Kit, id: &str) -> Option<El> {
-    let m = movable(s)
-        .into_iter()
-        .find(|m| m.tool == id.trim_end_matches("-old"))?;
+    let m = movable(s).into_iter().find(|m| m.tool == id)?;
     Some(
         Button::new(m.name(s.lang))
             .variant(ButtonVariant::Outline)
