@@ -40,7 +40,8 @@ pub enum Flow {
     Simulating,
     Review(Plan),
     Cleaning(Run),
-    Done(Report),
+    /// Conserva a capacidade dos discos no momento da limpeza, mesmo se forem removidos.
+    Done(Report, Vec<Volume>),
 }
 pub struct RunStep {
     pub name: Text,
@@ -124,6 +125,9 @@ pub struct State {
     pub update: Option<Release>,
 
     pub volumes: Vec<Volume>,
+    /// No máximo uma leitura em curso e uma atualização pendente para a janela.
+    pub reading_drives: bool,
+    read_again: bool,
     pub items: Vec<Item>,
     pub checked: BTreeSet<String>,
     /// Itens que a pessoa já marcou ou desmarcou: a análise não mexe mais neles.
@@ -330,6 +334,8 @@ impl State {
             handle: None,
             screen: Screen::Clean,
             volumes: vec![],
+            reading_drives: false,
+            read_again: false,
             items: vec![],
             checked: BTreeSet::new(),
             touched: BTreeSet::new(),
@@ -526,7 +532,7 @@ impl State {
     /// `everything: false` refaz só os projetos e mantém as outras linhas, com o que foi marcado nelas.
     fn look(&mut self, everything: bool, tx: &mut Tx) {
         let Some(h) = self.handle.clone() else { return };
-        if !matches!(self.flow, Flow::Pick | Flow::Done(_)) {
+        if !matches!(self.flow, Flow::Pick | Flow::Done(..)) {
             return;
         }
         if let Some(c) = &self.analyzing {
@@ -537,9 +543,9 @@ impl State {
         self.trouble = false;
         self.stale = false;
         self.progress = (0, 0);
-        self.volumes = faxina_core::volumes();
         self.placed = crate::ui::placed();
         self.generation += 1;
+        self.refresh_drives();
         let (generation, cancel, mut cfg) = (self.generation, Cancel::default(), self.config());
         self.analyzing = Some(cancel.clone());
         self.memory.measuring(&cfg);
@@ -555,11 +561,19 @@ impl State {
                 if detect {
                     cfg.project_roots = faxina_core::default_project_roots();
                     let found = cfg.project_roots.clone();
-                    h.update(move |s, _| s.detected = found);
+                    h.update(move |s, _| {
+                        if s.generation == generation {
+                            s.detected = found;
+                        }
+                    });
                 }
                 // Aqui e não na tela: uma pasta de rede que saiu do ar demora a responder.
                 let (lost, stray) = no_effect(&cfg);
-                h.update(move |s, _| (s.lost, s.stray) = (lost, stray));
+                h.update(move |s, _| {
+                    if s.generation == generation {
+                        (s.lost, s.stray) = (lost, stray);
+                    }
+                });
                 let sender = Mutex::new(h.clone());
                 let analyze = if everything {
                     faxina_core::analyze
@@ -801,7 +815,7 @@ impl State {
     }
     /// Volta à simulação só com o que faltou. Nada é apagado sem passar de novo pela confirmação.
     pub fn retry(&mut self) {
-        let Flow::Done(r) = &self.flow else { return };
+        let Flow::Done(r, _) = &self.flow else { return };
         let items: Vec<Item> = self.unfinished(r).into_iter().cloned().collect();
         if items.is_empty() || self.handle.is_none() {
             return;
@@ -844,7 +858,7 @@ impl State {
             c.store(true, Relaxed);
         }
         self.generation += 1;
-        self.volumes = faxina_core::volumes();
+        self.read_again = false;
         self.working = Cancel::default();
         self.asked = plan.steps.iter().map(|p| p.item.clone()).collect();
         self.record = record::Status::Missing;
@@ -870,10 +884,12 @@ impl State {
         let cfg = self.previewed.take().unwrap_or_else(|| self.config());
         let cancel = self.working.clone();
         let (dir, lang) = (self.records(), self.lang);
-        let started = work(
+        let recovery = h.clone();
+        let started = spawn_job(
             "faxina-limpeza",
-            h.clone(),
             move || {
+                let before = faxina_core::volumes();
+                h.update(move |s, _| s.drives(before));
                 // Com o disco cheio pode não dar para gravar, e é aí que a limpeza mais faz falta: segue sem registro.
                 let record = dir.and_then(|d| Record::start(&d, lang, &plan).ok());
                 if let Some(r) = &record {
@@ -910,9 +926,13 @@ impl State {
                     s.finish(report, tx);
                 });
             },
-            |s, tx| {
-                let report = s.broken(faxina_core::volumes());
-                s.finish(report, tx);
+            move || {
+                let after = faxina_core::volumes();
+                recovery.update(move |s, tx| {
+                    let report = s.broken(&after);
+                    s.drives(after);
+                    s.finish(report, tx);
+                });
             },
         );
         if !started {
@@ -920,7 +940,6 @@ impl State {
         }
     }
     pub fn finish(&mut self, report: Report, tx: &mut Tx) {
-        self.drives(faxina_core::volumes());
         let title = if report.cancelled {
             self.lang.t("Limpeza interrompida.", "Cleanup stopped.")
         } else {
@@ -938,17 +957,25 @@ impl State {
         let rest = self.shortfall(&report).unwrap_or_default();
         let warning = self.record.warning(self.lang).unwrap_or_default();
         tx.announce(format!("{title} {rest} {warning}"), LiveRegion::Polite);
-        self.flow = Flow::Done(report);
+        // O motor já mediu os discos envolvidos. Não atrasar o relatório por outros discos.
+        for d in &report.disks {
+            if let Some(v) = self.volumes.iter_mut().find(|v| v.letter == d.letter) {
+                v.free = d.after;
+            }
+        }
+        self.flow = Flow::Done(report, self.volumes.clone());
         tx.focus("again", tx.focus_visible());
         self.items.clear();
         self.checked.clear();
         self.keep = false;
         if self.close_when_done {
             tx.close_window();
+        } else if self.screen == Screen::Explore {
+            self.refresh_drives();
         }
     }
     /// O Faxina falhou no meio da limpeza: o relatório vale até onde se sabe.
-    pub fn broken(&mut self, now: Vec<Volume>) -> Report {
+    pub fn broken(&mut self, now: &[Volume]) -> Report {
         let Flow::Cleaning(r) = std::mem::replace(&mut self.flow, Flow::Pick) else {
             return Report::default();
         };
@@ -1034,10 +1061,43 @@ impl State {
     pub fn enter(&mut self, to: Screen) {
         self.screen = to;
         self.options = false;
-        // Durante a limpeza a barra soma sobre o que foi lido no começo.
-        if to == Screen::Explore && self.handle.is_some() && !matches!(self.flow, Flow::Cleaning(_))
+        if to == Screen::Explore {
+            self.refresh_drives();
+        }
+    }
+    fn refresh_drives(&mut self) {
+        self.read_drives(faxina_core::volumes);
+    }
+    fn read_drives(&mut self, read: impl FnOnce() -> Vec<Volume> + Send + 'static) {
+        let Some(h) = self.handle.clone() else { return };
+        // A limpeza tem medições próprias antes e depois de apagar.
+        if matches!(self.flow, Flow::Cleaning(_)) {
+            return;
+        }
+        if self.reading_drives {
+            self.read_again = true;
+            return;
+        }
+        let generation = self.generation;
+        self.reading_drives = work(
+            "faxina-discos",
+            h.clone(),
+            move || {
+                let now = read();
+                h.update(move |s, _| s.drives_read(generation, Some(now)));
+            },
+            move |s, _| s.drives_read(generation, None),
+        );
+    }
+    fn drives_read(&mut self, generation: u64, now: Option<Vec<Volume>>) {
+        self.reading_drives = false;
+        if self.generation == generation
+            && let Some(now) = now
         {
-            self.drives(faxina_core::volumes());
+            self.drives(now);
+        }
+        if std::mem::take(&mut self.read_again) {
+            self.refresh_drives();
         }
     }
     pub fn drives(&mut self, now: Vec<Volume>) {
@@ -1246,9 +1306,7 @@ impl State {
     fn scanned(&mut self, tx: &mut Tx) {
         self.explore.scanning = None;
         self.paint();
-        if !matches!(self.flow, Flow::Cleaning(_)) {
-            self.drives(faxina_core::volumes());
-        }
+        self.refresh_drives();
         self.focus_explore(tx);
     }
     /// O botão "Parar" sumiu, e o foco iria parar no menu.
@@ -1372,7 +1430,7 @@ impl State {
         self.discard();
         // Se a lista inteira vai ser refeita, o que a pessoa já escolheu continua escolhido. Depois de uma limpeza não
         // há escolha para guardar, nem com a nova tentativa aberta: a lista começa de novo.
-        self.keep = self.partial && !self.again && !matches!(self.flow, Flow::Done(_));
+        self.keep = self.partial && !self.again && !matches!(self.flow, Flow::Done(..));
         if matches!(self.flow, Flow::Pick) {
             self.catch_up(tx);
         }
@@ -1434,9 +1492,18 @@ fn work(
     job: impl FnOnce() + Send + 'static,
     broke: impl FnOnce(&mut State, &mut Tx) + Send + 'static,
 ) -> bool {
+    spawn_job(name, job, move || h.update(broke))
+}
+
+/// A recuperação também roda fora da janela, inclusive ao medir o que ficou após uma falha.
+fn spawn_job(
+    name: &str,
+    job: impl FnOnce() + Send + 'static,
+    on_panic: impl FnOnce() + Send + 'static,
+) -> bool {
     let run = move || {
         if catch_unwind(AssertUnwindSafe(job)).is_err() {
-            h.update(broke);
+            on_panic();
         }
     };
     std::thread::Builder::new()
@@ -1466,4 +1533,71 @@ pub fn system_labels(lang: Lang) {
             .into(),
         )
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui;
+    use rune::{App, AppSpec, Env, Key, KeyEvent};
+    use std::sync::mpsc::channel;
+
+    #[test]
+    fn a_slow_drive_does_not_block_navigation_or_override_a_newer_measurement() {
+        let app = App::new(AppSpec {
+            on_key: Some(ui::on_key),
+            ..AppSpec::without_init("Faxina", ui::SMALLEST, ui::view)
+        });
+        let handle = app.handle();
+        let mut rt = app
+            .init(move || {
+                let mut s = State::new(Prefs::memory(), Lang::Pt);
+                s.handle = Some(handle);
+                s.screen = Screen::Explore;
+                s
+            })
+            .headless_runtime(ui::SMALLEST, Env::new(true, 1.0));
+        let timeout = Duration::from_secs(5);
+        let (started, wait) = channel();
+        let (resume, blocked) = channel();
+        rt.state.read_drives(move || {
+            started.send(std::thread::current().id()).unwrap();
+            blocked.recv_timeout(timeout).unwrap();
+            vec![Volume {
+                letter: 'D',
+                label: "SSD".into(),
+                total: 100,
+                free: 42,
+                ntfs: true,
+            }]
+        });
+        assert_ne!(
+            wait.recv_timeout(timeout).unwrap(),
+            std::thread::current().id()
+        );
+        rt.frame(0.0);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("drive-status"))
+        );
+        rt.key(KeyEvent::from(Key::Command('4')));
+        rt.frame(0.0);
+        assert_eq!(rt.state.screen, Screen::Settings);
+        assert!(rt.state.reading_drives);
+
+        // Antes de o disco responder, a limpeza já fez a medição dela.
+        rt.state.generation += 1;
+        crate::scenes::done(&mut rt.state);
+        let free = rt.state.volumes[0].free;
+        resume.send(()).unwrap();
+        let start = Instant::now();
+        while rt.state.reading_drives {
+            assert!(start.elapsed() < timeout);
+            rt.frame(1.0 / 60.0);
+            std::thread::yield_now();
+        }
+        assert_eq!(rt.state.volumes[0].letter, 'C');
+        assert_eq!(rt.state.volumes[0].free, free);
+    }
 }

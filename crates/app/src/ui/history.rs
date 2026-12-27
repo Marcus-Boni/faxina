@@ -119,7 +119,7 @@ pub fn view(s: &State, k: &Kit) -> El {
             "Espere a análise terminar para ver o que cresceu.",
             "Wait for the analysis to finish to see what grew.",
         )
-    } else if matches!(s.flow, Flow::Done(_)) || s.outdated() {
+    } else if matches!(s.flow, Flow::Done(..)) || s.outdated() {
         l.t(
             "Analise de novo, em Limpeza, para ver o que cresceu.",
             "Analyze again, in Clean up, to see what grew.",

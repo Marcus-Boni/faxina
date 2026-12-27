@@ -67,7 +67,7 @@ pub fn actions(s: &State) -> Vec<Action> {
         };
         add(name.into(), "Esc", Box::new(run));
     }
-    if pick || matches!(s.flow, Flow::Done(_)) {
+    if pick || matches!(s.flow, Flow::Done(..)) {
         let run = |s: &mut State, tx: &mut Tx| {
             s.enter(Screen::Clean);
             s.analyze(tx);
@@ -92,7 +92,7 @@ pub fn actions(s: &State) -> Vec<Action> {
         let name = l.t("Simular limpeza", "Preview cleanup");
         add(name.into(), "", Box::new(run));
     }
-    if matches!(&s.flow, Flow::Done(r) if !s.unfinished(r).is_empty()) {
+    if matches!(&s.flow, Flow::Done(r, _) if !s.unfinished(r).is_empty()) {
         let run = |s: &mut State, _: &mut Tx| {
             s.enter(Screen::Clean);
             s.retry();

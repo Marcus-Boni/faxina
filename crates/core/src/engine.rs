@@ -26,38 +26,65 @@ pub fn volumes() -> Vec<Volume> {
         .unwrap_or('C');
     // SAFETY: sem argumentos.
     let mask = unsafe { GetLogicalDrives() };
+    measure_drives(mask, system, fixed_drive, measure::space)
+}
+
+fn fixed_drive(root: &Path) -> Option<(String, bool)> {
+    let (name, mut label, mut fs) = (wide(root), [0u16; 64], [0u16; 32]);
+    let nil = std::ptr::null_mut;
+    // SAFETY: `name` termina em zero; cada destino vai com o próprio tamanho.
+    let ok = unsafe {
+        let (l, f) = (label.as_mut_ptr(), fs.as_mut_ptr());
+        GetDriveTypeW(name.as_ptr()) == DRIVE_FIXED
+            && GetVolumeInformationW(name.as_ptr(), l, 64, nil(), nil(), nil(), f, 32) != 0
+    };
+    let text = |b: &[u16]| {
+        let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+        String::from_utf16_lossy(&b[..end])
+    };
+    ok.then(|| (text(&label), text(&fs) == "NTFS"))
+}
+
+fn measure_drives(
+    mask: u32,
+    system: char,
+    identify: impl Fn(&Path) -> Option<(String, bool)>,
+    space: impl Fn(&Path) -> (u64, u64),
+) -> Vec<Volume> {
     let mut out: Vec<Volume> = ('A'..='Z')
         .enumerate()
         .filter(|(i, _)| mask >> i & 1 == 1)
         .filter_map(|(_, letter)| {
             let root = PathBuf::from(format!(r"{letter}:\"));
-            let (name, mut label, mut fs) = (wide(&root), [0u16; 64], [0u16; 32]);
-            let nil = std::ptr::null_mut;
-            // SAFETY: `name` termina em zero; cada destino vai com o próprio tamanho.
-            let ok = unsafe {
-                let (l, f) = (label.as_mut_ptr(), fs.as_mut_ptr());
-                GetDriveTypeW(name.as_ptr()) == DRIVE_FIXED
-                    && GetVolumeInformationW(name.as_ptr(), l, 64, nil(), nil(), nil(), f, 32) != 0
-            };
-            let text = |b: &[u16]| {
-                String::from_utf16_lossy(b)
-                    .split('\0')
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned()
-            };
-            let (free, total) = measure::space(&root);
-            ok.then(|| Volume {
+            // Consultar o espaço de uma unidade de rede desconectada pode demorar minutos.
+            let (label, ntfs) = identify(&root)?;
+            let (free, total) = space(&root);
+            Some(Volume {
                 letter,
-                label: text(&label),
+                label,
                 total,
                 free,
-                ntfs: text(&fs) == "NTFS",
+                ntfs,
             })
         })
         .collect();
     out.sort_by_key(|v| !v.letter.eq_ignore_ascii_case(&system));
     out
+}
+
+#[test]
+fn a_disconnected_network_drive_is_never_measured() {
+    let drives = measure_drives(
+        (1 << 2) | (1 << 3) | (1 << 25),
+        'D',
+        |root| (root != Path::new(r"Z:\")).then(|| ("SSD".to_owned(), true)),
+        |root| {
+            assert_ne!(root, Path::new(r"Z:\"));
+            (17, 42)
+        },
+    );
+    assert_eq!(drives.iter().map(|v| v.letter).collect::<String>(), "DC");
+    assert_eq!((drives[0].free, drives[0].total), (17, 42));
 }
 
 /// Procura e mede tudo que pode ser limpo. Só lê. Bloqueia; rode fora da thread da tela.

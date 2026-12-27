@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - The desktop app checks GitHub at startup and shows a sidebar link when a newer stable version is available. You can turn off the check in Settings. Nothing is downloaded or installed automatically.
 - The cleanup report now warns you if the local record could not be saved or is incomplete. You can still review every result on screen and open a partial record.
 
+### Fixed
+
+- Drive discovery and free space checks run off the UI thread. Faxina skips free space checks on mapped network drives and ignores outdated measurements after a cleanup starts.
+
 ## [0.6.0] - 2026-12-26
 
 ### Added

@@ -133,17 +133,22 @@ pub const ALL: &[Scene] = &[
     ("limpando-dois-discos", two_disks),
     ("relatorio-dois-discos", |s| {
         done(s);
-        let Flow::Done(r) = &mut s.flow else { return };
+        let Flow::Done(r, snapshot) = &mut s.flow else {
+            return;
+        };
         r.disks.push(DiskChange {
             letter: 'D',
             before: 334 * GB,
             after: 338 * GB,
         });
         s.volumes[1].free += 4 * GB;
+        snapshot[1].free = s.volumes[1].free;
     }),
     ("relatorio-parado", |s| {
         done(s);
-        let Flow::Done(r) = &mut s.flow else { return };
+        let Flow::Done(r, _) = &mut s.flow else {
+            return;
+        };
         r.steps.truncate(2);
         r.cancelled = true;
     }),
@@ -835,15 +840,18 @@ pub fn done(s: &mut State) {
     steps[1].freed = 0;
     let before = s.volumes[0].free;
     s.volumes[0].free += steps.iter().map(|x| x.freed).sum::<u64>();
-    s.flow = Flow::Done(Report {
-        disks: vec![DiskChange {
-            letter: 'C',
-            before,
-            after: s.volumes[0].free,
-        }],
-        steps,
-        cancelled: false,
-    });
+    s.flow = Flow::Done(
+        Report {
+            disks: vec![DiskChange {
+                letter: 'C',
+                before,
+                after: s.volumes[0].free,
+            }],
+            steps,
+            cancelled: false,
+        },
+        s.volumes.clone(),
+    );
 }
 /// Um dos temas de contraste que vêm no Windows 11.
 fn night_sky() -> rune::SystemContrast {

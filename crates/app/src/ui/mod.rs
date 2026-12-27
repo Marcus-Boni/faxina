@@ -57,7 +57,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             Flow::Pick | Flow::Simulating => clean::view(s, k, &mut layer),
             Flow::Review(p) => flow::review(s, p, k, &mut layer),
             Flow::Cleaning(r) => flow::cleaning(s, r, k),
-            Flow::Done(r) => flow::done(s, r, k),
+            Flow::Done(r, _) => flow::done(s, r, k),
         },
         Screen::Explore => {
             if let Some(area) = cx.layout_size("map") {
@@ -279,16 +279,19 @@ pub fn disks(
     of: impl Fn(&Volume) -> (u64, u64),
 ) -> El {
     let touched: BTreeSet<char> = touched.collect();
-    let mut shown: Vec<&Volume> = s
-        .volumes
+    let volumes = match &s.flow {
+        Flow::Done(_, snapshot) => snapshot,
+        _ => &s.volumes,
+    };
+    let mut shown: Vec<&Volume> = volumes
         .iter()
         .filter(|v| touched.contains(&v.letter))
         .collect();
     // Um pendrive não está em `volumes`: melhor nenhuma barra do que a de outro disco.
     if touched.is_empty() {
-        shown.extend(s.volumes.first());
+        shown.extend(volumes.first());
     }
-    let system = s.volumes.first().map(|v| v.letter);
+    let system = volumes.first().map(|v| v.letter);
     let named = shown.len() > 1 || shown.first().map(|v| v.letter) != system;
     col()
         .w_full()
@@ -392,7 +395,7 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
             .child(letter.w(16.0))
             .child(bar.grow(1.0).min_w(0.0))
             // O zero fica à vista: se a coluna surgisse ao marcar, a barra mudaria de escala.
-            .children((!matches!(s.flow, Flow::Done(_))).then(|| {
+            .children((!matches!(s.flow, Flow::Done(..))).then(|| {
                 let name = l.t("A liberar", "To free");
                 row().w(124.0).justify_end().child(legend(
                     "lg-gain",
