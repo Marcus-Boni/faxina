@@ -566,7 +566,7 @@ fn a_new_list_starts_at_the_top() {
 /// Só o clique abre a página, e é o navegador que acessa a internet.
 #[test]
 fn versions_open_in_the_browser_and_only_on_request() {
-    let mut rt = show(scenes::settings, (1080.0, 740.0), true);
+    let mut rt = show(scenes::settings, (1080.0, 1200.0), true);
     assert!(rt.take_url_requests().is_empty());
     rt.click("versions");
     rt.frame(1.0 / 60.0);
@@ -983,16 +983,23 @@ fn unreadable_settings_offer_less_until_checked() {
     };
     assert!(!open().lost_settings);
     // O arquivo inteiro, e depois cada lista sozinha.
-    let broken = ["{ quebrado", r#"{"prazos": 3}"#, r#"{"protegidas": "x"}"#];
+    let broken = [
+        "{ quebrado",
+        r#"{"prazos": 3}"#,
+        r#"{"protegidas": "x"}"#,
+        r#"{"regras": [["obj"]]}"#,
+    ];
     for text in broken {
         std::fs::write(&file, text).unwrap();
         let mut rt = Runtime::new(open(), view, (1080.0, 740.0), Env::new(true, 1.0));
         rt.state.limits = vec![(r"C:\testes".into(), 15)];
+        rt.state.rules = vec![rule("obj", "*.csproj", 15)];
         rt.frame(0.0);
         let warned = |rt: &Runtime<State>| format!("{:?}", rt.elements()).contains("Já conferi");
         assert!(warned(&rt), "{text}");
         let cfg = rt.state.config();
         assert_eq!((cfg.stale_days, cfg.limits.len()), (365, 0));
+        assert!(cfg.rules.is_empty());
         assert!(!found(&mut rt.state));
         rt.update(|s, tx| s.settings_checked(tx));
         rt.frame(1.0);
@@ -1000,6 +1007,7 @@ fn unreadable_settings_offer_less_until_checked() {
         assert!(!warned(&rt));
         let cfg = rt.state.config();
         assert_eq!((cfg.stale_days, cfg.limits.len()), (30, 1));
+        assert_eq!(cfg.rules.len(), 1);
         assert!(found(&mut rt.state));
         assert!(!open().lost_settings, "{text}");
         assert_eq!(open().limits.len(), 1);
@@ -1035,9 +1043,10 @@ fn settings_held_by_another_program_are_never_written_over() {
     assert!(shown.contains("Feche e abra o Faxina") && !shown.contains("Já conferi"));
     rt.update(|s, tx| s.set_protected(vec![r"C:\outra".into()], tx));
     rt.update(|s, tx| s.set_limits(vec![(r"C:\outra".into(), 90)], tx));
+    rt.update(|s, tx| s.set_rules(vec![rule("obj", "*.csproj", 15)], tx));
     rt.update(|s, tx| s.set_roots(vec![r"C:\outra".into()], tx));
     rt.update(|s, tx| s.detect_roots(tx));
-    assert!(rt.state.unsaved && rt.state.unsaved_limits);
+    assert!(rt.state.unsaved && rt.state.unsaved_limits && rt.state.unsaved_rules);
     rt.state.screen = crate::state::Screen::Settings;
     rt.frame(1.0);
     let shown = format!("{:?}", rt.elements());
@@ -1049,7 +1058,7 @@ fn settings_held_by_another_program_are_never_written_over() {
     // A posição da janela é gravada em toda saída, sem tocar no resto.
     rt.state.save("janela", &1u32);
     let s = State::new(Prefs::at(&file), Lang::Pt);
-    assert!(!s.unread_settings && !s.lost_settings && s.limits.is_empty());
+    assert!(!s.unread_settings && !s.lost_settings && s.limits.is_empty() && s.rules.is_empty());
     assert_eq!((s.stale_days, s.protected.len()), (90, 1));
     assert!(s.protected[0].ends_with("meu") && s.roots()[0].ends_with("dev"));
     std::fs::remove_dir_all(dir).unwrap();
@@ -1110,9 +1119,76 @@ fn limits_do_not_change_during_a_cleanup() {
     rt.frame(1.0);
     let wait = "Espere a limpeza terminar para mudar esta lista.";
     let notes = rt.elements().into_iter();
-    // Uma nota nos prazos e outra nas pastas protegidas.
+    // Uma nota nos prazos, outra nas regras e outra nas pastas protegidas.
     let notes = notes.filter(|e| format!("{e:?}").contains(wait)).count();
-    assert_eq!(notes, 2);
+    assert_eq!(notes, 3);
+    rt.state.rules = vec![rule("obj", "*.csproj", 15)];
+    rt.state.draft.folder = rune::TextEdit::new("bin");
+    rt.state.draft.beside = rune::TextEdit::new("*.csproj");
+    rt.update(|s, tx| s.set_rules(vec![], tx));
+    rt.update(|s, tx| s.add_rule(tx));
+    assert_eq!(rt.state.rules.len(), 1);
+}
+
+fn rule(folder: &str, beside: &str, days: u32) -> faxina_core::Rule {
+    faxina_core::Rule {
+        folder: folder.into(),
+        beside: beside.into(),
+        days,
+    }
+}
+
+/// Escrever, adicionar e abrir de novo. O que está errado fica no campo, com o motivo, e não entra na lista.
+#[test]
+fn a_rule_is_written_checked_and_remembered() {
+    let dir = scratch("regras");
+    let open = || State::new(Prefs::at(dir.join("p.json")), Lang::Pt);
+    let mut rt = Runtime::new(open(), view, (1080.0, 740.0), Env::new(true, 1.0));
+    rt.state.screen = crate::state::Screen::Settings;
+    let write = |rt: &mut Runtime<State>, folder: &str, beside: &str| {
+        rt.state.draft.folder = rune::TextEdit::new(folder);
+        rt.state.draft.beside = rune::TextEdit::new(beside);
+        rt.update(|s, tx| s.add_rule(tx));
+        rt.frame(1.0);
+        format!("{:?}", rt.elements())
+    };
+    let seen = write(&mut rt, "src/bin", "*.csproj");
+    assert!(seen.contains("Escreva só o nome da pasta") && rt.state.rules.is_empty());
+    let seen = write(&mut rt, "bin", "*");
+    assert!(seen.contains("Escreva o arquivo que fica ao lado") && rt.state.rules.is_empty());
+    let seen = write(&mut rt, " bin ", "*.csproj");
+    assert!(seen.contains("bin ao lado de *.csproj") && !seen.contains("Escreva"));
+    assert!(rt.state.draft.folder.text.is_empty());
+    let seen = write(&mut rt, "BIN", "*.csproj");
+    assert!(seen.contains("Esta regra já está na lista"));
+    assert_eq!(rt.state.rules, [rule("bin", "*.csproj", 90)]);
+    assert_eq!(open().rules, rt.state.rules);
+    assert_eq!(open().config().rules, rt.state.rules);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// O motor só diz "sua regra" e risco de perda. Nada na tela pode marcar esse item sozinho.
+#[test]
+fn nothing_checks_a_rule_item_but_the_person() {
+    let mut s = state();
+    scenes::results(&mut s);
+    let mut it = s.items[0].clone();
+    it.id = r"rule/obj/*.csproj:C:\dev\loja".into();
+    it.group = faxina_core::Group::Projects;
+    (it.risk, it.by_hand, it.preselect) = (faxina_core::Risk::Loss, true, false);
+    let id = it.id.clone();
+    s.on_analyze(AnalyzeEvent::Item(Box::new(it)));
+    assert!(s.items.iter().any(|i| i.id == id) && !s.checked.contains(&id));
+    s.toggle_group(faxina_core::Group::Projects);
+    assert!(!s.checked.contains(&id));
+    s.aim(500 << 30);
+    assert!(!s.checked.contains(&id));
+    for p in crate::state::Preset::ALL {
+        s.choose(p);
+        assert!(!s.checked.contains(&id));
+    }
+    s.toggle(&id);
+    assert!(s.checked.contains(&id));
 }
 
 #[test]

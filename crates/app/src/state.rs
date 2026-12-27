@@ -13,7 +13,7 @@ use faxina_core::disk::{
 };
 use faxina_core::{
     Action, AnalyzeEvent, Cancel, CleanEvent, Config, DiskChange, Group, Item, Place, Plan, Report,
-    Risk, Size, StepResult, Text, Volume,
+    Risk, Rule, Size, StepResult, Text, Volume,
 };
 use rune::prefs::Prefs;
 use rune::tok::motion;
@@ -198,6 +198,12 @@ pub struct State {
     pub limits: Vec<(PathBuf, u32)>,
     /// Os prazos não puderam ser gravados.
     pub unsaved_limits: bool,
+    /// Pastas que só a pessoa sabe que são geradas.
+    pub rules: Vec<Rule>,
+    /// As regras não puderam ser gravadas.
+    pub unsaved_rules: bool,
+    /// A regra que está sendo escrita em Ajustes.
+    pub draft: Draft,
     /// Pastas com prazo que estão fora das pastas de projetos: não fazem nada.
     pub stray: Vec<PathBuf>,
     /// Os ajustes gravados não puderam ser lidos, e com eles podem ter ido pastas protegidas e prazos longos.
@@ -207,7 +213,7 @@ pub struct State {
 }
 
 /// Tudo o que o Faxina grava nas preferências.
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 12] = [
     "tema",
     "idioma",
     "dias",
@@ -217,9 +223,40 @@ const KEYS: [&str; 11] = [
     "pastas",
     "protegidas",
     "prazos",
+    "regras",
     "ocultos",
     "conferido",
 ];
+
+pub struct Draft {
+    pub folder: TextEdit,
+    pub beside: TextEdit,
+    pub days: u32,
+    /// Já tentou adicionar: só então a tela diz o que falta.
+    pub tried: bool,
+}
+
+impl Default for Draft {
+    fn default() -> Self {
+        let (folder, beside) = Default::default();
+        Self {
+            folder,
+            beside,
+            days: 90,
+            tried: false,
+        }
+    }
+}
+
+impl Draft {
+    pub fn rule(&self) -> Rule {
+        Rule {
+            folder: self.folder.text.trim().into(),
+            beside: self.beside.text.trim().into(),
+            days: self.days,
+        }
+    }
+}
 
 impl State {
     pub fn new(prefs: Prefs, lang: Lang) -> Self {
@@ -244,6 +281,7 @@ impl State {
         };
         let (roots, protected) = (folders("pastas"), folders("protegidas"));
         let limits = prefs.get::<Vec<(String, u32)>>("prazos");
+        let rules = prefs.get::<Vec<(String, String, u32)>>("regras");
         // `Prefs` abre vazio, sem dizer nada, o arquivo estragado, que põe de lado, e o que não conseguiu abrir.
         let aside = prefs.path().map(|p| p.with_extension("json.bad"));
         // Vazio de verdade é um arquivo bom, de quem tirou o único ajuste que havia.
@@ -254,11 +292,13 @@ impl State {
         let unread_settings = !KEYS.iter().any(|key| prefs.contains(key))
             // Sem permissão na pasta, `exists` diria que o arquivo não existe.
             && prefs.path().is_some_and(|p| !matches!(p.try_exists(), Ok(false)) && !empty(p));
-        let [a, b] = ["protegidas", "prazos"].map(|key| prefs.contains(key));
+        let [a, b, c] = ["protegidas", "prazos", "regras"].map(|key| prefs.contains(key));
         let lost_settings = unread_settings
             || !prefs.contains("conferido") && aside.is_some_and(|p| p.exists())
             || a && protected.is_none()
-            || b && limits.is_none();
+            || b && limits.is_none()
+            || c && rules.is_none();
+        let rules = rules.unwrap_or_default().into_iter();
         let limits = limits.unwrap_or_default().into_iter();
         let away = prefs.get::<Vec<String>>("ocultos").unwrap_or_default();
         let hidden = Group::ALL.into_iter();
@@ -324,6 +364,16 @@ impl State {
             unsaved: false,
             limits: limits.map(|(p, days)| (p.into(), days)).collect(),
             unsaved_limits: false,
+            rules: rules
+                .map(|(folder, beside, days)| Rule {
+                    folder,
+                    beside,
+                    days,
+                })
+                .filter(|r| r.trouble().is_none())
+                .collect(),
+            unsaved_rules: false,
+            draft: Draft::default(),
             stray: vec![],
             lost_settings,
             unread_settings,
@@ -333,7 +383,9 @@ impl State {
     /// Falso = não gravou: vale só até fechar.
     pub fn save<T: rune::prefs::ToPrefsValue>(&mut self, key: &str, v: &T) -> bool {
         // Uma lista feita sem ver a antiga a apagaria do arquivo, que pode já ter voltado a abrir.
-        if self.unread_settings && ["pastas", "protegidas", "prazos", "ocultos"].contains(&key) {
+        if self.unread_settings
+            && ["pastas", "protegidas", "prazos", "regras", "ocultos"].contains(&key)
+        {
             return false;
         }
         let saved = self.prefs.set(key, v);
@@ -353,16 +405,17 @@ impl State {
     }
     pub fn config(&self) -> Config {
         // Sem saber os prazos que havia, vale o mais longo.
-        let (stale_days, limits) = if self.lost_settings {
-            (365, vec![])
+        let (stale_days, limits, rules) = if self.lost_settings {
+            (365, vec![], vec![])
         } else {
-            (self.stale_days, self.limits.clone())
+            (self.stale_days, self.limits.clone(), self.rules.clone())
         };
         Config {
             project_roots: self.roots().to_vec(),
             stale_days,
             limits,
             protected: self.protected.clone(),
+            rules,
         }
     }
 
@@ -1218,11 +1271,45 @@ impl State {
             .collect();
         self.set_limits(limits, tx);
     }
-    /// A pessoa conferiu os ajustes: grava que conferiu, com as duas listas como estão, e refaz a análise.
+    pub fn set_rules(&mut self, rules: Vec<Rule>, tx: &mut Tx) {
+        if matches!(self.flow, Flow::Cleaning(_)) {
+            return;
+        }
+        let v: Vec<(String, String, u32)> = rules
+            .iter()
+            .map(|r| (r.folder.clone(), r.beside.clone(), r.days))
+            .collect();
+        self.unsaved_rules = !self.save("regras", &v);
+        self.rules = rules;
+        self.refresh(tx);
+    }
+    /// A regra igual a esta que já está na lista.
+    pub fn repeated(&self, rule: &Rule) -> bool {
+        self.rules.iter().any(|r| r.same(rule))
+    }
+    pub fn add_rule(&mut self, tx: &mut Tx) {
+        if matches!(self.flow, Flow::Cleaning(_)) {
+            return;
+        }
+        let rule = self.draft.rule();
+        self.draft.tried = true;
+        if rule.folder_trouble().is_some() || self.repeated(&rule) {
+            return tx.focus("rule-folder", true);
+        }
+        if rule.beside_trouble().is_some() {
+            return tx.focus("rule-beside", true);
+        }
+        self.draft = Draft::default();
+        let rules = self.rules.iter().cloned().chain([rule]).collect();
+        self.set_rules(rules, tx);
+        tx.focus("rule-folder", true);
+    }
+    /// A pessoa conferiu os ajustes: grava que conferiu, com as listas como estão, e refaz a análise.
     pub fn settings_checked(&mut self, tx: &mut Tx) {
         self.lost_settings = false;
         self.set_limits(self.limits.clone(), tx);
         self.set_protected(self.protected.clone(), tx);
+        self.set_rules(self.rules.clone(), tx);
         self.save("conferido", &true);
     }
     /// Refaz a lista com o ajuste novo, sem derrubar uma limpeza ou relatório na tela. A simulação aberta cai: apagar

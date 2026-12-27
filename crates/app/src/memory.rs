@@ -17,7 +17,7 @@ type Last = Option<(String, Vec<String>)>;
 
 const KEY: &str = "memoria";
 /// Como começam os nomes dos itens de projeto.
-const PROJECTS: [&str; 4] = ["node_modules:", "venv:", "target:", "build-cache:"];
+const PROJECTS: [&str; 5] = ["node_modules:", "venv:", "target:", "build-cache:", "rule/"];
 /// Variação menor que isto é o dia a dia de um cache, não notícia.
 const NOTABLE: u64 = 100 << 20;
 
@@ -124,7 +124,7 @@ impl Memory {
             h.finish()
         }
         let all = format!("{} {:x} ", env!("CARGO_PKG_VERSION"), sum(&cfg.protected));
-        let mark = format!("{all}{:x}", sum((cfg.stale_days, &cfg.limits)));
+        let mark = format!("{all}{:x}", sum((cfg.stale_days, &cfg.limits, &cfg.rules)));
         if self.mark != mark {
             let same = self.mark.starts_with(&all);
             let project = |id: &str| PROJECTS.iter().any(|p| id.starts_with(p));
@@ -404,6 +404,7 @@ mod tests {
             stale_days: 30,
             limits: vec![],
             protected: vec![],
+            rules: vec![],
         };
         let mut m = memory();
         m.on("2026-12-01").measuring(&cfg);
@@ -415,13 +416,22 @@ mod tests {
         m.measuring(&cfg);
         assert!(m.said(900).is_some());
         // O prazo decide que partes de um projeto entram na conta, e só delas.
-        let changes: [fn(&mut Config); 2] = [
+        let changes: [fn(&mut Config); 3] = [
             |c| c.stale_days = 15,
             |c| c.limits.push(("C:/testes".into(), 15)),
+            |c| {
+                c.rules.push(faxina_core::Rule {
+                    folder: "bin".into(),
+                    beside: "*.csproj".into(),
+                    days: 90,
+                })
+            },
         ];
         for change in changes {
             let line = m.sizes["a"].clone();
-            m.sizes.insert("node_modules:C:/dev/app".into(), line);
+            m.sizes
+                .insert("node_modules:C:/dev/app".into(), line.clone());
+            m.sizes.insert("rule/bin/*.csproj:C:/dev/app".into(), line);
             change(&mut cfg);
             m.measuring(&cfg);
             assert!(m.said(900).is_some() && m.sizes.len() == 1);

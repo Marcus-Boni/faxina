@@ -117,8 +117,8 @@ fn lost_settings(s: &State, k: &Kit) -> El {
         )
     } else {
         l.t(
-            "Os ajustes guardados não puderam ser lidos, e parte deles pode ter voltado ao padrão. Confira em Ajustes os prazos, as pastas de projetos e as protegidas e, em Exibir, os grupos ocultos. Até você confirmar, nada vem marcado e só entram projetos parados há 365 dias.",
-            "Your saved settings could not be read, and some may be back to the default. Check the limits, project folders and protected folders in Settings, and the hidden groups in View. Until you confirm, nothing comes selected and only projects idle for 365 days are offered.",
+            "Os ajustes guardados não puderam ser lidos, e parte deles pode ter voltado ao padrão. Confira em Ajustes os prazos, as regras, as pastas de projetos e as protegidas e, em Exibir, os grupos ocultos. Até você confirmar, nada vem marcado e só entram projetos parados há 365 dias.",
+            "Your saved settings could not be read, and some may be back to the default. Check the limits, rules, project folders and protected folders in Settings, and the hidden groups in View. Until you confirm, nothing comes selected and only projects idle for 365 days are offered.",
         )
     };
     row()

@@ -217,7 +217,7 @@ pub(crate) fn analyze_in(
         queue(slow);
         progress();
         for root in distinct(&cfg.project_roots) {
-            projects::scan(&root, cancel, &mut |unit| send(Job::Project(unit)));
+            projects::scan(&root, &limits, cancel, &mut |unit| send(Job::Project(unit)));
         }
         // Fecha a fila: é assim que os trabalhadores sabem que acabou.
         drop(tx);

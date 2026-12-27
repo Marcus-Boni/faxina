@@ -4,8 +4,8 @@ use crate::memory::Trouble;
 use crate::state::{Flow, Preset, Run, RunStep, Screen, Show, State};
 use faxina_core::disk::tree::{BigFile, Folder, Mode, Tree};
 use faxina_core::{
-    Action, Cancel, DiskChange, Group, Item, Place, Plan, PlanLine, PlanStep, Report, Risk, Size,
-    Skipped, StepResult, Text, Volume,
+    Action, Cancel, DiskChange, Group, Item, Place, Plan, PlanLine, PlanStep, Report, Risk, Rule,
+    Size, Skipped, StepResult, Text, Volume,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -219,6 +219,37 @@ pub const ALL: &[Scene] = &[
     ("ajustes-prazos-en", |s| {
         limits(s);
         s.lang = Lang::En;
+    }),
+    ("ajustes-regras", rules),
+    ("ajustes-regras-erro", |s| {
+        rules(s);
+        s.draft.folder = rune::TextEdit::new("obj");
+        s.draft.beside = rune::TextEdit::new("src/*");
+        s.draft.tried = true;
+        s.unsaved_rules = true;
+    }),
+    ("ajustes-regras-en", |s| {
+        rules(s);
+        s.draft.folder = rune::TextEdit::new("a/b");
+        s.draft.tried = true;
+        s.lang = Lang::En;
+    }),
+    ("regra-na-lista", |s| {
+        results(s);
+        s.items.retain(|i| i.group == Group::Projects);
+        let mut it = s.items[0].clone();
+        it.id = r"rule/obj/*.csproj:C:\Users\ana\projetos\loja".into();
+        it.name = Text::new("loja · obj (sua regra)", "loja · obj (your rule)");
+        it.action = Action::Delete {
+            paths: vec![r"C:\Users\ana\projetos\loja\src\obj".into()],
+        };
+        it.consequence = Text::new(
+            "Uma regra sua achou esta pasta. O git não guarda cópia dela e o Faxina não sabe como refazer.",
+            "One of your rules found this folder. Git keeps no copy of it and Faxina does not know how to rebuild it.",
+        );
+        (it.risk, it.by_hand, it.preselect) = (Risk::Loss, true, false);
+        s.open = Some(it.id.clone());
+        s.items.insert(0, it);
     }),
     ("ajustes-perdidos", |s| {
         s.lost_settings = true;
@@ -558,6 +589,18 @@ fn unread(s: &mut State) {
     (s.lost_settings, s.unread_settings) = (true, true);
     results(s);
     s.toggle("temp");
+}
+fn rules(s: &mut State) {
+    settings(s);
+    let rule = |folder: &str, beside: &str, days| Rule {
+        folder: folder.into(),
+        beside: beside.into(),
+        days,
+    };
+    s.rules = vec![
+        rule("obj", "*.csproj", 90),
+        rule("Pods", "Podfile.lock", 60),
+    ];
 }
 fn limits(s: &mut State) {
     settings(s);

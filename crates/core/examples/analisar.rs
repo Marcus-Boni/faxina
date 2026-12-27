@@ -35,6 +35,7 @@ fn main() {
             stale_days,
             limits: vec![],
             protected: vec![],
+            rules: vec![],
         },
         Cancel::default(),
     );

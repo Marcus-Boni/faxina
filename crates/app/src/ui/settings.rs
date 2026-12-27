@@ -1,11 +1,11 @@
 use super::{heading, scroller};
 use crate::lang::Lang;
-use crate::state::{Flow, State};
+use crate::state::{Draft, Flow, State};
 use crate::theme;
 use rune::{ColorScheme, El, Tx, col, row, text};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Divider, IconButton, IconButtonVariant, Kit,
-    SegmentedControl,
+    Button, ButtonVariant, ControlSize, Divider, Field, IconButton, IconButtonVariant, Kit,
+    SegmentedControl, TextInput,
 };
 use std::path::PathBuf;
 
@@ -124,15 +124,7 @@ pub fn view(s: &State, k: &Kit) -> El {
         },
     );
     let locked = matches!(s.flow, Flow::Cleaning(_));
-    let wait = || {
-        note(
-            l.t(
-                "Espere a limpeza terminar para mudar esta lista.",
-                "Wait for the cleanup to finish to change this list.",
-            ),
-            k.c.text_muted,
-        )
-    };
+    let wait = || wait(s, k);
     let limits = folders(
         s,
         k,
@@ -221,6 +213,8 @@ pub fn view(s: &State, k: &Kit) -> El {
             .child(Divider::horizontal().build(k))
             .child(limits)
             .child(Divider::horizontal().build(k))
+            .child(rules(s, k))
+            .child(Divider::horizontal().build(k))
             .child(protected)
             .child(Divider::horizontal().build(k))
             .child(setting(
@@ -267,6 +261,16 @@ fn note(what: &'static str, color: rune::Color) -> El {
         .wrap()
 }
 
+fn wait(s: &State, k: &Kit) -> El {
+    note(
+        s.lang.t(
+            "Espere a limpeza terminar para mudar esta lista.",
+            "Wait for the cleanup to finish to change this list.",
+        ),
+        k.c.text_muted,
+    )
+}
+
 fn not_saved(s: &State, k: &Kit) -> El {
     let what = if s.unread_settings {
         s.lang.t(
@@ -306,6 +310,204 @@ fn limit(s: &State, k: &Kit, i: usize) -> El {
     })
     .build(k)
     .key("limit")
+}
+
+/// Dias que uma regra espera, na lista e no formulário.
+fn rule_days(
+    s: &State,
+    k: &Kit,
+    days: u32,
+    label: String,
+    pick: impl Fn(&mut State, u32, &mut Tx) + Clone + 'static,
+) -> El {
+    SegmentedControl::new(
+        &DAYS.map(|d| d.to_string()),
+        DAYS.iter().position(|&d| d == days),
+    )
+    .label(label)
+    .fit()
+    .aria_disabled(matches!(s.flow, Flow::Cleaning(_)))
+    .on_pick(move |s: &mut State, i, tx| pick(s, DAYS[i], tx))
+    .build(k)
+    .key("rule-days")
+}
+
+/// Regras da pessoa: a lista e a regra que está sendo escrita.
+fn rules(s: &State, k: &Kit) -> El {
+    let l = s.lang;
+    let locked = matches!(s.flow, Flow::Cleaning(_));
+    let draft = s.draft.rule();
+    let say = |t: faxina_core::Text| l.text(&t).to_owned();
+    let folder_wrong = draft.folder_trouble().map(say).or_else(|| {
+        let twice = l.t(
+            "Esta regra já está na lista.",
+            "This rule is already listed.",
+        );
+        s.repeated(&draft).then(|| twice.to_owned())
+    });
+    let folder_wrong = folder_wrong.filter(|_| s.draft.tried);
+    let beside_wrong = draft.beside_trouble().filter(|_| s.draft.tried).map(say);
+    let field = |key: &'static str,
+                 name: &'static str,
+                 hint: &'static str,
+                 wrong: Option<String>,
+                 edit: fn(&mut Draft) -> &mut rune::TextEdit,
+                 now: &rune::TextEdit| {
+        let input = TextInput::new(now)
+            .label(name)
+            .placeholder(hint)
+            .width(None)
+            .invalid(wrong.is_some())
+            .disabled(locked)
+            .on_edit(move |s: &mut State| edit(&mut s.draft))
+            .on_submit(|s: &mut State, tx: &mut Tx| s.add_rule(tx))
+            .build(k)
+            .key(key);
+        Field::new()
+            .label(name)
+            .error_opt(wrong)
+            .control(input)
+            .build(k)
+            .grow(1.0)
+            .w(0.0)
+            .min_w(0.0)
+    };
+    let form = col()
+        .key("rule-form")
+        .w_full()
+        .gap(12.0)
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .child(field(
+                    "rule-folder",
+                    l.t("Nome da pasta", "Folder name"),
+                    "bin",
+                    folder_wrong,
+                    |d| &mut d.folder,
+                    &s.draft.folder,
+                ))
+                .child(field(
+                    "rule-beside",
+                    l.t("Arquivo ao lado dela", "File next to it"),
+                    "*.csproj",
+                    beside_wrong,
+                    |d| &mut d.beside,
+                    &s.draft.beside,
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .center_y()
+                .child(
+                    text(l.t("Dias parado", "Idle days"))
+                        .font(theme::small())
+                        .color(k.c.text_muted),
+                )
+                .child(rule_days(
+                    s,
+                    k,
+                    s.draft.days,
+                    l.t("Dias parado da regra nova", "Idle days of the new rule")
+                        .into(),
+                    |s, days, _| s.draft.days = days,
+                ))
+                .child(rune::spacer())
+                .child(
+                    Button::new(l.t("Adicionar regra", "Add rule"))
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Large)
+                        .disabled(locked)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.add_rule(tx))
+                        .build(k)
+                        .key("add"),
+                ),
+        );
+    let line = |(i, r): (usize, &faxina_core::Rule)| {
+        let name = match l {
+            Lang::Pt => format!("{} ao lado de {}", r.folder, r.beside),
+            Lang::En => format!("{} next to {}", r.folder, r.beside),
+        };
+        row()
+            .key(format!("rule-{i}"))
+            .w_full()
+            .h(32.0)
+            .gap(10.0)
+            .center_y()
+            .child(
+                text(name.clone())
+                    .font(theme::mono())
+                    .color(k.c.text_muted)
+                    .truncate_middle()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(rule_days(
+                s,
+                k,
+                r.days,
+                format!("{}: {name}", l.t("Dias parado", "Idle days")),
+                move |s, days, tx| {
+                    let mut v = s.rules.clone();
+                    if let Some(r) = v.get_mut(i) {
+                        r.days = days;
+                        s.set_rules(v, tx);
+                    }
+                },
+            ))
+            .child(
+                IconButton::new(k.glyph.close)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .disabled(locked)
+                    .label(format!(
+                        "{}: {name}",
+                        l.t("Tirar da lista", "Remove from list")
+                    ))
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        let mut v = s.rules.clone();
+                        if i < v.len() {
+                            v.remove(i);
+                            s.set_rules(v, tx);
+                        }
+                    })
+                    .build(k)
+                    .key("rm"),
+            )
+    };
+    col()
+        .key("rules")
+        .w_full()
+        .py(16.0)
+        .gap(10.0)
+        .child(
+            col()
+                .w_full()
+                .gap(2.0)
+                .child(
+                    text(l.t("Regras suas", "Your rules"))
+                        .font(theme::strong())
+                        .color(k.c.text_base),
+                )
+                .child(
+                    text(l.t(
+                        "Pastas que só você sabe que são geradas. O Faxina procura dentro das pastas de projetos e só mostra o que o git ignora e está parado, tanto a pasta quanto o projeto. Nada disso vem marcado.",
+                        "Folders only you know are generated. Faxina looks inside your project folders and only shows what git ignores and has been idle, both the folder and the project. None of it comes selected.",
+                    ))
+                    .font(theme::small())
+                    .color(k.c.text_muted)
+                    .wrap(),
+                ),
+        )
+        .children(if s.unsaved_rules {
+            Some(not_saved(s, k))
+        } else {
+            locked.then(|| wait(s, k))
+        })
+        .children(s.rules.iter().enumerate().map(line))
+        .child(form)
 }
 
 struct Folders {

@@ -3,6 +3,7 @@ mod caches;
 mod in_use;
 mod limits;
 mod report;
+mod rules;
 mod runner;
 mod safety;
 mod stale;
@@ -77,6 +78,7 @@ impl Lab {
             stale_days: 30,
             limits: vec![],
             protected: vec![],
+            rules: vec![],
         };
         Self { base, env, cfg }
     }
@@ -134,7 +136,7 @@ impl Lab {
     fn found(&self) -> Vec<Entry> {
         let (cancel, mut out) = (AtomicBool::new(false), vec![]);
         let limits = projects::Limits::new(&self.cfg);
-        projects::scan(&self.at("code"), &cancel, &mut |u| {
+        projects::scan(&self.at("code"), &limits, &cancel, &mut |u| {
             out.extend(projects::entries(&self.env, &limits, u, &cancel))
         });
         out

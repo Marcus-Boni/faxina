@@ -192,6 +192,12 @@ pub fn actions(s: &State) -> Vec<Action> {
             };
             add(name, "", Box::new(move |s, tx| s.set_days(d, tx)));
         }
+        let run = |s: &mut State, tx: &mut Tx| {
+            s.enter(Screen::Settings);
+            tx.focus_when_shown_in("settings-list", "rule-folder", true);
+        };
+        let name = l.t("Criar uma regra sua", "Create a rule of your own");
+        add(name.into(), "", Box::new(run));
         if s.roots.is_some() {
             let name = l.t(
                 "Detectar as pastas de projetos sozinho",

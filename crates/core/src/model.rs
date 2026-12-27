@@ -147,6 +147,78 @@ pub struct Config {
     pub limits: Vec<(PathBuf, u32)>,
     /// Pastas que a pessoa mandou nunca tocar, nem o que está dentro nem o que está em volta.
     pub protected: Vec<PathBuf>,
+    /// Pastas que só a pessoa sabe que são geradas.
+    pub rules: Vec<Rule>,
+}
+
+/// "`folder` ao lado de `beside`, sem mudar há `days` dias." Vale nas pastas de projetos, e só para o que o git ignora.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Rule {
+    /// O nome da pasta, não o caminho.
+    pub folder: String,
+    /// O arquivo que tem de estar ao lado dela: um nome ou `*.csproj`. É ele que diz de quem a pasta é.
+    pub beside: String,
+    /// Nunca encurta o prazo do projeto.
+    pub days: u32,
+}
+
+impl Rule {
+    /// Um nome só, do jeito que o Windows guarda: sem caminho, curinga nem ponto ou espaço sobrando no fim.
+    fn plain(n: &str) -> bool {
+        !n.trim_matches(['.', ' ']).is_empty()
+            && n.trim() == n
+            && !n.ends_with('.')
+            && !n.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|'])
+            && !n.contains(char::is_control)
+    }
+    /// Por que esta regra não vale. Uma regra lida dos ajustes passa por aqui também.
+    pub fn trouble(&self) -> Option<Text> {
+        self.folder_trouble().or(self.beside_trouble())
+    }
+    pub fn folder_trouble(&self) -> Option<Text> {
+        let history = [".git", ".hg", ".svn", ".jj"];
+        if !Self::plain(&self.folder) {
+            Some(Text::new(
+                "Escreva só o nome da pasta, como bin. Não vale caminho nem *.",
+                "Write only the folder name, like bin. No paths or *.",
+            ))
+        } else if history.iter().any(|h| self.folder.eq_ignore_ascii_case(h)) {
+            Some(Text::new(
+                "Esta pasta guarda o histórico do projeto. O Faxina nunca a apaga.",
+                "This folder keeps the project's history. Faxina never deletes it.",
+            ))
+        } else if crate::guard::is_leftover(&self.folder) {
+            Some(Text::new(
+                "Este nome é usado pelo próprio Faxina.",
+                "Faxina itself uses this name.",
+            ))
+        } else {
+            None
+        }
+    }
+    pub fn beside_trouble(&self) -> Option<Text> {
+        let name = self.beside.strip_prefix("*.").unwrap_or(&self.beside);
+        (!Self::plain(name)).then(|| {
+            Text::new(
+                "Escreva o arquivo que fica ao lado da pasta, como package.json ou *.csproj.",
+                "Write the file that sits next to the folder, like package.json or *.csproj.",
+            )
+        })
+    }
+    /// Procuram a mesma coisa, ainda que o prazo seja outro.
+    pub fn same(&self, other: &Rule) -> bool {
+        self.folder.to_lowercase() == other.folder.to_lowercase()
+            && self.beside.to_lowercase() == other.beside.to_lowercase()
+    }
+    /// É este o arquivo que fica ao lado?
+    pub(crate) fn beside(&self, file: &str) -> bool {
+        let (want, file) = (self.beside.to_lowercase(), file.to_lowercase());
+        match want.strip_prefix('*') {
+            // `.csproj` sozinho não é um arquivo com nome.
+            Some(end) => file.len() > end.len() && file.ends_with(end),
+            None => file == want,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

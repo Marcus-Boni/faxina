@@ -2,7 +2,7 @@
 use crate::entry::{Entry, Meter};
 use crate::env::Env;
 use crate::guard::is_leftover;
-use crate::measure::{DAY, age, children, exists, subdirs};
+use crate::measure::{self, DAY, age, children, exists, subdirs};
 use crate::model::*;
 use crate::tools;
 use std::collections::HashMap;
@@ -62,7 +62,7 @@ enum Kind {
 }
 
 /// Um projeto: o repositório git mais próximo ou, sem git, a pasta do manifesto.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Unit {
     root: PathBuf,
     kind: Kind,
@@ -73,6 +73,8 @@ pub(crate) struct Unit {
     venvs: Vec<PathBuf>,
     /// `.next` e `.turbo`: não saem inteiros, mas a data deles conta que o projeto está em uso.
     signs: Vec<PathBuf>,
+    /// O que cada regra da pessoa achou, na ordem delas.
+    ruled: Vec<Vec<PathBuf>>,
     /// Repositórios dentro deste, que também usam as dependências dele.
     nested: Vec<PathBuf>,
 }
@@ -86,8 +88,8 @@ pub(crate) fn installed(dir: &Path) -> bool {
     named(Some(dir), "app") && named(dir.parent(), "resources")
 }
 
-pub(crate) fn scan(dir: &Path, cancel: &AtomicBool, found: &mut dyn FnMut(Unit)) {
-    visit(dir, 0, false, None, cancel, found);
+pub(crate) fn scan(dir: &Path, limits: &Limits, cancel: &AtomicBool, found: &mut dyn FnMut(Unit)) {
+    visit(dir, 0, false, None, &limits.own, cancel, found);
 }
 
 fn visit(
@@ -96,6 +98,7 @@ fn visit(
     // Um arquivo de versões travadas daqui para cima, dentro do mesmo projeto.
     locked: bool,
     mut unit: Option<&mut Unit>,
+    rules: &[Rule],
     cancel: &AtomicBool,
     found: &mut dyn FnMut(Unit),
 ) {
@@ -107,21 +110,29 @@ fn visit(
         return;
     };
     let (mut files, mut subs) = (vec![], vec![]);
+    // As regras que têm aqui o arquivo que pedem.
+    let mut here = vec![false; rules.len()];
     for e in list.flatten() {
         let Ok(t) = e.file_type() else {
             continue;
         };
         if t.is_dir() {
             subs.push(e.path());
-        } else if let Some(name) = e.file_name().to_str()
-            && MARKS
+        } else if let Some(name) = e.file_name().to_str() {
+            if t.is_file() {
+                for (on, rule) in here.iter_mut().zip(rules) {
+                    *on |= rule.beside(name);
+                }
+            }
+            if MARKS
                 .iter()
                 .chain(&LOCKS)
                 .chain(&PYTHON_LOCKS)
                 .any(|m| name.eq_ignore_ascii_case(m))
-            && (t.is_file() || e.path().is_file())
-        {
-            files.push(name.to_ascii_lowercase());
+                && (t.is_file() || e.path().is_file())
+            {
+                files.push(name.to_ascii_lowercase());
+            }
         }
     }
     let has = |name: &str| files.contains(&name.to_ascii_lowercase());
@@ -151,6 +162,7 @@ fn visit(
         caches: vec![],
         venvs: vec![],
         signs: vec![],
+        ruled: vec![vec![]; rules.len()],
         nested: vec![],
     });
     if own.is_some()
@@ -166,6 +178,16 @@ fn visit(
     for sub in subs {
         let name = sub.file_name().and_then(OsStr::to_str).unwrap_or_default();
         if let Some(u) = &mut unit {
+            // Só com git dá para saber que a pasta é descartável: sem ele, `bin` pode ser o trabalho da pessoa.
+            if u.kind == Kind::Git {
+                for ((rule, _), list) in
+                    rules.iter().zip(&here).zip(&mut u.ruled).filter(|x| *x.0.1)
+                {
+                    if rule.folder.to_lowercase() == name.to_lowercase() || is_leftover(name) {
+                        list.push(sub.clone());
+                    }
+                }
+            }
             match name {
                 "node_modules" if npm && locked => u.modules.push(sub.clone()),
                 // Em volta do cache está a versão pronta, que o `next start` serve, e a configuração do Turborepo.
@@ -192,12 +214,14 @@ fn visit(
         // `.claude\worktrees` guarda cópias inteiras de projetos.
         let open = !name.starts_with('.') || [".claude", ".worktrees"].contains(&name);
         if open && !SKIP.contains(&name) {
-            visit(&sub, depth + 1, locked, unit.as_deref_mut(), cancel, found);
+            let unit = unit.as_deref_mut();
+            visit(&sub, depth + 1, locked, unit, rules, cancel, found);
         }
     }
     if let Some(u) = own
         && ![&u.modules, &u.targets, &u.caches, &u.venvs]
-            .iter()
+            .into_iter()
+            .chain(&u.ruled)
             .all(|l| l.is_empty())
     {
         found(u);
@@ -345,6 +369,8 @@ pub(crate) struct Limits {
     general: u32,
     /// Pasta real, prazo, e se ele só pode aumentar o que valeria sem ele.
     rules: Vec<(PathBuf, u32, bool)>,
+    /// As regras da pessoa que valem.
+    own: Vec<Rule>,
 }
 
 impl Limits {
@@ -360,9 +386,18 @@ impl Limits {
             let near = near.filter_map(|a| a.canonicalize().ok()).next()?;
             Some((near, sane(*days), true))
         };
+        // Duas iguais dariam dois itens com o mesmo nome: fica uma, com o prazo maior.
+        let mut own: Vec<Rule> = vec![];
+        for rule in cfg.rules.iter().filter(|r| r.trouble().is_none()) {
+            match own.iter_mut().find(|o| o.same(rule)) {
+                Some(o) => o.days = o.days.max(rule.days),
+                None => own.push(rule.clone()),
+            }
+        }
         Self {
             general: sane(cfg.stale_days),
             rules: cfg.limits.iter().filter_map(rule).collect(),
+            own,
         }
     }
 
@@ -393,35 +428,117 @@ pub(crate) fn entries(
     mut unit: Unit,
     cancel: &AtomicBool,
 ) -> Vec<Entry> {
+    let ruled = std::mem::take(&mut unit.ruled);
+    if ruled.iter().all(Vec::is_empty) {
+        return usual(env, limits, unit, cancel);
+    }
+    // À parte, para uma regra nunca mudar o que já era oferecido sem ela.
+    let mut out = usual(env, limits, unit.clone(), cancel);
+    let taken = out.iter().flat_map(|e| e.what.clone()).collect();
+    out.extend(by_rules(env, limits, Unit { ruled, ..unit }, taken, cancel));
+    out
+}
+
+/// O que as regras da pessoa acharam em um projeto parado. O Faxina não sabe refazer nada disto: só ela marca.
+fn by_rules(
+    env: &Env,
+    limits: &Limits,
+    mut unit: Unit,
+    mut taken: Vec<PathBuf>,
+    cancel: &AtomicBool,
+) -> Vec<Entry> {
+    let Some(project) = limits.days(&unit.root) else {
+        return vec![];
+    };
+    let Some(last) = last_touched(env, &mut unit, project * DAY, cancel) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for (rule, mut paths) in limits.own.iter().zip(std::mem::take(&mut unit.ruled)) {
+        let limit = project.max(rule.days.clamp(1, 365));
+        let idle = days(last);
+        if idle < limit {
+            continue;
+        }
+        paths.retain(|p| !taken.iter().any(|t| p.starts_with(t)) && !holds_repository(p, cancel));
+        // A data do projeto não conta o que o git ignora, e esta pasta é justamente isso.
+        let found = measure::idle(paths, limit * DAY, true, cancel);
+        if found.is_empty() {
+            continue;
+        }
+        taken.extend(found.iter().map(|f| f.0.clone()));
+        let (family, folder) = (
+            format!("rule/{}/{}", rule.folder, rule.beside),
+            &rule.folder,
+        );
+        let e = entry(
+            env,
+            &unit.root,
+            &family,
+            &format!("{folder} (sua regra)"),
+            &format!("{folder} (your rule)"),
+            Risk::Loss,
+            Text::new(
+                "Uma regra sua achou esta pasta. O git não guarda cópia dela e o Faxina não sabe como refazer.",
+                "One of your rules found this folder. Git keeps no copy of it and Faxina does not know how to rebuild it.",
+            ),
+        );
+        let mut e = e.idle(found, limit * DAY).by_hand().meter(Meter::Links);
+        e.item.idle_days = Some(idle);
+        e.item.idle_limit = Some(limit).filter(|l| *l != limits.general);
+        out.push(e);
+    }
+    out
+}
+
+fn days(last: SystemTime) -> u32 {
+    (age(last).as_secs() / DAY.as_secs()) as u32
+}
+
+/// Uma linha de um projeto, ainda sem o que ela apaga.
+fn entry(
+    env: &Env,
+    root: &Path,
+    family: &str,
+    pt: &str,
+    en: &str,
+    risk: Risk,
+    consequence: Text,
+) -> Entry {
+    let name = root
+        .file_name()
+        .unwrap_or(root.as_os_str())
+        .to_string_lossy();
+    let title = Text {
+        pt: format!("{name} · {pt}").into(),
+        en: format!("{name} · {en}").into(),
+    };
+    let id = format!("{family}:{}", root.display());
+    let mut e = Entry::new(id, title, Group::Projects, risk, consequence);
+    e.project = Some(root.into());
+    // Um servidor do projeto no ar usa as dependências dele. Com o perfil inteiro em git, tudo estaria em uso.
+    e.workplace = Some(root.to_path_buf()).filter(|r| !env.home.starts_with(r));
+    e
+}
+
+/// O que o Faxina conhece sozinho.
+fn usual(env: &Env, limits: &Limits, mut unit: Unit, cancel: &AtomicBool) -> Vec<Entry> {
     let Some(limit) = limits.days(&unit.root) else {
         return vec![];
     };
     let Some(last) = last_touched(env, &mut unit, limit * DAY, cancel) else {
         return vec![];
     };
-    let idle = (age(last).as_secs() / DAY.as_secs()) as u32;
+    let idle = days(last);
     if idle < limit {
         return vec![];
     }
     unit.modules.retain(|m| !holds_clone(m));
     unit.venvs.retain(|v| !holds_repository(v, cancel));
-    let name = unit
-        .root
-        .file_name()
-        .unwrap_or(unit.root.as_os_str())
-        .to_string_lossy();
     let make = |family: &str, pt: &str, en: &str, risk, consequence, paths: Vec<PathBuf>| {
-        let title = Text {
-            pt: format!("{name} · {pt}").into(),
-            en: format!("{name} · {en}").into(),
-        };
-        let id = format!("{family}:{}", unit.root.display());
-        let mut e = Entry::new(id, title, Group::Projects, risk, consequence);
+        let mut e = entry(env, &unit.root, family, pt, en, risk, consequence);
         e.what = paths;
         e.sync();
-        e.project = Some(unit.root.clone());
-        // Um servidor do projeto no ar usa as dependências dele. Com o perfil inteiro em git, tudo estaria em uso.
-        e.workplace = Some(unit.root.clone()).filter(|r| !env.home.starts_with(r));
         e.item.idle_days = Some(idle);
         e.item.idle_limit = Some(limit).filter(|l| *l != limits.general);
         e
@@ -501,8 +618,9 @@ pub(crate) fn lookup(env: &Env, cfg: &Config, id: &str, cancel: &AtomicBool) -> 
         .iter()
         .filter_map(|r| r.canonicalize().ok());
     let top = roots.find(|r| real.starts_with(r))?;
+    let limits = Limits::new(cfg);
     let mut unit = None;
-    scan(wanted, cancel, &mut |u| {
+    scan(wanted, &limits, cancel, &mut |u| {
         if u.root == wanted {
             unit = Some(u);
         }
@@ -513,7 +631,7 @@ pub(crate) fn lookup(env: &Env, cfg: &Config, id: &str, cancel: &AtomicBool) -> 
     if unit.kind == Kind::Plain && above.any(|a| MARKS.iter().any(|m| exists(&a.join(m)))) {
         return None;
     }
-    entries(env, &Limits::new(cfg), unit, cancel)
+    entries(env, &limits, unit, cancel)
         .into_iter()
         .find(|e| e.item.id == id)
 }
@@ -551,7 +669,10 @@ fn last_touched(
             &mut unit.caches,
             &mut unit.venvs,
             &mut unit.signs,
-        ] {
+        ]
+        .into_iter()
+        .chain(&mut unit.ruled)
+        {
             list.retain(|p| {
                 let inside = p.ancestors().skip(1).take_while(|a| *a != root);
                 let mut hidden = inside.filter(|a| {
@@ -827,13 +948,17 @@ fn visible(
         &mut unit.targets,
         &mut unit.caches,
         &mut unit.venvs,
-    ] {
+    ]
+    .into_iter()
+    .chain(&mut unit.ruled)
+    {
         list.retain(ignored);
     }
     // O `-x` acima escondeu os `node_modules` que ninguém mandou ignorar: pergunta por eles, sem entrar. Vale a pasta
     // inteira: com `node_modules/*`, uma exceção pode guardar trabalho ali dentro.
     let inside = |p: &Path| Some(p.strip_prefix(&root).ok()?.to_str()?.replace('\\', "/"));
-    let asked: Vec<String> = unit.modules.iter().filter_map(|p| inside(p)).collect();
+    let asked = unit.modules.iter().chain(unit.ruled.iter().flatten());
+    let asked: Vec<String> = asked.filter_map(|p| inside(p)).collect();
     let mut told = String::new();
     // Cem por vez: a linha de comando do Windows tem limite.
     for some in asked.chunks(100) {
@@ -842,10 +967,9 @@ fn visible(
         // Nenhuma ignorada sai como erro.
         told += &String::from_utf8(run(&ask).unwrap_or_default()).ok()?;
     }
-    unit.modules.retain(|p| {
-        let name = p.file_name().and_then(OsStr::to_str);
-        name.is_some_and(is_leftover) || inside(p).is_some_and(|rel| told.lines().any(|t| t == rel))
-    });
+    for list in [&mut unit.modules].into_iter().chain(&mut unit.ruled) {
+        list.retain(|p| leftover(p) || inside(p).is_some_and(|rel| told.lines().any(|t| t == rel)));
+    }
     for name in real {
         let mut parts = name.split('/').rev();
         if parts.next().is_none_or(noisy_file) || parts.any(|d| noisy_dir(d) || d == "node_modules")

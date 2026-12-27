@@ -112,6 +112,7 @@ fn recycle_bin() {
         stale_days: 30,
         limits: vec![],
         protected: vec![],
+        rules: vec![],
     };
     let bins = || -> Vec<Item> {
         let mut all = analyzed(&cfg);
@@ -163,6 +164,22 @@ fn cleanup() {
     put(idle.join(r".venv\Lib\site-packages\x\a.py"), 12 << 20);
     age(&idle);
     age(&guarded);
+    // Uma pasta que só uma regra da pessoa conhece. Sem o arquivo ao lado, ou protegida, ela fica.
+    let ruled = root.join("com-regra");
+    put(ruled.join("app/a.csproj"), 100);
+    put(ruled.join("app/gerado/a.bin"), 12 << 20);
+    put(ruled.join("docs/gerado/a.bin"), 12 << 20);
+    fs::write(ruled.join(".gitignore"), "gerado\n").unwrap();
+    let kept = guarded.join("com-regra");
+    put(kept.join("a.csproj"), 100);
+    put(kept.join("gerado/a.bin"), 12 << 20);
+    fs::write(kept.join(".gitignore"), "gerado\n").unwrap();
+    for (dir, name) in [(&ruled, r"com-regra"), (&kept, r"protegido\com-regra")] {
+        cmd(&format!(
+            "cd /d %USERPROFILE%\\faxina-teste\\{name}&& git init -q&& git add .&& set GIT_COMMITTER_DATE=2020-01-02T03:04:05Z&& git -c user.name=t -c user.email=t@t commit -qm a"
+        ));
+        age(dir);
+    }
     // A máquina do GitHub muda a pasta do npm num arquivo de configuração; aqui vale a de costume.
     cmd(r"set NPM_CONFIG_CACHE=%LOCALAPPDATA%\npm-cache&& npm cache add typescript@5.9.2");
     cmd("pip download --no-deps -d %RUNNER_TEMP%\\pip numpy");
@@ -205,6 +222,11 @@ fn cleanup() {
         stale_days: 30,
         limits: vec![],
         protected: vec![guarded.clone()],
+        rules: vec![Rule {
+            folder: "gerado".into(),
+            beside: "*.csproj".into(),
+            days: 30,
+        }],
     };
     let cancel = Cancel::default();
     let items = analyzed(&cfg);
@@ -219,7 +241,7 @@ fn cleanup() {
         .into_iter()
         .filter(|i| {
             i.preselect
-                || ["node_modules:", "venv:"]
+                || ["node_modules:", "venv:", "rule/"]
                     .iter()
                     .any(|k| i.id.starts_with(k))
         })
@@ -256,6 +278,8 @@ fn cleanup() {
     assert!(guarded.join("node_modules/x/index.js").exists());
     assert!(idle.join("src/index.js").exists());
     assert!(busy.join("node_modules/x/index.js").exists());
+    assert!(!ruled.join("app/gerado").exists() && ruled.join("app/a.csproj").exists());
+    assert!(ruled.join("docs/gerado/a.bin").exists() && kept.join("gerado/a.bin").exists());
     assert!(report.steps.iter().any(|s| s.id.starts_with("app-cache:")));
     assert!(mine.iter().all(|f| app.join(f).exists()));
     assert!(!caches.iter().any(|f| app.join(f).exists()));
