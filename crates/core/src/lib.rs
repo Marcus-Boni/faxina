@@ -1,5 +1,6 @@
 //! Motor do Faxina: o que pode ser limpo, simulação, limpeza e relatório. Sem interface.
 #![cfg(windows)]
+mod account;
 mod ai;
 mod apps;
 mod catalog;
@@ -18,6 +19,7 @@ mod roots;
 #[cfg(test)]
 mod tests;
 mod tools;
+pub use account::sid;
 pub use engine::{analyze, analyze_projects, clean, simulate, volumes};
 pub use faxina_disk as disk;
 pub use model::*;

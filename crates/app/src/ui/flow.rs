@@ -210,6 +210,8 @@ fn confirm(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) {
     ))
     .width(440.0)
     .fit()
+    // Muita coisa a perder não cabe na janela, e tudo precisa poder ser lido antes do sim.
+    .body_scrollable(true)
     .open(s.confirm)
     .focus_return("delete")
     .close_button(false)
@@ -223,9 +225,17 @@ fn confirm(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) {
                 .pb(16.0)
                 .gap(8.0)
                 .child(
-                    text(l.t("Isto não volta:", "This will not come back:"))
-                        .font(theme::strong())
-                        .color(k.c.text_base),
+                    text(match lost.len() {
+                        1 => l
+                            .t("Isto não volta:", "This will not come back:")
+                            .to_owned(),
+                        n => format!(
+                            "{} ({n}):",
+                            l.t("Isto não volta", "This will not come back")
+                        ),
+                    })
+                    .font(theme::strong())
+                    .color(k.c.text_base),
                 )
                 .children(lost.into_iter().enumerate().map(|(i, p)| {
                     col()

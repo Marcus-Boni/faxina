@@ -104,6 +104,15 @@ pub const ALL: &[Scene] = &[
     ("simulacao", review),
     ("simulacao-longa", long_review),
     ("confirmar", confirm),
+    ("confirmar-muitos", |s| {
+        confirm(s);
+        let Flow::Review(plan) = &mut s.flow else {
+            return;
+        };
+        let lost = plan.steps.iter().find(|p| p.item.risk == Risk::Loss);
+        let lost = lost.unwrap().clone();
+        plan.steps.extend(vec![lost; 12]);
+    }),
     ("limpando", cleaning),
     ("relatorio", done),
     ("simulacao-dois-discos", |s| {
@@ -608,7 +617,13 @@ fn moving(s: &mut State, id: &str) {
     pip.name = Text::new("Cache do pip", "pip cache");
     s.items.push(pip);
     let all = crate::ui::movable(s).into_iter();
-    s.moving = all.zip(["npm", "pip"]).find(|m| m.1 == id).map(|m| m.0);
+    let of = all.zip(["npm", "pip"]).find(|m| m.1 == id);
+    s.moving = of.map(|(of, id)| crate::ui::Guide {
+        of,
+        folder: format!(r"D:\{id}-cache"),
+        account: "S-1-5-21-1004336348-1177238915-682003330-1001".into(),
+        copied: None,
+    });
 }
 fn rules(s: &mut State) {
     settings(s);

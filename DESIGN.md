@@ -52,7 +52,7 @@ Na lista compacta, o nome e a consequência ficam na mesma linha: o que se perde
 Com "reduzir movimento" do Windows ligado, ficam só as mudanças de cor e opacidade.
 
 ## Texto
-Português direto. O botão diz o que faz ("Simular limpeza", "Apagar 12,4 GB"). Erro diz o que houve e o que fazer.
+Português direto. O botão diz o que faz ("Simular limpeza", "Apagar 12,4 GB"). Atalho de teclado aparece ao lado da ação que ele faz. Erro diz o que houve e o que fazer.
 
 ## Não fazer
 Gradiente em texto, vidro decorativo, brilho colorido, faixa lateral em cartão, número gigante de vitrine, emoji como ícone, alarme vermelho para assustar.

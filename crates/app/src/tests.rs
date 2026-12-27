@@ -1130,6 +1130,28 @@ fn limits_do_not_change_during_a_cleanup() {
     assert_eq!(rt.state.rules.len(), 1);
 }
 
+/// Tudo o que não volta pode ser lido antes do sim, mesmo quando não cabe na janela.
+#[test]
+fn the_confirmation_shows_everything_that_will_be_lost() {
+    let many = scenes::ALL
+        .iter()
+        .find(|s| s.0 == "confirmar-muitos")
+        .unwrap()
+        .1;
+    let mut rt = show(many, (860.0, 480.0), true);
+    rt.update(|_, tx| tx.scroll_to_instant("lost-0", 0.0, 60_000.0));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    let at = |end: &str| {
+        let mut all = rt.elements().into_iter();
+        all.find(|e| e.key.as_deref().is_some_and(|k| k.ends_with(end)))
+            .unwrap_or_else(|| panic!("{end}"))
+            .rect
+    };
+    let (last, foot) = (at("lost-12"), at("cancel"));
+    assert!(last[1] + last[3] <= foot[1], "{last:?} {foot:?}");
+}
+
 /// O guia só existe quando mudar ajuda, e ensina o comando com a pasta do disco que ele diz.
 #[test]
 fn moving_a_cache_is_offered_only_when_it_helps() {
@@ -1137,13 +1159,27 @@ fn moving_a_cache_is_offered_only_when_it_helps() {
     scenes::results(&mut s);
     let found = |s: &State| crate::ui::movable(s);
     assert_eq!(found(&s).len(), 1);
+    let guide = crate::ui::Guide {
+        of: found(&s)[0],
+        folder: r"D:\npm-cache".into(),
+        account: "S-1-5-21-1".into(),
+        copied: None,
+    };
+    let [go, back] = guide.commands();
+    // A pasta nasce fechada antes de o npm passar a usá-la.
     assert_eq!(
-        found(&s)[0].commands(),
+        go.lines().collect::<Vec<_>>(),
         [
+            r#"md "D:\npm-cache""#,
+            r#"icacls "D:\npm-cache" /inheritance:r /grant:r "*S-1-5-21-1:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F""#,
             r#"setx NPM_CONFIG_CACHE "D:\npm-cache""#,
-            r"reg delete HKCU\Environment /v NPM_CONFIG_CACHE /f",
         ]
     );
+    assert_eq!(back, r"reg delete HKCU\Environment /v NPM_CONFIG_CACHE /f");
+    // Sem permissão por pasta não dá para fechá-la.
+    s.volumes[1].ntfs = false;
+    assert!(found(&s).is_empty());
+    s.volumes[1].ntfs = true;
     let named = |s: &State| crate::ui::matching(s, "levar cache npm").len();
     assert_eq!(named(&s), 1);
     // Já está no outro disco.

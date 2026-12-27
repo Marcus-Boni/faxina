@@ -28,8 +28,23 @@ To remove it, delete the extracted folder and `%APPDATA%\dev.faxina.app`, where 
 - **Explore:** shows the largest folders, as a list or as a map with what can be cleaned in blue, and the largest files. A file that appears in several folders counts once, so the number can be lower than in File Explorer.
 - **History:** how much each month gave back, what fills up again and what grew the most. It stays on this computer.
 - **Limit per folder:** you say after how many days without changes a project counts as idle, with a different number for each folder.
+- **Your own rules:** name a generated folder only you know about, such as `obj` next to `*.csproj`. Faxina offers it only in idle projects, only if git ignores it, and never selected.
+- **Move a cache:** if another drive has more free space, shows the commands that send the npm or pip cache there, then finds what stayed behind.
+- **Keyboard:** Ctrl+K finds any action, except deleting.
 
 Faxina runs only while it is open. It does not stay in the tray or send data anywhere.
+
+## Command line
+
+It lists and previews, and never deletes. Cleaning always goes through the window.
+
+```powershell
+.\faxina.exe list | Out-Host
+.\faxina.exe simulate npm pip | Out-Host
+.\faxina.exe list --json | ConvertFrom-Json
+```
+
+`simulate` without names previews what would come selected. Keep the pipe: without it, the terminal does not wait for the answer. It uses the same settings as the window, including protected folders. Exit codes: 0 worked, 1 failed, 2 unknown command. The full list is in `faxina help`.
 
 ## Safety
 

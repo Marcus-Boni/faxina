@@ -439,7 +439,7 @@ fn rules(s: &State, k: &Kit) -> El {
             .center_y()
             .child(
                 text(name.clone())
-                    .font(theme::mono())
+                    .font(theme::body())
                     .color(k.c.text_muted)
                     .truncate_middle()
                     .grow(1.0)

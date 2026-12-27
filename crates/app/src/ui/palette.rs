@@ -168,7 +168,7 @@ pub fn actions(s: &State) -> Vec<Action> {
         for m in super::movable(s) {
             let run = move |s: &mut State, _: &mut Tx| {
                 s.enter(Screen::Clean);
-                s.moving = Some(m);
+                s.moving = super::Guide::open(m);
             };
             add(m.name(l), "", Box::new(run));
         }

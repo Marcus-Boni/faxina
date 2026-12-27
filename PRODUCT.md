@@ -12,6 +12,7 @@ Mostrar em segundos o que ocupa o disco e devolver espaço sem quebrar nada. Suc
 - **Cada item diz o que você perde.** "Será baixado de novo" é diferente de "o histórico de conversas some".
 - **Na dúvida, não apaga.** A lista do que nunca pode ser apagado vale no momento da exclusão, não só na tela.
 - **Lembra só aqui.** O histórico fica neste computador e nunca marca sozinho o que perde dados.
+- **Apagar é sempre na janela.** A linha de comando e o Ctrl+K fazem todo o resto: apagar exige ver a simulação e confirmar.
 - **Nada em segundo plano.** Sem serviço, sem telemetria, sem rede.
 
 ## Constraints

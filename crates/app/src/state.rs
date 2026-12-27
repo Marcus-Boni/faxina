@@ -155,7 +155,7 @@ pub struct State {
     /// A busca de ações (Ctrl+K), quando aberta.
     pub palette: Option<crate::ui::Palette>,
     /// O guia para mudar um cache de disco, quando aberto.
-    pub moving: Option<crate::ui::Move>,
+    pub moving: Option<crate::ui::Guide>,
     working: Cancel,
     pub close_when_done: bool,
     /// O que a última limpeza ia fazer, para saber o que faltou.
