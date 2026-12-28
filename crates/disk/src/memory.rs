@@ -180,30 +180,40 @@ fn path(pid: u32) -> Option<String> {
 
 /// O nome que o programa dá a si mesmo, o mesmo que o Gerenciador de Tarefas mostra.
 pub(crate) fn description(path: &str) -> Option<String> {
-    let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let file = w(path);
-    // SAFETY: os textos terminam em zero, `b` tem o tamanho pedido e o que volta aponta para dentro dele.
-    unsafe {
+    // SAFETY: o caminho termina em zero e `b` tem o tamanho pedido.
+    let b = unsafe {
         let size = GetFileVersionInfoSizeW(file.as_ptr(), null_mut());
-        let mut b = vec![0u32; (size as usize).div_ceil(4)];
-        if size == 0 || GetFileVersionInfoW(file.as_ptr(), 0, size, b.as_mut_ptr().cast()) == 0 {
-            return None;
-        }
-        let find = |what: &str| {
-            let (mut p, mut n) = (null_mut(), 0);
-            let ok = VerQueryValueW(b.as_ptr().cast(), w(what).as_ptr(), &mut p, &mut n) != 0;
-            (ok && !p.is_null() && n > 0).then_some((p.cast_const(), n as usize))
-        };
-        let (p, n) = find(r"\VarFileInfo\Translation").filter(|(_, n)| *n >= 4)?;
-        let pairs = std::slice::from_raw_parts(p.cast::<[u16; 2]>(), n / 4);
-        pairs.iter().find_map(|[lang, page]| {
-            let (p, n) = find(&format!(
-                r"\StringFileInfo\{lang:04x}{page:04x}\FileDescription"
-            ))?;
-            let text = wide(std::slice::from_raw_parts(p.cast::<u16>(), n));
-            Some(text.trim().to_owned()).filter(|t| !t.is_empty())
-        })
-    }
+        let mut b = vec![0u16; (size as usize).div_ceil(2)];
+        let ok =
+            size > 0 && GetFileVersionInfoW(file.as_ptr(), 0, size, b.as_mut_ptr().cast()) != 0;
+        ok.then_some(b)?
+    };
+    let pairs = version_value(&b, r"\VarFileInfo\Translation", 2)?;
+    pairs.as_chunks::<2>().0.iter().find_map(|[lang, page]| {
+        let what = format!(r"\StringFileInfo\{lang:04x}{page:04x}\FileDescription");
+        let text = wide(version_value(&b, &what, 1)?);
+        Some(text.trim().to_owned()).filter(|t| !t.is_empty())
+    })
+}
+
+/// Um valor da ficha de versão. O Windows conta uns em bytes e outros em letras: `unit` diz quantos cabem em cada u16.
+/// O arquivo é de outra pessoa e pode mentir o tamanho: nada além do fim de `b` é lido.
+fn version_value<'a>(b: &'a [u16], what: &str, unit: usize) -> Option<&'a [u16]> {
+    let (mut p, mut n) = (null_mut(), 0);
+    // SAFETY: `b` veio de `GetFileVersionInfoW` e `what` termina em zero.
+    let ok = unsafe { VerQueryValueW(b.as_ptr().cast(), w(what).as_ptr(), &mut p, &mut n) } != 0;
+    within(b, p as usize, n as usize / unit).filter(|_| ok)
+}
+
+/// Até `n` letras a partir do endereço `at`, sem sair de `b`.
+fn within(b: &[u16], at: usize, n: usize) -> Option<&[u16]> {
+    let rest = b.get(at.checked_sub(b.as_ptr() as usize)? / 2..)?;
+    Some(&rest[..n.min(rest.len())])
+}
+
+fn w(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
 }
 
 #[cfg(test)]
@@ -258,6 +268,17 @@ mod tests {
         drop(big);
         let (total, free) = ram().unwrap();
         assert!(free > 0 && free < total && mine.bytes < total);
+    }
+
+    /// Um executável qualquer pode dizer que o nome dele é maior do que é.
+    #[test]
+    fn a_lying_size_never_reads_past_the_end() {
+        let b = [1u16, 2, 3, 4];
+        let at = |i: usize| b.as_ptr() as usize + i * 2;
+        assert_eq!(within(&b, at(1), 2), Some(&b[1..3]));
+        assert_eq!(within(&b, at(1), 60_000), Some(&b[1..]));
+        assert_eq!(within(&b, at(4), 9), Some(&b[4..]));
+        assert_eq!((within(&b, at(5), 1), within(&b, 0, 1)), (None, None));
     }
 
     #[test]
