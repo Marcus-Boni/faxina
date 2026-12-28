@@ -4,6 +4,22 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+### Added
+
+- An empty Clean up list has a button that opens Explore.
+
+### Changed
+
+- New icon: the same broom, now solid, with its own drawing for small sizes, so it stays readable in the taskbar and in the Start menu. In the sidebar, Clean up has an icon of its own instead of repeating the broom.
+- After a cleanup, the space you got back stays blue on the drive bar, apart from what was already free.
+- The delete button and its confirmation say "up to", since the size is an estimate.
+- When something is left over, Retry what is left is the main button of the report.
+- Quick, Same as last and the space goal share one line in Clean up, and stay in sight while you scroll.
+
+### Fixed
+
+- With nothing to clean, the footer no longer asks you to select items.
+
 ## [0.9.0] - 2026-12-28
 
 To update, close Faxina and extract the new ZIP. Your settings and cleanup history stay in your Windows profile.
