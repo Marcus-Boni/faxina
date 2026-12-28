@@ -2361,7 +2361,21 @@ fn listed(s: &State) -> Vec<&str> {
 
 #[test]
 fn the_list_comes_back_after_a_cleanup_without_what_left() {
-    let mut rt = cleaned(|_| {});
+    // O npm saiu inteiro e levou o que estava dentro dele; do temp saiu só uma parte.
+    let mut rt = cleaned(|s| {
+        let at = |path: &str, whole| faxina_core::Place {
+            path: path.into(),
+            bytes: 1 << 30,
+            whole,
+        };
+        let mut put = |id: &str, places| {
+            s.items.iter_mut().find(|i| i.id == id).unwrap().places = places;
+        };
+        put("npm", vec![at(r"C:\npm", true)]);
+        put("lixeira", vec![at(r"c:\NPM\sub", true)]);
+        put("edge", vec![at(r"C:\npm\a", true), at(r"C:\npm2", true)]);
+        put("temp", vec![at(r"C:\temp", true)]);
+    });
     assert!(rt.state.items.is_empty() && rt.state.can_return());
     rt.click("return");
     rt.frame(1.0);
@@ -2372,13 +2386,15 @@ fn the_list_comes_back_after_a_cleanup_without_what_left() {
         "avd",
         "docker",
         "edge",
-        "lixeira",
         "p2",
         "temp",
         "unused:roaming:editor-antigo",
         "uv",
     ];
     assert_eq!(listed(s), left);
+    let one = |id: &str| s.items.iter().find(|i| i.id == id).unwrap();
+    assert_eq!(one("edge").size, Size::UpTo(1 << 30));
+    assert!(one("edge").places.len() == 1 && one("temp").places.is_empty());
     // O que ficou pela metade só tem um teto, até a simulação medir de novo.
     let size = |id: &str| s.items.iter().find(|i| i.id == id).unwrap().size;
     assert!(!matches!(size("temp"), Size::Exact(_)) && matches!(size("p2"), Size::Exact(_)));

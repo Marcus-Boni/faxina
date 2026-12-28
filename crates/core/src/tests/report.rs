@@ -218,7 +218,14 @@ fn open_program_is_not_in_the_estimate() {
     assert!(said.contains("Feche antes: Google Chrome.") && plan.steps[0].waits);
     assert_eq!(plan.estimate, 0);
     lab.env.running = Vec::new;
-    assert!(!lab.plan("browser-cache:chrome", Group::Browsers).steps[0].waits);
+    // Fechar o programa depois não muda o que foi confirmado: "este passo não será feito".
+    let cache = lab.at("local/Google/Chrome/User Data/Default/Cache/a.bin");
+    let r = lab.clean(plan);
+    let said = r.steps[0].error.as_ref().unwrap();
+    assert!(said.pt.contains("Google Chrome estava aberto") && cache.exists());
+    let plan = lab.plan("browser-cache:chrome", Group::Browsers);
+    assert!(!plan.steps[0].waits);
+    assert!(lab.clean(plan).steps[0].error.is_none() && !cache.exists());
 }
 
 /// Medir de novo o que a análise acabou de medir dobraria a espera.

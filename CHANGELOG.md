@@ -36,6 +36,7 @@ To update, close Faxina and extract the new ZIP. Your settings and cleanup histo
 
 ### Fixed
 
+- Closing a program after the preview no longer lets its step run in that cleanup. The preview had said it would be left out and the confirmation did not count it; now you check again or try again first.
 - After a scan with permission, Explore no longer blames missing permission for damaged disk records.
 - Stopping a scan in Explore, refusing the permission or hitting an error no longer throws away the scan that was on screen.
 - Cleaning only Docker no longer offers to "Delete 0 B" or reports 0 B without a word. The preview, the report and the record say that the space stays in Docker's virtual disk, and how much Docker released.

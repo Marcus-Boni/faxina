@@ -913,14 +913,33 @@ impl State {
     }
     /// A lista sem o que saiu por inteiro. O que ficou pela metade tem só um teto: a simulação mede de novo.
     pub fn left(&self, r: &Report) -> Vec<Item> {
-        let mut left = self.items.clone();
-        left.retain(|i| !complete(r, &i.id));
+        let lower = |p: &std::path::Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        let (gone, mut left): (Vec<_>, Vec<_>) = {
+            let all = self.items.iter().cloned();
+            all.partition(|i| complete(r, &i.id))
+        };
+        let gone = gone.iter().flat_map(|i| &i.places).filter(|p| p.whole);
+        let gone: Vec<_> = gone.map(|p| lower(&p.path)).collect();
+        // Uma pasta dentro de outra que saiu foi com ela, sem passo próprio no relatório.
+        left.retain_mut(|i| {
+            let had = i.places.len();
+            i.places
+                .retain(|p| !gone.iter().any(|up| lower(&p.path).starts_with(up)));
+            if i.places.len() < had {
+                i.size = Size::UpTo(i.places.iter().map(|p| p.bytes).sum());
+            }
+            had == 0 || !i.places.is_empty()
+        });
         for i in &mut left {
             if let Some(x) = r.steps.iter().find(|x| x.id == i.id) {
                 i.size = match i.size.bytes().saturating_sub(x.freed) {
                     0 => Size::Unknown,
                     b => Size::UpTo(b),
                 };
+                // Não se sabe de qual pasta saiu: Explorar não pode pintar de azul o que já foi.
+                if x.freed > 0 {
+                    i.places.clear();
+                }
             }
         }
         left
