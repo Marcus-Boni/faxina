@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
+To update, close Faxina and extract the new ZIP. Your settings and cleanup history stay in your Windows profile.
+
 ### Added
 
 - Checkup screen: tests whether programs that close are really leaving memory. A defect, often in a driver, can make Windows keep them until the computer gets slow, and Task Manager does not show it. Faxina opens 20 small processes of its own, checks whether Windows let them go and, if not, says what to do. It runs only when you ask, needs no administrator permission and closes none of your programs.
@@ -153,7 +157,8 @@ First release.
 - The program is not code-signed, so SmartScreen may warn on first run.
 - Compacting the Docker virtual disk is explained step by step, not automated.
 
-[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Marcus-Boni/faxina/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Marcus-Boni/faxina/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Marcus-Boni/faxina/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Marcus-Boni/faxina/compare/v0.4.0...v0.5.0
