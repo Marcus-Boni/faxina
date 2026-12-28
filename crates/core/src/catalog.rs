@@ -306,6 +306,15 @@ fn name_of(p: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
+/// Cada pacote do SDK do Android: a primeira pasta que tem arquivos. `system-images` guarda os dela três níveis abaixo.
+fn packages(dir: &Path) -> Vec<PathBuf> {
+    let (all, folders) = (measure::children(dir), subdirs(dir));
+    if all.is_empty() || all.len() > folders.len() {
+        return vec![dir.to_owned()];
+    }
+    folders.iter().flat_map(|d| packages(d)).collect()
+}
+
 fn mobile(env: &Env) -> Vec<Entry> {
     let avd = env
         .dir("ANDROID_USER_HOME", env.home.join(".android"))
@@ -323,7 +332,8 @@ fn mobile(env: &Env) -> Vec<Entry> {
             "No Android Studio, abra Device Manager e apague os emuladores que não usa.",
             "In Android Studio, open Device Manager and delete the emulators you don't use.",
         ),
-        &[env.dir("ANDROID_AVD_HOME", avd)],
+        // Um por emulador. Ficam de fora os .ini ao lado deles, que só dizem onde cada um está.
+        &subdirs(&env.dir("ANDROID_AVD_HOME", avd)),
     );
     let sdk = guide(
         "android-sdk",
@@ -340,7 +350,9 @@ fn mobile(env: &Env) -> Vec<Entry> {
             "No Android Studio, abra SDK Manager e desmarque as versões que não usa em SDK Platforms e SDK Tools (NDK).",
             "In Android Studio, open SDK Manager and uncheck the versions you don't use under SDK Platforms and SDK Tools (NDK).",
         ),
-        &["system-images", "ndk"].map(|d| sdk.join(d)),
+        &["system-images", "ndk"]
+            .map(|d| packages(&sdk.join(d)))
+            .concat(),
     );
     avd.into_iter().chain(sdk).collect()
 }
