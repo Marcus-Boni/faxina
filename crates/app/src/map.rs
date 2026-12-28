@@ -146,11 +146,39 @@ pub struct Mark {
 }
 pub type Marks = HashMap<u32, Mark>;
 
+/// De quem é o azul: o que liga uma pasta de Explorar à lista da Limpeza. Os itens vão pelo id, que não muda quando a
+/// lista é refeita.
+#[derive(Default)]
+pub struct Why {
+    /// O item que explica a pasta sozinho. Com dois ou mais, nenhum.
+    pub owners: HashMap<u32, String>,
+    /// Onde os alvos de cada item ficam de verdade, quando o caminho deles passa por um atalho.
+    pub seats: HashMap<String, Vec<String>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Who {
+    #[default]
+    Nobody,
+    One(usize),
+    Many,
+}
+impl Who {
+    fn and(self, other: Who) -> Who {
+        match (self, other) {
+            (Who::Nobody, x) | (x, Who::Nobody) => x,
+            (a, b) if a == b => a,
+            _ => Who::Many,
+        }
+    }
+}
+
 /// Os alvos da Limpeza, pelo nome de cada pasta do caminho.
 #[derive(Default)]
 struct Node {
     kids: HashMap<String, Node>,
     own: Option<Mark>,
+    who: Who,
 }
 impl Node {
     /// Um alvo dentro de outro sai com ele: vale o maior, nunca a soma.
@@ -158,21 +186,40 @@ impl Node {
         let inside = self.kids.values().map(Node::bytes).sum();
         self.own.map_or(0, |m| m.bytes).max(inside)
     }
+    fn who(&self) -> Who {
+        let inside = self.kids.values().map(Node::who);
+        inside.fold(self.who, Who::and)
+    }
 }
 
-/// Junta os lugares que os itens limpam às pastas da varredura. Lê o disco; rode fora da thread da tela.
-pub fn marks(t: &Tree, places: &[Place]) -> Marks {
-    let plain = |p: &Path| {
-        let p = p.to_string_lossy().to_lowercase();
-        p.trim_start_matches(r"\\?\")
-            .trim_end_matches('\\')
-            .to_owned()
-    };
+/// O caminho como o Windows o compara: sem maiúsculas, sem o prefixo de caminho longo e sem a barra do fim.
+fn plain(p: &str) -> impl Iterator<Item = char> {
+    let p = p.trim_start_matches(r"\\?\").trim_end_matches('\\');
+    p.chars().flat_map(char::to_lowercase)
+}
+/// Uma das pastas é a outra, ou está dentro dela.
+pub fn nested(a: &str, b: &str) -> bool {
+    let (mut a, mut b) = (plain(a), plain(b));
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return true,
+            (None, Some(c)) | (Some(c), None) => return c == '\\',
+            (Some(x), Some(y)) if x != y => return false,
+            _ => {}
+        }
+    }
+}
+
+/// Junta os lugares que cada item limpa às pastas da varredura. Lê o disco; rode fora da thread da tela.
+pub fn marks(t: &Tree, items: &[(String, Vec<Place>)]) -> (Marks, Why) {
+    let plain = |p: &Path| plain(&p.to_string_lossy()).collect::<String>();
     let root = plain(&t.root);
     let mut top = Node::default();
     // O caminho pode passar por um atalho. Vizinhos têm a mesma pasta em volta, e uma pasta temporária tem milhares.
     let mut last: Option<(&Path, PathBuf)> = None;
-    for p in places {
+    let mut why = Why::default();
+    let each = items.iter().enumerate();
+    for (i, p) in each.flat_map(|(i, x)| x.1.iter().map(move |p| (i, p))) {
         let (Some(dir), Some(name)) = (p.path.parent(), p.path.file_name()) else {
             continue;
         };
@@ -180,6 +227,10 @@ pub fn marks(t: &Tree, places: &[Place]) -> Marks {
             last = Some((dir, dir.canonicalize().unwrap_or_else(|_| dir.into())));
         }
         let real = plain(&last.as_ref().unwrap().1.join(name));
+        if real != plain(&p.path) {
+            let seats = why.seats.entry(items[i].0.clone()).or_default();
+            seats.push(real.clone());
+        }
         // De outro disco.
         let Some(rest) = real.strip_prefix(&root).and_then(|r| r.strip_prefix('\\')) else {
             continue;
@@ -192,46 +243,70 @@ pub fn marks(t: &Tree, places: &[Place]) -> Marks {
             bytes: p.bytes.max(was.0),
             whole: p.whole || was.1,
         });
+        if p.whole || p.bytes > 0 {
+            at.who = at.who.and(Who::One(i));
+        }
     }
     let mut out = Marks::new();
-    settle(t, 0, top, &mut out);
-    out
+    settle(t, 0, top, &mut out, &mut |id, i| {
+        why.owners.insert(id, items[i].0.clone());
+    });
+    (out, why)
 }
-fn settle(t: &Tree, id: u32, mut n: Node, out: &mut Marks) -> u64 {
+fn settle(
+    t: &Tree,
+    id: u32,
+    mut n: Node,
+    out: &mut Marks,
+    owned: &mut impl FnMut(u32, usize),
+) -> (u64, Who) {
     let f = &t.folders[id as usize];
-    let mut inside = 0;
+    let (mut inside, mut who) = (0, n.who);
     for &c in &f.children {
         if n.kids.is_empty() {
             break;
         }
         if let Some(kid) = n.kids.remove(&t.folders[c as usize].name.to_lowercase()) {
-            inside += settle(t, c, kid, out);
+            let (bytes, by) = settle(t, c, kid, out, owned);
+            inside += bytes;
+            who = who.and(by);
         }
     }
     // O que sobrou é arquivo, ou pasta que a varredura não viu: conta para esta.
     inside += n.kids.values().map(Node::bytes).sum::<u64>();
+    who = n.kids.values().map(Node::who).fold(who, Who::and);
     let whole = n.own.is_some_and(|m| m.whole);
     let bytes = match n.own {
         Some(m) if m.whole => f.physical,
         own => own.map_or(0, |m| m.bytes).max(inside).min(f.physical),
     };
-    if bytes > 0 {
-        out.insert(id, Mark { bytes, whole });
+    if bytes == 0 {
+        return (0, Who::Nobody);
     }
-    bytes
+    out.insert(id, Mark { bytes, whole });
+    if let Who::One(i) = who {
+        owned(id, i);
+    }
+    (bytes, who)
 }
 
 /// Dentro de uma pasta que sai inteira, tudo sai.
 pub fn mark(t: &Tree, m: &Marks, id: u32) -> Option<Mark> {
-    let mut up = Some(id);
-    while let Some(at) = up {
-        if m.get(&at).is_some_and(|m| m.whole) {
-            let bytes = t.folders[id as usize].physical;
-            return Some(Mark { bytes, whole: true });
-        }
-        up = t.folders[at as usize].parent;
+    if whole(t, m, id).is_some() {
+        let bytes = t.folders[id as usize].physical;
+        return Some(Mark { bytes, whole: true });
     }
     m.get(&id).copied()
+}
+/// A pasta que sai inteira e leva esta junto.
+fn whole(t: &Tree, m: &Marks, id: u32) -> Option<u32> {
+    let up = |at: &u32| t.folders[*at as usize].parent;
+    std::iter::successors(Some(id), up).find(|at| m.get(at).is_some_and(|m| m.whole))
+}
+/// O item da Limpeza que explica o azul desta pasta, quando é um só.
+pub fn owner<'a>(t: &Tree, m: &Marks, why: &'a Why, id: u32) -> Option<&'a str> {
+    let at = whole(t, m, id).unwrap_or(id);
+    why.owners.get(&at).map(String::as_str)
 }
 
 #[cfg(test)]
@@ -347,6 +422,55 @@ mod tests {
         Place { path, bytes, whole }
     }
 
+    fn marks(t: &Tree, places: &[Place]) -> Marks {
+        super::marks(t, &[("x".into(), places.to_vec())]).0
+    }
+
+    #[test]
+    fn a_folder_names_the_item_only_when_there_is_one() {
+        let t = tree(
+            r"Q:\",
+            &[
+                (0, "", 100),
+                (0, "a", 40),
+                (1, "b", 30),
+                (2, "c", 8),
+                (0, "d", 20),
+                (0, "e", 0),
+            ],
+        );
+        let items = [
+            ("um".to_owned(), vec![at(r"Q:\a\b", 30, true)]),
+            (
+                "dois".to_owned(),
+                vec![at(r"Q:\d", 5, false), at(r"Q:\d\x", 2, true)],
+            ),
+            // Nada para tirar: não explica azul nenhum.
+            (
+                "vazio".to_owned(),
+                vec![at(r"Q:\d\y", 0, false), at(r"Q:\e", 0, true)],
+            ),
+        ];
+        let (m, why) = super::marks(&t, &items);
+        let of = |id| owner(&t, &m, &why, id);
+        // "c" sai com "b".
+        assert_eq!([of(1), of(2), of(3)], [Some("um"); 3]);
+        assert_eq!((of(4), of(0), of(5)), (Some("dois"), None, None));
+    }
+
+    #[test]
+    fn a_path_is_compared_by_whole_folders() {
+        for (a, b) in [
+            (r"C:\Users\ana", r"c:\users\ANA\"),
+            (r"C:\", r"C:\Users"),
+            (r"\\?\C:\Users\ana\x", r"C:\Users"),
+            (r"C:\Ação", r"c:\AÇÃO\x"),
+        ] {
+            assert!(nested(a, b) && nested(b, a), "{a} {b}");
+        }
+        assert!(!nested(r"C:\Cache", r"C:\Cache2") && !nested(r"C:\a\b", r"C:\a\c"));
+    }
+
     #[test]
     fn a_folder_never_promises_more_than_it_holds() {
         let t = tree(
@@ -413,7 +537,11 @@ mod tests {
         assert!(ok.status.success());
         let root = dir.canonicalize().unwrap();
         let t = tree(root, &[(0, "", 50), (0, "real", 40), (1, "cache", 30)]);
-        let m = marks(&t, &[at(dir.join("atalho/cache"), 30, true)]);
+        let item = ("x".to_owned(), vec![at(dir.join("atalho/cache"), 30, true)]);
+        let (m, why) = super::marks(&t, &[item]);
+        // A Limpeza acha o item pelo caminho que Explorar mostra.
+        let real = t.path(1);
+        assert!(nested(&why.seats["x"][0], &real.to_string_lossy()));
         std::fs::remove_dir(dir.join("atalho")).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(

@@ -1,7 +1,7 @@
 use crate::lang::Lang;
 use crate::record::Record;
 use crate::scenes;
-use crate::state::{Flow, Show, State, loose, no_effect};
+use crate::state::{Flow, Screen, Show, State, loose, no_effect};
 use crate::ui::{actions, explore::matching, matching as acts, on_key, view};
 use faxina_core::{AnalyzeEvent, CleanEvent, Group, Plan, Risk, Size, StepResult, Text};
 use rune::prefs::Prefs;
@@ -2234,7 +2234,8 @@ fn missing_project_folders_are_told_and_lead_to_settings() {
     let mut rt = show(scenes::without_projects, (1080.0, 1700.0), true);
     assert!(row(&rt));
     // Só depois de procurar, e só para quem quer ver os projetos.
-    let hide: [(fn(&mut State), fn(&mut State)); 4] = [
+    type Change = fn(&mut State);
+    let hide: [(Change, Change); 4] = [
         (
             |s| s.analyzing = Some(Default::default()),
             |s| s.analyzing = None,
@@ -2412,6 +2413,72 @@ fn the_list_says_what_the_map_paints() {
     }
     // Sem nada para limpar, nada é prometido.
     assert_eq!(spoken(&map, "m-11"), "LocalLow, 1,2 GB");
+}
+
+#[test]
+fn the_blue_leads_to_its_items_in_the_list() {
+    let mut rt = show(scene("mapa"), (1080.0, 740.0), true);
+    let before = rt.state.checked.clone();
+    // A pasta aberta no Explorar e o que a Limpeza tem nela.
+    let blue = rt.state.explore.marks.as_ref().unwrap();
+    assert!(blue.contains_key(&rt.state.explore.at));
+    let named = format!("{:?}", rt.elements());
+    assert!(
+        named.contains("dá para limpar · Cópias repetidas do Biome"),
+        "{named}"
+    );
+    rt.click("to-clean");
+    rt.frame(1.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "input");
+    let s = &rt.state;
+    assert!(s.screen == Screen::Clean && s.checked == before);
+    let rows: Vec<&str> = s.rows().map(|i| i.id.as_str()).collect();
+    assert!(rows.contains(&"temp") && rows.contains(&"biome") && rows.len() < s.items.len());
+    // Vale o caminho inteiro de uma pasta, e não um pedaço do nome dela.
+    let found = |s: &mut State, path: &str| {
+        s.search = rune::TextEdit::new(path);
+        s.rows().any(|i| i.id == "temp")
+    };
+    let s = &mut rt.state;
+    assert!(found(s, r"c:\users\ANA\AppData\Local\Temp\bun-1234\"));
+    assert!(!found(s, r"C:\Users\ana\AppData\Local\Tem"));
+}
+
+#[test]
+fn only_a_folder_with_blue_and_an_open_list_lead_to_clean_up() {
+    let has = |change: fn(&mut State)| {
+        let mut rt = show(scene("mapa"), (1080.0, 740.0), true);
+        rt.update(move |s, _| change(s));
+        rt.frame(1.0);
+        let mut all = rt.elements().into_iter();
+        all.any(|e| e.key.as_deref() == Some("to-clean"))
+    };
+    assert!(has(|_| {}));
+    assert!(!has(|s| s.explore.marks = Some([].into())));
+    assert!(!has(|s| s.explore.marks = None));
+    assert!(!has(|s| s.flow = Flow::Done(Default::default(), vec![])));
+    assert!(!has(|s| s.show = Show::Files));
+}
+
+#[test]
+fn history_opens_the_item_in_the_list() {
+    let mut rt = show(scenes::history, (1080.0, 1600.0), true);
+    let before = rt.state.checked.clone();
+    rt.click("go");
+    rt.frame(1.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "more");
+    let s = &rt.state;
+    let open = s.open.clone().unwrap();
+    assert!(s.screen == Screen::Clean && s.checked == before);
+    assert!(s.rows().any(|i| i.id == open));
+    // O que não está na lista de agora não leva a lugar nenhum.
+    let mut rt = show(scenes::history, (1080.0, 1600.0), true);
+    rt.update(|s, _| s.items.clear());
+    rt.frame(1.0);
+    let mut all = rt.elements().into_iter();
+    assert!(!all.any(|e| e.key.as_deref() == Some("go")));
 }
 
 #[test]

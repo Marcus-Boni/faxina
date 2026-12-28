@@ -1,6 +1,6 @@
 //! Casca do app e as peças que mais de uma tela usa.
 pub mod checkup;
-mod clean;
+pub mod clean;
 pub use clean::shown;
 pub mod explore;
 mod flow;

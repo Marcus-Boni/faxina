@@ -4,7 +4,7 @@ use pick::Before;
 pub use pick::{GOALS, Goal, Order, Preset};
 
 use crate::lang::Lang;
-use crate::map::{self, Marks, Tile};
+use crate::map::{self, Marks, Tile, Why};
 use crate::memory::Memory;
 use crate::record::{self, Record};
 use crate::update::{self, Latest, Release};
@@ -104,6 +104,7 @@ pub struct Explore {
     pub at: u32,
     /// O que a Limpeza oferece em cada pasta. `None` = ainda não se sabe.
     pub marks: Option<Marks>,
+    pub why: Why,
     /// Varrido antes da última limpeza: os tamanhos já não são estes.
     pub old: bool,
     pub scanning: Option<Cancel>,
@@ -977,12 +978,14 @@ impl State {
                 self.whole = self.analyzing.is_none() && !self.outdated();
                 if !self.again {
                     let ids = plan.steps.iter().map(|p| p.item.id.clone());
-                    let mut ids: BTreeSet<String> = ids.collect();
+                    let mut ids: Vec<String> = ids.collect();
                     if let Some((_, before)) = self.memory.last().filter(|_| self.staged) {
-                        ids.extend(before.iter().cloned());
+                        let mut before = before.clone();
+                        before.retain(|id| !ids.contains(id));
+                        ids.extend(before);
                     }
                     self.memory.today = record::today();
-                    self.memory.confirmed(ids.into_iter().collect());
+                    self.memory.confirmed(ids);
                 }
                 Some(plan)
             }
@@ -1318,6 +1321,7 @@ impl State {
     pub fn paint(&mut self) {
         self.paints += 1;
         self.explore.marks = None;
+        self.explore.why = Why::default();
         let Some(t) = self.explore.tree.clone() else {
             return;
         };
@@ -1328,9 +1332,11 @@ impl State {
         // Azul não convida a perder dados.
         let shown = self.visible();
         let shown = shown.filter(|i| Self::selectable(i) && i.risk != Risk::Loss);
-        let places: Vec<Place> = shown.flat_map(|i| i.places.iter().cloned()).collect();
+        let places: Vec<(String, Vec<Place>)> =
+            shown.map(|i| (i.id.clone(), i.places.clone())).collect();
         let Some(h) = self.handle.clone() else {
-            self.explore.marks = Some(map::marks(&t, &places));
+            let (marks, why) = map::marks(&t, &places);
+            (self.explore.marks, self.explore.why) = (Some(marks), why);
             return;
         };
         let turn = self.paints;
@@ -1338,15 +1344,30 @@ impl State {
             "faxina-mapa",
             h.clone(),
             move || {
-                let marks = map::marks(&t, &places);
+                let (marks, why) = map::marks(&t, &places);
                 h.update(move |s, _| {
                     if s.paints == turn {
-                        s.explore.marks = Some(marks);
+                        (s.explore.marks, s.explore.why) = (Some(marks), why);
                     }
                 });
             },
             |_, _| {},
         );
+    }
+    /// A Limpeza só com o que está na pasta aberta em Explorar. Não marca nada.
+    pub fn list_folder(&mut self, tx: &mut Tx) {
+        let Some(t) = &self.explore.tree else { return };
+        let path = crate::ui::clean::shown(&t.path(self.explore.at));
+        self.search = TextEdit::new(&path);
+        self.enter(Screen::Clean);
+        tx.focus_when_shown("search", tx.focus_visible());
+    }
+    /// Os detalhes de um item na Limpeza. Não marca nada.
+    pub fn open_item(&mut self, id: &str, tx: &mut Tx) {
+        self.search = TextEdit::default();
+        self.open = Some(id.to_owned());
+        self.enter(Screen::Clean);
+        tx.focus_when_shown_in(format!("i-{id}"), "more", tx.focus_visible());
     }
     /// Abre uma pasta. O foco vai para o começo ou, na volta, para a pasta de onde se saiu.
     pub fn open_folder(&mut self, id: u32, tx: &mut Tx) {

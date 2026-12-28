@@ -1,5 +1,6 @@
 //! O que a lista mostra e como ela é escolhida: busca, grupos, ordem e meta de espaço.
 use super::{Flow, State};
+use crate::map;
 use faxina_core::{Group, Item, Risk, Size};
 use rune::TextEdit;
 use rune_kit::search::Fold;
@@ -93,6 +94,16 @@ impl State {
         has(self.lang.text(&i.name))
             || has(self.lang.group(i.group))
             || place.flatten().is_some_and(|(_, root)| has(root))
+            || self.placed(i, self.search.text.trim())
+    }
+    /// Com um caminho na busca, o que o item limpa está dentro dele, ou o contém.
+    fn placed(&self, i: &Item, path: &str) -> bool {
+        if !path.contains('\\') {
+            return false;
+        }
+        let mut real = self.explore.why.seats.get(&i.id).into_iter().flatten();
+        let mut said = i.places.iter().map(|p| p.path.to_string_lossy());
+        said.any(|p| map::nested(&p, path)) || real.any(|p| map::nested(p, path))
     }
     /// Marcados que a busca escondeu.
     pub fn out_of_search(&self) -> usize {

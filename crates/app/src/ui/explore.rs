@@ -3,7 +3,7 @@ use super::{heading, para};
 use crate::icons;
 use crate::lang::Lang;
 use crate::map::{self, Block, Map, Mark, Tile};
-use crate::state::{ROW, Show, State, loose};
+use crate::state::{Flow, ROW, Show, State, loose};
 use crate::theme;
 use faxina_core::disk::tree::{Mode, Tree};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, spacer, text};
@@ -281,6 +281,7 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                                 name: f.name.to_string(),
                                 under: None,
                                 mark: mark_of(s, t, Tile::Folder(id), 0),
+                                who: owner(s, t, Tile::Folder(id)),
                                 physical: f.physical,
                                 logical: f.logical,
                                 of: here.physical,
@@ -302,6 +303,7 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                                 .into(),
                             under: None,
                             mark: mark_of(s, t, Tile::Loose, loose),
+                            who: owner(s, t, Tile::Loose),
                             physical: loose,
                             logical: loose,
                             of: here.physical,
@@ -376,14 +378,33 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
             Show::Map => blocks(s, k, t),
             _ => k.scroll_bar(list),
         })
-        .children(legend(s, k, t).map(|t| {
-            text(t)
-                .key("legend")
-                .role("status")
-                .min_h(16.0)
-                .font(theme::small())
-                .color(k.c.text_muted)
-                .wrap()
+        .children(legend(s, k, t).map(|said| {
+            let blue = e.marks.as_ref().and_then(|m| map::mark(t, m, e.at));
+            let go = blue.is_some() && matches!(s.flow, Flow::Pick);
+            row()
+                .w_full()
+                // A altura do botão, com ou sem ele: a lista e o mapa não mudam de tamanho de uma pasta para outra.
+                .min_h(28.0)
+                .gap(16.0)
+                .center_y()
+                .child(
+                    text(said)
+                        .key("legend")
+                        .role("status")
+                        .font(theme::small())
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .children(go.then(|| {
+                    Button::new(l.t("Ver na Limpeza", "See in Clean up"))
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Large)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.list_folder(tx))
+                        .build(k)
+                        .key("to-clean")
+                }))
         }))
         .children((t.unread > 0).then(|| unread(s, k, t)))
         .pb(12.0)
@@ -518,11 +539,24 @@ fn legend(s: &State, k: &Kit, t: &Tree) -> Option<String> {
     })
 }
 
-/// "até 32,4 GB dá para limpar"
-fn offer(s: &State, m: Mark) -> String {
+/// "até 32,4 GB dá para limpar · Cache do Edge"
+fn offer(s: &State, m: Mark, who: Option<String>) -> String {
     let l = s.lang;
     let (a, b) = (l.t("até", "up to"), l.t("dá para limpar", "can be cleaned"));
-    format!("{a} {} {b}", l.size(m.bytes))
+    let who = who.map(|w| format!(" · {w}")).unwrap_or_default();
+    format!("{a} {} {b}{who}", l.size(m.bytes))
+}
+
+/// O nome do item da Limpeza que explica o azul de uma linha ou de um bloco, quando é um só.
+fn owner(s: &State, t: &Tree, tile: Tile) -> Option<String> {
+    let at = match tile {
+        Tile::Folder(id) => id,
+        Tile::Loose => s.explore.at,
+        Tile::Rest => return None,
+    };
+    let id = map::owner(t, s.explore.marks.as_ref()?, &s.explore.why, at)?;
+    let it = s.items.iter().find(|i| i.id == id)?;
+    Some(s.lang.text(&it.name).to_owned())
 }
 
 /// O que a Limpeza oferece em uma linha ou em um bloco com `bytes` bytes.
@@ -651,7 +685,7 @@ fn block(s: &State, k: &Kit, t: &Tree, b: &Block, m: &Map) -> El {
             n => format!("{} more folders", l.count(n as u64)),
         },
     };
-    let offer = mark.map(|m| offer(s, m));
+    let offer = mark.map(|m| offer(s, m, owner(s, t, b.tile)));
     let full = [Some(name.clone()), Some(l.size(b.bytes)), offer.clone()];
     let full = full.into_iter().flatten().collect::<Vec<_>>().join(", ");
     let line = |t: String, font, ink| text(t).font(font).color(ink).truncate().w_full();
@@ -730,6 +764,8 @@ struct Line {
     name: String,
     under: Option<String>,
     mark: Option<Mark>,
+    /// O item da Limpeza por trás da marca.
+    who: Option<String>,
     physical: u64,
     logical: u64,
     of: u64,
@@ -741,7 +777,7 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
     let l = s.lang;
     let share = |b: u64| (b as f64 / x.of.max(1) as f64).clamp(0.0, 1.0) as f32;
     let blue = x.mark.map_or(0, |m| m.bytes);
-    let offer = x.mark.map(|m| offer(s, m));
+    let offer = x.mark.map(|m| offer(s, m, x.who));
     let apparent = (x.logical > x.physical + x.physical / 10).then(|| {
         format!(
             "{} {}",
@@ -787,13 +823,15 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
                         .color(k.c.text_base)
                         .truncate(),
                 )
-                .children(x.under.or(offer).map(|u| {
-                    text(u)
-                        .font(theme::small())
-                        .color(k.c.text_muted)
-                        .truncate_middle()
-                        .w_full()
-                })),
+                .children(
+                    x.under
+                        .map(|u| text(u).truncate_middle())
+                        .or_else(|| {
+                            // O nome do item vem por último: é o que pode ser cortado.
+                            offer.map(|o| text(o).truncate())
+                        })
+                        .map(|u| u.font(theme::small()).color(k.c.text_muted).w_full()),
+                ),
         )
         .children(apparent.map(|t| {
             text(t)
@@ -883,6 +921,7 @@ fn file_row(s: &State, k: &Kit, t: &Tree, i: usize) -> El {
             name: f.name.to_string(),
             under: Some(super::clean::shown(&folder)),
             mark: None,
+            who: None,
             physical: f.physical,
             logical: f.logical,
             of: t.big[0].physical,
