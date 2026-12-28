@@ -38,6 +38,8 @@ fn a_rule_offers_only_the_folder_next_to_its_file() {
     let gen_ = lab.at("code/app/app/gen");
     assert_eq!(lab.ruled(), std::slice::from_ref(&gen_));
     let e = &lab.found()[0];
+    // Ajustes conta o que cada regra achou por este começo.
+    assert!(e.item.id.starts_with("rule/gen/*.csproj:"), "{}", e.item.id);
     assert!(e.item.by_hand && e.item.risk == Risk::Loss && !e.item.preselect);
     assert_eq!(e.min_age, Some(30 * measure::DAY));
     // Sem distinguir maiúsculas, e com o nome inteiro do arquivo.

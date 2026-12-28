@@ -1,5 +1,6 @@
 //! O que a lista mostra e como ela é escolhida: busca, grupos, ordem e meta de espaço.
 use super::{Flow, State};
+use crate::map;
 use faxina_core::{Group, Item, Risk, Size};
 use rune::TextEdit;
 use rune_kit::search::Fold;
@@ -39,6 +40,8 @@ pub struct Goal {
 pub struct Missing {
     pub bytes: u64,
     pub more: bool,
+    /// O que ela marcaria se os programas abertos fossem fechados.
+    pub closing: u64,
 }
 
 /// Uma escolha pronta, que troca a seleção inteira.
@@ -91,6 +94,16 @@ impl State {
         has(self.lang.text(&i.name))
             || has(self.lang.group(i.group))
             || place.flatten().is_some_and(|(_, root)| has(root))
+            || self.placed(i, self.search.text.trim())
+    }
+    /// Com um caminho na busca, o que o item limpa está dentro dele, ou o contém.
+    fn placed(&self, i: &Item, path: &str) -> bool {
+        if !path.contains('\\') {
+            return false;
+        }
+        let mut real = self.explore.why.seats.get(&i.id).into_iter().flatten();
+        let mut said = i.places.iter().map(|p| p.path.to_string_lossy());
+        said.any(|p| map::nested(&p, path)) || real.any(|p| map::nested(p, path))
     }
     /// Marcados que a busca escondeu.
     pub fn out_of_search(&self) -> usize {
@@ -158,13 +171,16 @@ impl State {
         let sure = self.chosen().filter(|i| self.counts(i));
         sure.map(|i| i.size.bytes()).sum()
     }
+    /// O que serve para a meta e ainda não está marcado, até o que depende de fechar um programa.
+    fn useful(&self) -> impl Iterator<Item = &Item> {
+        self.visible()
+            .filter(|i| self.counts(i) && Self::in_bulk(i))
+            .filter(|i| !self.checked.contains(&i.id) && !self.refused.contains(&i.id))
+    }
     /// O que a meta pode marcar, do mais seguro ao que dá mais trabalho refazer.
     fn candidates(&self) -> Vec<&Item> {
-        let mut v: Vec<&Item> = self
-            .visible()
-            .filter(|i| self.counts(i) && Self::in_bulk(i) && i.close_first.is_empty())
-            .filter(|i| !self.checked.contains(&i.id) && !self.refused.contains(&i.id))
-            .collect();
+        let free = self.useful().filter(|i| i.close_first.is_empty());
+        let mut v: Vec<&Item> = free.collect();
         v.sort_by_key(|i| {
             let idle = i.idle_days.filter(|_| i.risk != Risk::Safe);
             (i.risk, Reverse(idle), Reverse(i.size.bytes()), &i.id)
@@ -210,6 +226,10 @@ impl State {
         (bytes > 0).then(|| Missing {
             bytes,
             more: !self.candidates().is_empty(),
+            closing: {
+                let open = self.useful().filter(|i| !i.close_first.is_empty());
+                open.map(|i| i.size.bytes()).sum()
+            },
         })
     }
     /// A pessoa mexeu nesta linha: daqui em diante a escolha é dela, não da meta.
@@ -313,6 +333,7 @@ impl State {
             return;
         }
         let v: Vec<String> = folders.iter().map(|p| p.display().to_string()).collect();
+        self.removed.remove("protected");
         self.unsaved = !self.save("protegidas", &v);
         self.protected = folders;
         self.partial = true;

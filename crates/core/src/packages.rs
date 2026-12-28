@@ -13,6 +13,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+const CARGO: (&str, &str) = ("cargo.exe", "cargo");
+const RUSTC: (&str, &str) = ("rustc.exe", "rustc");
+
 fn safe(id: &str, pt: &'static str, en: &'static str) -> Entry {
     let again = Text::new(
         "A próxima instalação baixa os pacotes de novo e precisa de internet.",
@@ -352,10 +355,10 @@ fn others(env: &Env) -> Vec<Entry> {
             Text::new("O cargo extrai de novo na próxima compilação.", "Cargo unpacks them again on the next build."),
         )
         .delete(cargo(r"registry\src", r"git\checkouts"))
-        .close(&["cargo.exe", "rustc.exe", "rust-analyzer.exe"]),
+        .close(&[CARGO, RUSTC, ("rust-analyzer.exe", "rust-analyzer")]),
         safe("cargo-crates", "Pacotes baixados do Rust", "Downloaded Rust packages")
             .delete(cargo(r"registry\cache", r"git\db"))
-            .close(&["cargo.exe", "rustc.exe"]),
+            .close(&[CARGO, RUSTC]),
         safe("gradle", "Cache do Gradle", "Gradle cache").delete(pieces(&gradle, &usual, pieces::gradle)),
         Entry::new(
             "maven",

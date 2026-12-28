@@ -1,13 +1,15 @@
 //! Estado do app e tudo que roda fora da thread da tela.
 mod pick;
+mod removed;
 use pick::Before;
 pub use pick::{GOALS, Goal, Order, Preset};
+pub use removed::{Removed, rule_name};
 
 use crate::lang::Lang;
-use crate::map::{self, Marks, Tile};
+use crate::map::{self, Marks, Tile, Why};
 use crate::memory::Memory;
 use crate::record::{self, Record};
-use crate::update::{self, Release};
+use crate::update::{self, Latest, Release};
 use faxina_core::checkup::Checkup;
 use faxina_core::disk::{
     tree::{self, Tree},
@@ -104,14 +106,30 @@ pub struct Explore {
     pub at: u32,
     /// O que a Limpeza oferece em cada pasta. `None` = ainda não se sabe.
     pub marks: Option<Marks>,
+    pub why: Why,
     /// Varrido antes da última limpeza: os tamanhos já não são estes.
     pub old: bool,
     pub scanning: Option<Cancel>,
     pub turbo: bool,
     pub seen: (u64, u64),
+    /// O que o disco tinha em uso no fim da varredura.
+    pub used: u64,
     /// Filtro de "Maiores arquivos".
     pub find: TextEdit,
+    /// O filtro que veio de "Arquivos soltos nesta pasta": enquanto for este, as subpastas ficam de fora.
+    pub loose: Option<String>,
     pub error: Option<Text>,
+    /// A varredura que estava na tela, enquanto a nova não termina: ela volta se a pessoa parar ou se der erro.
+    pub last: Option<Box<Explore>>,
+}
+
+/// O que o botão do Faxina na barra de tarefas mostra.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Signal {
+    Busy,
+    Idle,
+    /// Acabou sozinho: chama quem foi para outra janela.
+    Done,
 }
 
 pub struct State {
@@ -122,9 +140,13 @@ pub struct State {
     pub memory: Memory,
     pub placement: Option<WindowPlacement>,
     pub handle: Option<AppHandle<State>>,
+    /// Leva o sinal à barra de tarefas. Só existe com janela.
+    pub taskbar: Option<Box<dyn Fn(Signal) + Send>>,
+    /// O botão da barra de tarefas mostra que há trabalho em curso.
+    signaled: bool,
     pub screen: Screen,
     pub check_updates: bool,
-    pub update: Option<Release>,
+    pub latest: Latest,
 
     pub volumes: Vec<Volume>,
     /// No máximo uma leitura em curso e uma atualização pendente para a janela.
@@ -173,12 +195,22 @@ pub struct State {
     pub close_when_done: bool,
     /// O que a última limpeza ia fazer, para saber o que faltou.
     pub asked: Vec<Item>,
+    /// A lista estava inteira quando a limpeza começou.
+    whole: bool,
+    /// O que sobrou da lista depois da limpeza, para voltar a ela sem analisar tudo de novo.
+    pub rest: Option<Vec<Item>>,
+    /// A lista na tela é a que sobrou de outra limpeza: as duas contam como uma só em "Igual à última".
+    staged: bool,
     /// A simulação aberta tenta de novo o que faltou da última limpeza; não é uma escolha nova.
     pub again: bool,
     /// A lista tem só o que está sendo tentado de novo.
     pub partial: bool,
     /// Um ajuste mudou ou uma análise falhou: a lista ficou velha.
     pub stale: bool,
+    /// O que foi mandado para a simulação aberta. Conferir de novo manda o mesmo, e não o que ela devolveu.
+    pub sent: Vec<Item>,
+    /// A simulação aberta já foi refeita por "Conferir de novo".
+    pub rechecked: bool,
     /// Com que ajustes a simulação foi feita. A limpeza usa os mesmos.
     previewed: Option<Config>,
     /// Zoom em vigor, que a tela precisa desfazer para saber o tamanho real da janela.
@@ -224,6 +256,8 @@ pub struct State {
     pub unsaved_rules: bool,
     /// A regra que está sendo escrita em Ajustes.
     pub draft: Draft,
+    /// O que dá para desfazer em cada lista de Ajustes.
+    pub removed: BTreeMap<&'static str, Removed>,
     /// Pastas com prazo que estão fora das pastas de projetos: não fazem nada.
     pub stray: Vec<PathBuf>,
     /// Os ajustes gravados não puderam ser lidos, e com eles podem ter ido pastas protegidas e prazos longos.
@@ -331,7 +365,7 @@ impl State {
         let check_updates = prefs.get("atualizacoes").unwrap_or(!lost_settings);
         Self {
             check_updates,
-            update: None,
+            latest: Latest::default(),
             kits: [crate::theme::kit(false), crate::theme::kit(true)],
             lang,
             scheme,
@@ -339,6 +373,8 @@ impl State {
             prefs,
             placement: None,
             handle: None,
+            taskbar: None,
+            signaled: false,
             screen: Screen::Clean,
             volumes: vec![],
             reading_drives: false,
@@ -372,9 +408,14 @@ impl State {
             working: Cancel::default(),
             close_when_done: false,
             asked: vec![],
+            whole: false,
+            rest: None,
+            staged: false,
             again: false,
             partial: false,
             stale: false,
+            sent: vec![],
+            rechecked: false,
             previewed: None,
             zoom: std::cell::Cell::new(1.0),
             trouble: false,
@@ -405,6 +446,7 @@ impl State {
                 .collect(),
             unsaved_rules: false,
             draft: Draft::default(),
+            removed: BTreeMap::new(),
             stray: vec![],
             lost_settings,
             unread_settings,
@@ -459,6 +501,11 @@ impl State {
     pub fn chosen_bytes(&self) -> u64 {
         self.chosen().map(|i| i.size.bytes()).sum()
     }
+    /// A parte da escolha que fica dentro do Docker, sem voltar para o Windows.
+    pub fn docker_bytes(&self) -> u64 {
+        let docker = self.chosen().filter(|i| i.group == Group::Containers);
+        docker.map(|i| i.size.bytes()).sum()
+    }
     /// Quanto do ganho cai no disco mostrado na barra.
     pub fn gain_on(&self, letter: char) -> u64 {
         self.chosen()
@@ -506,30 +553,61 @@ impl State {
         }
     }
 
-    pub fn check_for_update(&self) {
+    pub fn check_for_update(&mut self) {
         let Some(h) = self.handle.clone() else { return };
         if !self.check_updates {
             return;
         }
-        work(
+        let started = work(
             "faxina-versao",
             h.clone(),
             move || {
-                if let Some(body) = update::latest()
-                    && let Some(release) = update::newer(env!("CARGO_PKG_VERSION"), &body)
-                {
-                    h.update(move |s, tx| s.offer_update(release, tx));
-                }
+                let body = update::latest();
+                let latest = body.map_or(Latest::Failed, |body| {
+                    update::compare(env!("CARGO_PKG_VERSION"), &body)
+                });
+                h.update(move |s, tx| s.checked_for_update(latest, tx));
             },
-            |_, _| {},
+            |s, _| s.latest = Latest::Failed,
         );
+        self.latest = if started {
+            Latest::Asking
+        } else {
+            Latest::Failed
+        };
     }
 
-    pub fn offer_update(&mut self, release: Release, tx: &mut Tx) {
-        // Pode ter sido desligado enquanto a consulta estava em andamento.
-        if self.check_updates {
+    pub fn checked_for_update(&mut self, latest: Latest, tx: &mut Tx) {
+        self.latest = latest;
+        if let Some(release) = self.newer() {
             tx.announce(release.label(self.lang), LiveRegion::Polite);
-            self.update = Some(release);
+        }
+    }
+    /// A versão nova a oferecer. A verificação pode ter sido desligada no meio da consulta, e religada depois.
+    pub fn newer(&self) -> Option<&Release> {
+        match &self.latest {
+            Latest::Newer(release) if self.check_updates => Some(release),
+            _ => None,
+        }
+    }
+
+    // ---- barra de tarefas ----
+
+    /// Para chamar em todo começo e fim de análise, varredura, limpeza e check-up. `call: false` = a pessoa mandou parar.
+    fn signal(&mut self, call: bool) {
+        let busy = self.analyzing.is_some()
+            || self.explore.scanning.is_some()
+            || self.checking
+            || matches!(self.flow, Flow::Cleaning(_));
+        if std::mem::replace(&mut self.signaled, busy) == busy {
+            return;
+        }
+        if let Some(show) = &self.taskbar {
+            show(match busy {
+                true => Signal::Busy,
+                false if call => Signal::Done,
+                false => Signal::Idle,
+            });
         }
     }
 
@@ -621,6 +699,7 @@ impl State {
         if !started {
             self.analyzing = None;
         }
+        self.signal(false);
     }
 
     pub fn forget(&mut self, everything: bool) {
@@ -632,6 +711,7 @@ impl State {
         self.hands_on = false;
         if everything {
             self.again = false;
+            self.staged = false;
             self.partial = true;
             self.items.clear();
             if std::mem::take(&mut self.keep) {
@@ -681,6 +761,7 @@ impl State {
             self.arrange();
         }
         self.paint();
+        self.signal(true);
     }
 
     /// Guarda os tamanhos de uma análise completa. Sem os ajustes, ela mediu com outros prazos e sem as pastas
@@ -712,9 +793,32 @@ impl State {
             .cloned()
             .collect();
         self.left_out = self.measuring();
+        self.rechecked = false;
+        self.again = false; // é uma escolha nova, mesmo depois de desistir de tentar o que faltou
         self.preview(items);
     }
+    /// Há passo parado por causa de um programa, e a pessoa pode ter resolvido isso agora.
+    pub fn can_recheck(&self) -> bool {
+        !self.confirm && matches!(&self.flow, Flow::Review(p) if p.steps.iter().any(|x| x.waits))
+    }
+    pub fn recheck(&mut self) {
+        if self.can_recheck() {
+            self.rechecked = true;
+            self.preview(self.sent.clone());
+        }
+    }
+    /// A simulação terminou. A lista aprende com ela o que já foi fechado ou aberto.
+    pub fn reviewed(&mut self, plan: Plan) {
+        for p in &plan.steps {
+            if let Some(i) = self.items.iter_mut().find(|i| i.id == p.item.id) {
+                i.close_first.clone_from(&p.item.close_first);
+            }
+        }
+        self.unfolded.clear();
+        self.flow = Flow::Review(plan);
+    }
     fn preview(&mut self, items: Vec<Item>) {
+        self.sent.clone_from(&items);
         let Some(h) = self.handle.clone() else { return };
         self.trouble = false;
         let detect = self.roots.is_none();
@@ -731,10 +835,9 @@ impl State {
                 let plan = faxina_core::simulate(&cfg, &items, &cancel);
                 h.update(move |s, tx| {
                     if matches!(s.flow, Flow::Simulating) && !cancel.load(Relaxed) {
-                        s.flow = Flow::Review(plan);
+                        s.reviewed(plan);
                         s.previewed = Some(cfg);
                         tx.focus("back", tx.focus_visible());
-                        s.unfolded.clear();
                         tx.announce(
                             s.lang.t(
                                 "Simulação pronta. Nada foi apagado.",
@@ -784,14 +887,97 @@ impl State {
         self.stale || self.partial && self.analyzing.is_none()
     }
 
+    /// A análise terminou inteira e com os ajustes de agora: o que não está na lista não foi achado.
+    pub fn searched(&self) -> bool {
+        self.analyzing.is_none() && !self.outdated() && !self.trouble && !self.unread_settings
+    }
+    /// O que uma regra da pessoa achou. `None` = a lista não está na tela inteira para contar.
+    pub fn found_by(&self, r: &Rule) -> Option<Vec<&Item>> {
+        let listed = matches!(self.flow, Flow::Pick | Flow::Simulating | Flow::Review(_));
+        if !listed
+            || !self.searched()
+            || self.lost_settings
+            || self.hidden.contains(&Group::Projects)
+        {
+            return None;
+        }
+        let family = format!("rule/{}/{}:", r.folder, r.beside);
+        let all = self.items.iter();
+        Some(all.filter(|i| i.id.starts_with(&family)).collect())
+    }
+
     /// O que a última limpeza não fez por inteiro.
     pub fn unfinished(&self, r: &Report) -> Vec<&Item> {
-        let done = |id: &str| {
-            let mut steps = r.steps.iter().filter(|x| x.id == id);
-            steps.any(|x| x.error.is_none() && x.skipped_total == 0)
-        };
-        let left = self.asked.iter().filter(|i| !done(&i.id));
+        let left = self.asked.iter().filter(|i| !complete(r, &i.id));
         left.filter(|i| !self.hidden.contains(&i.group)).collect()
+    }
+    /// A lista sem o que saiu por inteiro. O que ficou pela metade tem só um teto: a simulação mede de novo.
+    pub fn left(&self, r: &Report) -> Vec<Item> {
+        let lower = |p: &std::path::Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        let (gone, mut left): (Vec<_>, Vec<_>) = {
+            let all = self.items.iter().cloned();
+            all.partition(|i| complete(r, &i.id))
+        };
+        let gone = gone.iter().flat_map(|i| &i.places).filter(|p| p.whole);
+        let gone: Vec<_> = gone.map(|p| lower(&p.path)).collect();
+        // Uma pasta dentro de outra que saiu foi com ela, sem passo próprio no relatório.
+        left.retain_mut(|i| {
+            let had = i.places.len();
+            i.places
+                .retain(|p| !gone.iter().any(|up| lower(&p.path).starts_with(up)));
+            if i.places.len() < had {
+                i.size = Size::UpTo(i.places.iter().map(|p| p.bytes).sum());
+            }
+            had == 0 || !i.places.is_empty()
+        });
+        for i in &mut left {
+            if let Some(x) = r.steps.iter().find(|x| x.id == i.id) {
+                i.size = match i.size.bytes().saturating_sub(x.freed) {
+                    0 => Size::Unknown,
+                    b => Size::UpTo(b),
+                };
+                // Não se sabe de qual pasta saiu: Explorar não pode pintar de azul o que já foi.
+                if x.freed > 0 {
+                    i.places.clear();
+                }
+            }
+        }
+        left
+    }
+    /// Só com a lista que estava inteira e se nenhum ajuste mudou depois.
+    pub fn can_return(&self) -> bool {
+        matches!(self.flow, Flow::Done(..))
+            && !self.outdated()
+            && self.rest.iter().flatten().any(Self::selectable)
+    }
+    /// Do relatório para a lista que sobrou, com nada marcado.
+    pub fn return_to_list(&mut self, tx: &mut Tx) {
+        if !self.can_return() {
+            return;
+        }
+        self.forget(true);
+        self.bring_back();
+        self.flow = Flow::Pick;
+        self.arrange();
+        self.paint();
+        self.refresh_drives();
+        tx.focus("search", tx.focus_visible());
+        tx.announce(
+            self.lang.t(
+                "De volta à lista. Nada está marcado.",
+                "Back to the list. Nothing is selected.",
+            ),
+            LiveRegion::Polite,
+        );
+    }
+    /// Falso = não há lista para trazer de volta.
+    fn bring_back(&mut self) -> bool {
+        let Some(rest) = self.rest.take() else {
+            return false;
+        };
+        self.items = rest;
+        (self.partial, self.staged) = (false, true);
+        true
     }
     /// "1 item falhou, 12 arquivos ficaram", ou nada se deu tudo certo.
     pub fn shortfall(&self, r: &Report) -> Option<String> {
@@ -830,12 +1016,19 @@ impl State {
         if items.is_empty() || self.handle.is_none() {
             return;
         }
-        self.checked = items.iter().map(|i| i.id.clone()).collect();
-        self.items = items.clone();
-        self.partial = true;
-        self.again = true;
+        self.list_again(&items);
         self.left_out = 0;
+        self.rechecked = false;
         self.preview(items);
+    }
+    /// A lista por trás da nova tentativa: a que sobrou da limpeza ou, sem ela, só o que faltou.
+    pub fn list_again(&mut self, items: &[Item]) {
+        self.checked = items.iter().map(|i| i.id.clone()).collect();
+        self.again = true;
+        if self.outdated() || !self.bring_back() {
+            self.items = items.to_vec();
+            self.partial = true;
+        }
     }
 
     /// O plano, só para quem passou pela simulação e pela confirmação.
@@ -845,10 +1038,17 @@ impl State {
         }
         match std::mem::replace(&mut self.flow, Flow::Pick) {
             Flow::Review(plan) => {
+                self.whole = self.analyzing.is_none() && !self.outdated();
                 if !self.again {
                     let ids = plan.steps.iter().map(|p| p.item.id.clone());
+                    let mut ids: Vec<String> = ids.collect();
+                    if let Some((_, before)) = self.memory.last().filter(|_| self.staged) {
+                        let mut before = before.clone();
+                        before.retain(|id| !ids.contains(id));
+                        ids.extend(before);
+                    }
                     self.memory.today = record::today();
-                    self.memory.confirmed(ids.collect());
+                    self.memory.confirmed(ids);
                 }
                 Some(plan)
             }
@@ -948,6 +1148,7 @@ impl State {
         if !started {
             self.flow = Flow::Pick;
         }
+        self.signal(false);
     }
     pub fn finish(&mut self, report: Report, tx: &mut Tx) {
         let title = if report.cancelled {
@@ -963,6 +1164,9 @@ impl State {
             e.marks = None;
             // Uma varredura em andamento viu parte do disco antes da limpeza.
             e.old |= touched && (e.tree.is_some() || e.scanning.is_some());
+            if let Some(last) = &mut e.last {
+                last.old |= touched;
+            }
         }
         let rest = self.shortfall(&report).unwrap_or_default();
         let warning = self.record.warning(self.lang).unwrap_or_default();
@@ -973,7 +1177,10 @@ impl State {
                 v.free = d.after;
             }
         }
+        self.rest = std::mem::take(&mut self.whole).then(|| self.left(&report));
+        let stopped = report.cancelled;
         self.flow = Flow::Done(report, self.volumes.clone());
+        self.signal(!stopped);
         tx.focus("again", tx.focus_visible());
         self.items.clear();
         self.checked.clear();
@@ -1093,12 +1300,14 @@ impl State {
                 s.checked_up(Checkup::default(), tx);
             },
         );
+        self.signal(false);
     }
     pub fn checked_up(&mut self, found: Checkup, tx: &mut Tx) {
         let (title, what) = crate::ui::checkup::outcome(self.lang, &found);
         tx.announce(format!("{title}. {what}"), LiveRegion::Polite);
         self.checking = false;
         self.checkup = Some(found);
+        self.signal(true);
     }
 
     // ---- explorar ----
@@ -1106,6 +1315,9 @@ impl State {
     pub fn enter(&mut self, to: Screen) {
         self.screen = to;
         self.options = false;
+        if to != Screen::Settings {
+            self.removed.clear();
+        }
         if to == Screen::Explore {
             self.refresh_drives();
         }
@@ -1180,6 +1392,7 @@ impl State {
     pub fn paint(&mut self) {
         self.paints += 1;
         self.explore.marks = None;
+        self.explore.why = Why::default();
         let Some(t) = self.explore.tree.clone() else {
             return;
         };
@@ -1190,9 +1403,11 @@ impl State {
         // Azul não convida a perder dados.
         let shown = self.visible();
         let shown = shown.filter(|i| Self::selectable(i) && i.risk != Risk::Loss);
-        let places: Vec<Place> = shown.flat_map(|i| i.places.iter().cloned()).collect();
+        let places: Vec<(String, Vec<Place>)> =
+            shown.map(|i| (i.id.clone(), i.places.clone())).collect();
         let Some(h) = self.handle.clone() else {
-            self.explore.marks = Some(map::marks(&t, &places));
+            let (marks, why) = map::marks(&t, &places);
+            (self.explore.marks, self.explore.why) = (Some(marks), why);
             return;
         };
         let turn = self.paints;
@@ -1200,19 +1415,36 @@ impl State {
             "faxina-mapa",
             h.clone(),
             move || {
-                let marks = map::marks(&t, &places);
+                let (marks, why) = map::marks(&t, &places);
                 h.update(move |s, _| {
                     if s.paints == turn {
-                        s.explore.marks = Some(marks);
+                        (s.explore.marks, s.explore.why) = (Some(marks), why);
                     }
                 });
             },
             |_, _| {},
         );
     }
+    /// A Limpeza só com o que está na pasta aberta em Explorar. Não marca nada.
+    pub fn list_folder(&mut self, tx: &mut Tx) {
+        let Some(t) = &self.explore.tree else { return };
+        let path = crate::ui::clean::shown(&t.path(self.explore.at));
+        self.search = TextEdit::new(&path);
+        self.enter(Screen::Clean);
+        tx.focus_when_shown("search", tx.focus_visible());
+    }
+    /// Os detalhes de um item na Limpeza. Não marca nada.
+    pub fn open_item(&mut self, id: &str, tx: &mut Tx) {
+        self.search = TextEdit::default();
+        self.open = Some(id.to_owned());
+        self.enter(Screen::Clean);
+        tx.focus_when_shown_in(format!("i-{id}"), "more", tx.focus_visible());
+        tx.scroll_into_view(format!("i-{id}"));
+    }
     /// Abre uma pasta. O foco vai para o começo ou, na volta, para a pasta de onde se saiu.
     pub fn open_folder(&mut self, id: u32, tx: &mut Tx) {
         let from = std::mem::replace(&mut self.explore.at, id);
+        self.explore.error = None; // já foi lido
         let Some(t) = &self.explore.tree else { return };
         let mut up = Some(from);
         while let Some(c) = up
@@ -1252,6 +1484,15 @@ impl State {
             None => tx.focus("tab-map", tx.focus_visible()),
         }
     }
+    /// Quais são os arquivos soltos da pasta aberta, em "Maiores arquivos".
+    pub fn list_loose(&mut self, tx: &mut Tx) {
+        let Some(t) = &self.explore.tree else { return };
+        let path = crate::ui::clean::shown(&t.path(self.explore.at));
+        self.explore.find = TextEdit::new(&path);
+        self.explore.loose = Some(path);
+        self.show = Show::Files;
+        tx.focus_when_shown("find", tx.focus_visible());
+    }
     /// Do mapa para a lista, na primeira pasta que não coube nele.
     pub fn list_rest(&mut self, shown: usize, tx: &mut Tx) {
         let Some(t) = &self.explore.tree else { return };
@@ -1284,12 +1525,7 @@ impl State {
         }
         let letter = v.letter;
         let cancel = Cancel::default();
-        self.explore = Explore {
-            letter,
-            scanning: Some(cancel.clone()),
-            turbo,
-            ..Explore::default()
-        };
+        self.start_scan(letter, turbo, cancel.clone());
         tx.focus("stop", tx.focus_visible());
         let stats = Arc::new(Stats::default());
         let (ticker, tick_stats, tick_cancel) = (h.clone(), stats.clone(), cancel.clone());
@@ -1314,18 +1550,19 @@ impl State {
             "faxina-varredura",
             after,
             move || {
+                let root = PathBuf::from(format!("{letter}:\\"));
                 let r = if turbo {
                     tree::turbo_tree(letter, 0, &cancel, &stats)
                 } else {
-                    tree::walk_tree(&PathBuf::from(format!("{letter}:\\")), &cancel, &stats)
-                        .map(Some)
+                    tree::walk_tree(&root, &cancel, &stats).map(Some)
                 };
+                let (free, total) = faxina_core::space(&root);
                 finished.store(true, Relaxed);
                 let stopped = cancel.load(Relaxed);
                 h.update(move |s, tx| {
                 if stopped { return; } // quem parou já pode ter começado outra
                 match r {
-                    Ok(Some(t)) => { s.explore.tree = Some(Arc::new(t)); tx.announce(s.lang.t("Varredura pronta", "Scan finished"), LiveRegion::Polite); }
+                    Ok(Some(t)) => { s.explore.tree = Some(Arc::new(t)); s.explore.used = total.saturating_sub(free); tx.announce(s.lang.t("Varredura pronta", "Scan finished"), LiveRegion::Polite); }
                     Ok(None) => s.explore.error = Some(Text::new("Você não deu a permissão de administrador. A varredura comum funciona sem ela.", "Administrator permission was not granted. The regular scan works without it.")),
                     Err(e) => s.explore.error = Some(Text { pt: format!("Não consegui ler o disco: {e}. Tente a varredura comum.").into(), en: format!("Could not read the disk: {e}. Try the regular scan.").into() }),
                 }
@@ -1347,9 +1584,36 @@ impl State {
             self.stop_scan(tx);
         }
     }
-    /// Fim de uma varredura, com pastas ou com erro. O disco pode ter saído no meio dela.
-    fn scanned(&mut self, tx: &mut Tx) {
+    pub fn start_scan(&mut self, letter: char, turbo: bool, cancel: Cancel) {
+        let new = Explore {
+            letter,
+            scanning: Some(cancel),
+            turbo,
+            ..Explore::default()
+        };
+        let last = std::mem::replace(&mut self.explore, new);
+        self.explore.last = last.tree.is_some().then(|| Box::new(last));
+        self.signal(false);
+    }
+    /// Fim de uma varredura: com pastas, com erro ou parada. O disco pode ter saído no meio dela.
+    pub fn scanned(&mut self, tx: &mut Tx) {
         self.explore.scanning = None;
+        if let Some(last) = self.explore.last.take() {
+            match &self.explore.tree {
+                Some(t) => {
+                    // O caminho dos arquivos soltos é do outro disco: neste, a lista viria vazia.
+                    if !(last.only_loose() && last.letter != self.explore.letter) {
+                        (self.explore.find, self.explore.loose) = (last.find, last.loose);
+                    }
+                    self.explore.at = last.tree.map_or(0, |was| same_folder(&was, last.at, t));
+                }
+                None => {
+                    let error = self.explore.error.take();
+                    self.explore = Explore { error, ..*last };
+                }
+            }
+        }
+        self.signal(true);
         self.paint();
         self.refresh_drives();
         self.focus_explore(tx);
@@ -1369,7 +1633,8 @@ impl State {
     pub fn stop_scan(&mut self, tx: &mut Tx) {
         if let Some(c) = self.explore.scanning.take() {
             c.store(true, Relaxed);
-            self.focus_explore(tx);
+            self.signal(false);
+            self.scanned(tx);
         }
     }
 
@@ -1412,6 +1677,7 @@ impl State {
             .iter()
             .map(|(p, days)| (p.display().to_string(), *days))
             .collect();
+        self.removed.remove("limits");
         self.unsaved_limits = !self.save("prazos", &v);
         self.limits = limits;
         self.refresh(tx);
@@ -1435,6 +1701,7 @@ impl State {
             .iter()
             .map(|r| (r.folder.clone(), r.beside.clone(), r.days))
             .collect();
+        self.removed.remove("rules");
         self.unsaved_rules = !self.save("regras", &v);
         self.rules = rules;
         self.refresh(tx);
@@ -1482,6 +1749,7 @@ impl State {
     }
     pub fn set_roots(&mut self, roots: Vec<PathBuf>, tx: &mut Tx) {
         let v: Vec<String> = roots.iter().map(|p| p.display().to_string()).collect();
+        self.removed.remove("roots");
         self.save("pastas", &v);
         self.roots = Some(roots);
         self.refresh(tx);
@@ -1493,16 +1761,27 @@ impl State {
         {
             eprintln!("preferências: {e}");
         }
+        self.removed.remove("roots");
         self.roots = None;
         self.refresh(tx);
     }
 }
 
 impl Explore {
+    /// O filtro mostra só o que está direto na pasta.
+    pub fn only_loose(&self) -> bool {
+        self.loose.as_ref() == Some(&self.find.text)
+    }
     /// Nome da lista de pastas na tela. Cada pasta de cada disco guarda a própria rolagem.
     pub fn list(&self) -> String {
         format!("at-{}-{}", self.letter, self.at)
     }
+}
+
+/// Este item saiu por inteiro.
+fn complete(r: &Report, id: &str) -> bool {
+    let mut steps = r.steps.iter().filter(|x| x.id == id);
+    steps.any(|x| x.error.is_none() && x.skipped_total == 0)
 }
 
 /// Altura de uma linha em Explorar.
@@ -1516,6 +1795,25 @@ pub fn loose(t: &Tree, at: u32) -> (usize, u64) {
         .physical
         .saturating_sub(here.children.iter().map(size).sum());
     (here.children.partition_point(|c| size(c) >= bytes), bytes)
+}
+
+/// A mesma pasta em outra varredura do mesmo disco, ou a mais próxima acima dela que ainda existe.
+fn same_folder(was: &Tree, at: u32, now: &Tree) -> u32 {
+    let up = |&id: &u32| was.folders[id as usize].parent;
+    let path: Vec<u32> = std::iter::successors(Some(at), up).collect();
+    let mut here = 0;
+    for id in path.into_iter().rev().skip(1) {
+        let name = &was.folders[id as usize].name;
+        let kids = &now.folders[here as usize].children;
+        match kids
+            .iter()
+            .find(|&&k| now.folders[k as usize].name == *name)
+        {
+            Some(&k) => here = k,
+            None => break,
+        }
+    }
+    here
 }
 
 /// Pastas de Ajustes que não existem agora, e as que têm prazo mas estão fora das pastas de projetos.
@@ -1586,6 +1884,78 @@ mod tests {
     use crate::ui;
     use rune::{App, AppSpec, Env, Key, KeyEvent};
     use std::sync::mpsc::channel;
+
+    /// A barra de tarefas não fica presa em ocupado, e só chama quem não mandou parar.
+    #[test]
+    fn the_taskbar_shows_work_and_calls_only_when_it_ends_by_itself() {
+        use Signal::*;
+        let app = App::new(AppSpec::without_init("Faxina", ui::SMALLEST, ui::view));
+        let mut rt = app
+            .init(|| State::new(Prefs::memory(), Lang::Pt))
+            .headless_runtime(ui::SMALLEST, Env::new(true, 1.0));
+        let (sent, got) = channel();
+        rt.state.taskbar = Some(Box::new(move |x| sent.send(x).unwrap()));
+        let mut check = |what: &str, act: fn(&mut State, &mut Tx), want: &[Signal]| {
+            rt.update(act);
+            assert_eq!(got.try_iter().collect::<Vec<_>>(), want, "{what}");
+        };
+        check(
+            "varredura",
+            |s, _| s.start_scan('C', false, Cancel::default()),
+            &[Busy],
+        );
+        check("parada pela pessoa", |s, tx| s.stop_scan(tx), &[Idle]);
+        check(
+            "outra varredura",
+            |s, _| s.start_scan('C', false, Cancel::default()),
+            &[Busy],
+        );
+        check(
+            "análise junto",
+            |s, _| {
+                s.analyzing = Some(Cancel::default());
+                s.signal(false);
+            },
+            &[],
+        );
+        check("a varredura acaba antes", |s, tx| s.scanned(tx), &[]);
+        check("e depois a análise", |s, _| s.on_analyzed(true), &[Done]);
+        check(
+            "limpeza",
+            |s, _| {
+                crate::scenes::cleaning(s);
+                s.signal(false);
+            },
+            &[Busy],
+        );
+        check(
+            "limpeza pronta",
+            |s, tx| s.finish(Report::default(), tx),
+            &[Done],
+        );
+        check(
+            "limpeza interrompida",
+            |s, tx| {
+                crate::scenes::cleaning(s);
+                s.signal(false);
+                let report = Report {
+                    cancelled: true,
+                    ..Default::default()
+                };
+                s.finish(report, tx);
+            },
+            &[Busy, Idle],
+        );
+        check(
+            "check-up",
+            |s, tx| {
+                s.checking = true;
+                s.signal(false);
+                s.checked_up(Checkup::default(), tx);
+            },
+            &[Busy, Done],
+        );
+    }
 
     #[test]
     fn a_slow_drive_does_not_block_navigation_or_override_a_newer_measurement() {

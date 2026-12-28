@@ -124,16 +124,16 @@ impl Env {
         self.which_all(name).into_iter().next()
     }
 
-    /// Dos programas dados, os que estão abertos agora.
-    pub fn open_now(&self, names: &[String]) -> Vec<String> {
-        if names.is_empty() {
+    /// Dos programas dados (executável, nome para a pessoa), os nomes dos que estão abertos agora.
+    pub fn open_now(&self, programs: &[(String, String)]) -> Vec<String> {
+        if programs.is_empty() {
             return vec![];
         }
         let running = (self.running)();
-        names
+        programs
             .iter()
-            .filter(|n| running.contains(&n.to_lowercase()))
-            .cloned()
+            .filter(|(exe, _)| running.contains(&exe.to_lowercase()))
+            .map(|(_, name)| name.clone())
             .collect()
     }
 }

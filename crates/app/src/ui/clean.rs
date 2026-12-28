@@ -2,7 +2,7 @@
 use super::{disks, footer, risk, scroller};
 use crate::icons;
 use crate::memory::Change;
-use crate::state::{Flow, GOALS, Order, Preset, State};
+use crate::state::{Flow, GOALS, Order, Preset, Screen, State};
 use crate::theme;
 use faxina_core::{Action, Group, Item, Size};
 use rune::tok::motion;
@@ -103,7 +103,8 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .children((busy || s.visible().next().is_some()).then(|| presets(s, k)))
                 .children(empty)
                 .child(list)
-                .children(hidden(s, k)),
+                .children(hidden(s, k))
+                .children(no_projects(s, k)),
         ))
         .child(bar(s, k))
 }
@@ -168,38 +169,65 @@ fn hidden(s: &State, k: &Kit) -> Option<El> {
     let away: BTreeSet<Group> = s.items.iter().map(|i| i.group).collect();
     let away: Vec<_> = away.intersection(&s.hidden).map(|&g| l.group(g)).collect();
     (!away.is_empty()).then(|| {
-        row()
-            .key("hidden")
-            .w_full()
-            .px(8.0)
-            .pt(12.0)
-            .pb(24.0)
-            .gap(10.0)
-            .center_y()
-            .child(
-                text(format!(
-                    "{} {}",
-                    l.t(
-                        "Ocultos e fora da limpeza:",
-                        "Hidden and left out of the cleanup:"
-                    ),
-                    away.join(", ")
-                ))
+        let what = format!(
+            "{} {}",
+            l.t(
+                "Ocultos e fora da limpeza:",
+                "Hidden and left out of the cleanup:"
+            ),
+            away.join(", ")
+        );
+        let all = Button::new(l.t("Mostrar todos", "Show all"))
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Large)
+            .on_press(|s: &mut State| s.show_all_groups())
+            .build(k)
+            .key("show-all");
+        left_out(k, "hidden", what, all)
+    })
+}
+
+/// Sem uma pasta onde procurar, o grupo dos projetos não aparece, e parece que não há nada neles.
+fn no_projects(s: &State, k: &Kit) -> Option<El> {
+    let l = s.lang;
+    let none = s.searched() && s.roots().is_empty() && !s.hidden.contains(&Group::Projects);
+    none.then(|| {
+        let what = l.t(
+            "Sem pastas de projetos: os projetos parados ficaram de fora.",
+            "No project folders: idle projects were left out.",
+        );
+        let pick = Button::new(l.t("Escolher pasta", "Choose folder"))
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Large)
+            .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                s.enter(Screen::Settings);
+                tx.focus_when_shown_in("settings-list", "roots-add", tx.focus_visible());
+            })
+            .build(k)
+            .key("pick-roots");
+        left_out(k, "no-projects", what.into(), pick)
+    })
+}
+
+/// Uma linha no fim da lista, com o que ficou fora dela e o botão que resolve.
+fn left_out(k: &Kit, key: &'static str, what: String, act: El) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .px(8.0)
+        .pt(12.0)
+        .pb(24.0)
+        .gap(10.0)
+        .center_y()
+        .child(
+            text(what)
                 .font(theme::small())
                 .color(k.c.text_muted)
                 .wrap()
                 .grow(1.0)
                 .min_w(0.0),
-            )
-            .child(
-                Button::new(l.t("Mostrar todos", "Show all"))
-                    .variant(ButtonVariant::Ghost)
-                    .control_size(ControlSize::Large)
-                    .on_press(|s: &mut State| s.show_all_groups())
-                    .build(k)
-                    .key("show-all"),
-            )
-    })
+        )
+        .child(act)
 }
 
 fn clear_search(s: &mut State, tx: &mut rune::Tx) {
@@ -224,10 +252,10 @@ fn tools(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .leading_icon(&glyphs::SEARCH)
         .width(None)
         // O campo usaria o Esc só para sair; primeiro ele limpa a busca, como fora do campo.
-        .on_key_preview(|s: &mut State, e, _tx| {
+        .on_key_preview(|s: &mut State, e, tx| {
             let clear = e.key == rune::Key::Escape && !s.search.text.is_empty();
             if clear {
-                s.search = rune::TextEdit::default();
+                clear_search(s, tx);
             }
             clear
         })
@@ -475,7 +503,13 @@ fn goal(s: &State, k: &Kit, letter: char) -> Option<El> {
                 l.t(" O resto só entra se você marcar, porque perde dados ou depende da sua decisão.",
                     " The rest is up to you: it loses data or needs your decision.")
             };
-            short + rest
+            let closing = l.size(m.closing);
+            let closing = match m.closing {
+                0 => String::new(),
+                _ if pt => format!(" Outros {closing} dependem de fechar programas abertos."),
+                _ => format!(" Another {closing} needs open programs to be closed."),
+            };
+            short + &closing + rest
         }
     };
     Some(
@@ -716,7 +750,12 @@ fn item(s: &State, k: &Kit, it: &Item) -> El {
             .py(4.0)
             .key("check")
     };
-    let under = it.blocked.as_ref().unwrap_or(&it.consequence);
+    let under = l.text(it.blocked.as_ref().unwrap_or(&it.consequence));
+    let under = if it.blocked.is_some() || it.close_first.is_empty() {
+        under.to_owned()
+    } else {
+        format!("{} {under}", close_first(s, it))
+    };
     let toggle_open = move |s: &mut State| {
         s.open = if s.open.as_deref() == Some(id3.as_str()) {
             None
@@ -726,14 +765,14 @@ fn item(s: &State, k: &Kit, it: &Item) -> El {
     };
     let ink = if can { k.c.text_base } else { k.c.text_muted };
     let title = text(name.clone()).font(theme::body()).color(ink).truncate();
-    let what = text(l.text(under).to_owned())
+    let what = text(under.clone())
         .font(theme::small())
         .color(k.c.text_muted);
     let (height, words) = if s.compact {
         // O que se perde continua na mesma linha; cortado, aparece inteiro ao parar o mouse e nos detalhes.
         let words = row().gap(10.0).center_y().child(title.max_w(260.0)).child(
             what.truncate()
-                .help_when_truncated(l.text(under).to_owned())
+                .help_when_truncated(under)
                 .grow(1.0)
                 .min_w(0.0),
         );
@@ -877,6 +916,11 @@ pub fn change(s: &State, c: &Change) -> String {
     format!("{what} {} {} {since}.", l.size(c.by), l.t("desde", "since"))
 }
 
+fn close_first(s: &State, it: &Item) -> String {
+    let before = s.lang.t("Feche antes:", "Close first:");
+    format!("{before} {}.", it.close_first.join(", "))
+}
+
 /// O que exatamente vai acontecer com este item.
 fn details(s: &State, k: &Kit, it: &Item) -> El {
     let l = s.lang;
@@ -887,14 +931,20 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
             .wrap()
             .w_full()
     };
-    let mut lines: Vec<String> = match &it.action {
-        Action::Delete { paths } => paths.iter().map(|p| shown(p)).collect(),
-        Action::Command { exe, args } => vec![command(exe, args)],
+    let mut lines: Vec<(String, Option<u64>)> = match &it.action {
+        Action::Delete { paths } => paths.iter().map(|p| (shown(p), None)).collect(),
+        Action::Command { exe, args } => vec![(command(exe, args), None)],
         Action::RecycleBin { .. } => vec![],
-        Action::Guide(_) => it.places.iter().map(|p| shown(&p.path)).collect(),
+        // Quem vai tirar uma versão ou um emulador precisa saber qual pesa mais.
+        Action::Guide(_) => {
+            let mut all: Vec<_> = it.places.iter().collect();
+            all.sort_by_key(|p| std::cmp::Reverse(p.bytes));
+            let several = all.len() > 1;
+            let line = |p: &faxina_core::Place| (shown(&p.path), several.then_some(p.bytes));
+            all.into_iter().map(line).collect()
+        }
     };
-    let more = lines.len().saturating_sub(6);
-    lines.truncate(6);
+    let more = lines.split_off(lines.len().min(6));
     col().w_full().pl(42.0).pr(48.0).pb(14.0).gap(6.0)
         .children(it.blocked.as_ref().filter(|_| s.compact).map(|b| line(l.text(b).to_owned())))
         .children((s.compact || it.blocked.is_some()).then(|| line(l.text(&it.consequence).to_owned())))
@@ -904,9 +954,22 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
         .children((it.logical > it.size.bytes() && it.size != Size::Measuring && it.size != Size::Unknown).then(|| line(if l == crate::lang::Lang::Pt {
             format!("O Explorer mostra {}, mas parte é compartilhada com outras pastas e não volta.", l.size(it.logical))
         } else { format!("Explorer shows {}, but part of it is shared with other folders and stays.", l.size(it.logical)) })))
-        .children((!it.close_first.is_empty()).then(|| line(format!("{} {}", l.t("Feche antes:", "Close first:"), it.close_first.join(", ")))))
-        .children(lines.into_iter().enumerate().map(|(i, p)| text(p).key(format!("p-{i}")).font(theme::mono()).color(k.c.text_muted).truncate_middle().w_full().align(Align::Start)))
-        .children((more > 0).then(|| line(format!("+ {}", l.items(more)))))
+        // O tamanho do arquivo não é o que volta, mas diz se vale o trabalho.
+        .children((matches!(it.action, Action::Guide(_)) && it.size == Size::Unknown && it.logical > 0).then(|| line(if l == crate::lang::Lang::Pt {
+            format!("O arquivo ocupa {}. Só volta a parte livre dentro dele.", l.size(it.logical))
+        } else { format!("The file takes {}. Only the free part inside it comes back.", l.size(it.logical)) })))
+        .children((s.compact && !it.close_first.is_empty()).then(|| line(close_first(s, it))))
+        .children(lines.into_iter().enumerate().map(|(i, (p, bytes))| {
+            row().key(format!("p-{i}")).w_full().gap(12.0)
+                .child(text(p).font(theme::mono()).color(k.c.text_muted).truncate_middle().align(Align::Start).grow(1.0).min_w(0.0))
+                .children(bytes.map(|b| text(l.size(b)).key("bytes").font(theme::num(theme::small())).color(k.c.text_muted)))
+        }))
+        .children((!more.is_empty()).then(|| {
+            // Com o que ficou de fora, os tamanhos somam o total da linha.
+            let bytes: Option<u64> = more.iter().map(|m| m.1).sum();
+            let bytes = bytes.map_or(String::new(), |b| format!(" · {}", l.size(b)));
+            line(format!("+ {}{bytes}", l.items(more.len())))
+        }))
         .children(it.places.first().filter(|_| it.group == Group::Unused).map(|p| {
             let path = p.path.clone();
             row().w_full().pt(4.0).child(
@@ -947,12 +1010,16 @@ fn bar(s: &State, k: &Kit) -> El {
         l.t("Marque o que quer limpar", "Select what to clean")
             .to_owned()
     } else {
-        let mut t = format!(
-            "{} · {} {}",
-            l.items(n),
-            l.t("até", "up to"),
-            l.size(s.chosen_bytes())
-        );
+        let docker = s.docker_bytes();
+        let windows = s.chosen_bytes() - docker;
+        let mut t = l.items(n);
+        if windows > 0 || docker == 0 {
+            t += &format!(" · {} {}", l.t("até", "up to"), l.size(windows));
+        }
+        if docker > 0 {
+            let stay = l.t("ficam no Docker", "stay in Docker");
+            t += &format!(" · {} {} {stay}", l.t("até", "up to"), l.size(docker));
+        }
         if measuring > 0 {
             t += &format!(" · {} {measuring}", l.t("falta medir", "still measuring"));
         }

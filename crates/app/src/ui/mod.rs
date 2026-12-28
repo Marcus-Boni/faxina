@@ -1,6 +1,6 @@
 //! Casca do app e as peças que mais de uma tela usa.
 pub mod checkup;
-mod clean;
+pub mod clean;
 pub use clean::shown;
 pub mod explore;
 mod flow;
@@ -142,7 +142,7 @@ fn sidebar(s: &State, k: &Kit) -> El {
                 .px(10.0)
                 .pb(12.0)
                 .gap(2.0)
-                .children(s.update.as_ref().map(|release| {
+                .children(s.newer().map(|release| {
                     Link::new(release.label(s.lang))
                         .variant(LinkVariant::Muted)
                         .underline(LinkUnderline::Always)
@@ -493,6 +493,11 @@ pub fn para(k: &Kit, t: impl Into<String>) -> El {
         .wrap()
 }
 
+/// "Maiores arquivos" está na tela, com o campo de filtro.
+fn filtering(s: &State) -> bool {
+    s.screen == Screen::Explore && s.show == crate::state::Show::Files && s.explore.tree.is_some()
+}
+
 pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
     // Com a busca de ações aberta, os atalhos da tela de trás não valem.
     if s.palette.is_some() {
@@ -526,8 +531,21 @@ pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
             s.analyze(tx);
             true
         }
+        rune::Key::Command('r') if s.screen == Screen::Clean && s.can_recheck() => {
+            s.recheck();
+            true
+        }
         rune::Key::Command('f') if s.screen == Screen::Clean && matches!(s.flow, Flow::Pick) => {
             tx.focus("search", true);
+            true
+        }
+        // Só com o filtro na tela: em outra aba, o Esc não pode mexer no que não se vê.
+        rune::Key::Command('f') if filtering(s) => {
+            tx.focus("find", true);
+            true
+        }
+        rune::Key::Escape if filtering(s) && !s.explore.find.text.is_empty() => {
+            s.explore.find = rune::TextEdit::default();
             true
         }
         rune::Key::Escape

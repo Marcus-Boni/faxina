@@ -126,7 +126,7 @@ pub struct Item {
     pub logical: u64,
     /// Alguma pasta não abriu: o tamanho real pode ser maior.
     pub unread: bool,
-    /// Programas abertos que precisam fechar antes (nome do executável).
+    /// Programas abertos que precisam fechar antes, pelo nome que a pessoa conhece.
     pub close_first: Vec<String>,
     /// Impede marcar (ex.: Docker desligado), com o que fazer.
     pub blocked: Option<Text>,
@@ -247,6 +247,14 @@ pub struct PlanStep {
     pub item: Item,
     pub lines: Vec<PlanLine>,
     pub warning: Option<Text>,
+    /// Fechar ou abrir um programa mudaria este passo: vale conferir de novo antes de limpar.
+    pub waits: bool,
+}
+impl PlanStep {
+    /// Do jeito que está agora, a limpeza vai fazer este passo.
+    pub fn runs(&self) -> bool {
+        self.item.blocked.is_none() && self.item.close_first.is_empty()
+    }
 }
 /// O resultado da simulação. `clean` só aceita isto: nada é apagado sem ter sido mostrado.
 #[derive(Clone, Debug)]
@@ -290,6 +298,8 @@ pub struct StepResult {
     pub skipped: Vec<Skipped>,
     pub skipped_total: u64,
     pub error: Option<Text>,
+    /// O que o Docker disse que soltou. Fica no disco virtual dele: não entra em `freed`.
+    pub inside: Option<u64>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiskChange {

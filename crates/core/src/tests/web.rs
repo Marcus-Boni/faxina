@@ -233,3 +233,42 @@ fn several_versions_are_only_explained() {
     lab.put("home/.rustup/toolchains/1.99/bin/rustc.exe", "x");
     assert_eq!(guides(&lab), ["node-versions", "rust-versions"]);
 }
+
+/// Cada emulador e cada imagem com o próprio tamanho: é um deles que a pessoa vai tirar.
+#[test]
+fn android_lists_each_emulator_and_image() {
+    let mut lab = Lab::new();
+    lab.var("ANDROID_HOME", "sdk");
+    lab.var("ANDROID_AVD_HOME", "avd");
+    assert!(lab.group(Group::Mobile).is_empty());
+    for f in [
+        "avd/a.avd/data.img",
+        "avd/a.ini",
+        "avd/b.avd/data.img",
+        "avd/b.avd/snapshots/x.bin",
+        "sdk/system-images/android-35/google_apis/x86_64/system.img",
+        "sdk/system-images/android-36/default/x86_64/data/x.bin",
+        "sdk/system-images/android-36/default/x86_64/system.img",
+        // As mais antigas não têm a pasta do meio.
+        "sdk/system-images/android-9/x86/system.img",
+        "sdk/ndk/28.2/source.properties",
+        "sdk/ndk/28.2/toolchains/clang.exe",
+    ] {
+        lab.put(f, "x");
+    }
+    let all = lab.group(Group::Mobile);
+    let what: Vec<Vec<PathBuf>> = all.into_iter().map(|e| e.what).collect();
+    let at = |all: &[&str]| all.iter().map(|p| lab.at(p)).collect::<Vec<_>>();
+    assert_eq!(
+        what,
+        [
+            at(&["avd/a.avd", "avd/b.avd"]),
+            at(&[
+                "sdk/system-images/android-35/google_apis/x86_64",
+                "sdk/system-images/android-36/default/x86_64",
+                "sdk/system-images/android-9/x86",
+                "sdk/ndk/28.2",
+            ]),
+        ]
+    );
+}

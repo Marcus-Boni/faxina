@@ -1,7 +1,7 @@
 use crate::lang::Lang;
 use crate::record::Record;
 use crate::scenes;
-use crate::state::{Flow, Show, State, loose, no_effect};
+use crate::state::{Flow, Screen, Show, State, loose, no_effect};
 use crate::ui::{actions, explore::matching, matching as acts, on_key, view};
 use faxina_core::{AnalyzeEvent, CleanEvent, Group, Plan, Risk, Size, StepResult, Text};
 use rune::prefs::Prefs;
@@ -189,6 +189,89 @@ fn rows_stay_put_while_measuring() {
         s.on_analyzed(true);
         assert_eq!(order(&s) == before, touched);
     }
+}
+
+/// Quem fecha o programa não pode ter de voltar à lista e simular tudo outra vez.
+#[test]
+fn a_closed_program_can_be_checked_again() {
+    let has = |rt: &Runtime<State>, t: &str| format!("{:?}", rt.elements()).contains(t);
+    let size = (1080.0, 1400.0);
+    // A linha diz o que fechar sem esconder o que se perde, nas duas listas.
+    for compact in [false, true] {
+        let mut s = state();
+        scenes::results(&mut s);
+        s.compact = compact;
+        let mut rt = Runtime::new(s, view, size, Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.settle_all();
+        assert!(has(
+            &rt,
+            "Feche antes: Microsoft Edge. Sites abrem mais devagar"
+        ));
+    }
+
+    let rt = show(scenes::docker_review, size, true);
+    assert!(!has(&rt, "Conferir de novo") && !rt.state.can_recheck());
+    let mut rt = show(scenes::open_program, size, true);
+    assert!(has(&rt, "Conferir de novo") && !has(&rt, "Ainda há programa aberto"));
+    // Confere o que foi simulado, mesmo que a escolha tenha mudado depois.
+    rt.state.checked.clear();
+    press(&mut rt, Key::Command('r'), false);
+    let sent: Vec<_> = rt.state.sent.iter().map(|i| &*i.id).collect();
+    assert_eq!(sent, ["edge"]);
+    assert!(rt.state.rechecked && has(&rt, "Ainda há programa aberto"));
+
+    // Fechado: a simulação e a lista param de pedir.
+    let Flow::Review(plan) = &rt.state.flow else {
+        panic!()
+    };
+    let mut plan = plan.clone();
+    plan.steps[0].item.close_first.clear();
+    plan.steps[0].waits = false;
+    rt.update(|s, _| s.reviewed(plan));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert!(!has(&rt, "Conferir de novo") && !has(&rt, "Ainda há programa aberto"));
+    let edge = rt.state.items.iter().find(|i| i.id == "edge").unwrap();
+    assert!(edge.close_first.is_empty());
+
+    // Com a confirmação aberta, nada troca o plano por baixo dela.
+    let mut s = state();
+    scenes::open_program(&mut s);
+    s.confirm = true;
+    s.recheck();
+    assert!(!s.rechecked);
+}
+
+/// O que o Docker solta não volta para o Windows: "Apagar 0 B" e um visto com 0 B pareciam defeito.
+#[test]
+fn docker_says_where_the_space_goes() {
+    let has = |rt: &Runtime<State>, t: &str| format!("{:?}", rt.elements()).contains(t);
+    let size = (1080.0, 900.0);
+    let list = show(scenes::docker, size, true);
+    assert!(has(&list, "1 item · até 14,1 GB ficam no Docker"));
+    let mut rt = show(scenes::docker_review, size, true);
+    assert!(has(&rt, "Limpar o Docker") && !has(&rt, "Apagar 0 B"));
+    rt.state.confirm = true;
+    rt.update(|_, _| {});
+    rt.frame(1.0 / 60.0);
+    assert!(has(&rt, "Limpar o Docker?"));
+    let done = show(scenes::docker_done, size, true);
+    assert!(has(&done, "O Docker soltou 9,2 GB"));
+
+    // Com outro item junto, o botão diz quanto volta ao Windows, sem somar o Docker.
+    let both = |s: &mut State| {
+        scenes::docker(s);
+        s.toggle("npm");
+    };
+    let rt = show(both, size, true);
+    assert!(has(
+        &rt,
+        "2 itens · até 1,6 GB · até 14,1 GB ficam no Docker"
+    ));
+    let mut s = state();
+    both(&mut s);
+    assert_eq!(s.chosen_bytes() - s.docker_bytes(), s.gain_on('C'));
 }
 
 #[test]
@@ -495,6 +578,213 @@ fn folders_can_be_walked_with_the_keyboard() {
     assert_eq!(rt.state.explore.at, 2);
 }
 
+/// Tirar no X e desfazer deixa a lista e o que está gravado como antes: mesma ordem, mesmos dias, e a detecção ligada.
+#[test]
+fn removing_from_a_settings_list_can_be_undone() {
+    let mut rt = show(scenes::settings, (1080.0, 2400.0), true);
+    let rule = |folder: &str, days| faxina_core::Rule {
+        folder: folder.into(),
+        beside: "*.xyz".into(),
+        days,
+    };
+    let rules = vec![rule("um", 60), rule("dois", 15)];
+    let limits = vec![(r"C:\a".into(), 15), (r"C:\b".into(), 60)];
+    let folders: Vec<std::path::PathBuf> = vec![r"C:\p".into(), r"C:\q".into()];
+    rt.state.detected = folders.clone();
+    let (r, l, f) = (rules.clone(), limits.clone(), folders.clone());
+    rt.update(move |s, tx| {
+        s.set_rules(r, tx);
+        s.set_limits(l, tx);
+        s.set_protected(f, tx);
+    });
+    let saved = |s: &State| {
+        (
+            s.prefs.get::<Vec<(String, String, u32)>>("regras"),
+            s.prefs.get::<Vec<(String, u32)>>("prazos"),
+            s.prefs.get::<Vec<String>>("protegidas"),
+            s.prefs.get::<Vec<String>>("pastas"),
+        )
+    };
+    let before = saved(&rt.state);
+    assert!(before.0.is_some() && before.3.is_none());
+    rt.update(|s, tx| {
+        s.remove_rule(0, tx);
+        s.remove_limit(0, tx);
+        s.remove_protected(0, tx);
+        s.remove_root(0, tx);
+    });
+    rt.settle_all();
+    let s = &rt.state;
+    assert_eq!(
+        (s.rules.len(), s.limits.len(), s.protected.len()),
+        (1, 1, 1)
+    );
+    assert!(s.roots.as_ref().is_some_and(|v| v.len() == 1));
+    assert_ne!(saved(s), before);
+    for list in ["rules", "limits", "protected", "roots"] {
+        rt.click(&format!("{list}-undo"));
+        rt.settle_all();
+        assert_eq!(focus(&rt), format!("{list}-add"));
+    }
+    let s = &rt.state;
+    assert!(s.rules == rules && s.limits == limits && s.protected == folders);
+    // No automático de novo, e não numa lista escolhida igual à de antes.
+    assert!(s.roots.is_none() && s.removed.is_empty());
+    assert_eq!(saved(s), before);
+}
+
+/// O desfazer devolve a lista inteira: não pode sobrar depois de outra mudança nela, nem ao sair de Ajustes.
+#[test]
+fn an_undo_in_settings_does_not_outlive_its_list() {
+    let mut rt = show(scenes::settings, (1080.0, 2400.0), true);
+    let folders = |all: &[&str]| all.iter().map(|&p| p.into()).collect::<Vec<_>>();
+    let three = folders(&[r"C:\a", r"C:\b", r"C:\c"]);
+    rt.update(move |s, tx| s.set_protected(three, tx));
+    // A última linha some e leva o foco junto: ele vai para o desfazer.
+    rt.update(|s, tx| s.remove_protected(2, tx));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "protected-undo");
+    let add = folders(&[r"C:\a", r"C:\d"]);
+    rt.update(move |s, tx| s.set_protected(add, tx));
+    assert!(rt.state.removed.is_empty());
+    rt.update(|s, tx| s.remove_protected(0, tx));
+    // Durante uma limpeza a lista não muda, e o desfazer continua lá para depois.
+    let flow = std::mem::replace(&mut rt.state.flow, Flow::Pick);
+    scenes::cleaning(&mut rt.state);
+    rt.update(|s, tx| {
+        s.undo_removal("protected", tx);
+        s.remove_protected(0, tx);
+    });
+    assert_eq!(rt.state.protected, folders(&[r"C:\d"]));
+    rt.state.flow = flow;
+    rt.state.enter(Screen::Settings);
+    assert!(rt.state.removed.contains_key("protected"));
+    rt.state.enter(Screen::Clean);
+    assert!(rt.state.removed.is_empty());
+}
+
+#[test]
+fn loose_files_open_the_list_of_what_is_directly_in_the_folder() {
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    rt.update(|s, tx| s.open_folder(0, tx));
+    rt.frame(1.0);
+    rt.settle_all();
+    // Users, Program Files e os arquivos soltos.
+    rt.click("2");
+    rt.frame(1.0);
+    rt.settle_all();
+    let total = |rt: &Runtime<State>| {
+        let mut all = rt.elements().into_iter();
+        let total = all.find(|e| e.key.as_deref() == Some("total")).unwrap();
+        total.text.unwrap()
+    };
+    assert_eq!(rt.state.show, Show::Files);
+    assert_eq!(rt.state.explore.find.text, r"C:\");
+    assert_eq!(focus(&rt), "input");
+    assert!(total(&rt).starts_with("1 arquivo · "), "{}", total(&rt));
+    // Varrer o mesmo disco mantém o filtro. Em outro, este caminho não existe e a lista viria vazia.
+    rt.state.explore.letter = 'C';
+    for (letter, find) in [('C', r"C:\"), ('D', "")] {
+        let tree = rt.state.explore.tree.clone();
+        rt.update(move |s, tx| {
+            s.start_scan(letter, false, Default::default());
+            s.explore.tree = tree;
+            s.scanned(tx);
+        });
+        assert_eq!(rt.state.explore.find.text, find);
+    }
+    rt.state.explore.find = rune::TextEdit::new(r"C:\");
+    // O mesmo texto escrito pela pessoa filtra como sempre, com as subpastas.
+    rt.state.explore.loose = None;
+    rt.frame(1.0);
+    assert!(total(&rt).starts_with("2 arquivos · "), "{}", total(&rt));
+    // Uma pasta sem nenhum dos maiores arquivos não leva a uma lista vazia.
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    let t = rt.state.explore.tree.as_ref().unwrap();
+    let at = (0..t.folders.len() as u32)
+        .find(|&i| loose(t, i).1 > 0 && !t.big.iter().any(|f| f.folder == i));
+    let row = loose(t, at.unwrap()).0.to_string();
+    rt.state.explore.at = at.unwrap();
+    rt.frame(1.0);
+    rt.settle_all();
+    rt.click(&row);
+    assert_eq!(rt.state.show, Show::Folders);
+}
+
+#[test]
+fn the_file_filter_answers_to_the_same_keys_as_the_list_search() {
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    let typed = |rt: &Runtime<State>| rt.state.explore.find.text.clone();
+    rt.state.explore.find = rune::TextEdit::new("hiber");
+    // Em Pastas o filtro não está na tela: as teclas não mexem nele.
+    press(&mut rt, Key::Escape, false);
+    press(&mut rt, Key::Command('f'), false);
+    assert_eq!(typed(&rt), "hiber");
+    assert_ne!(focus(&rt), "input");
+    rt.state.show = Show::Files;
+    rt.frame(1.0);
+    press(&mut rt, Key::Escape, false);
+    assert_eq!(typed(&rt), "");
+    press(&mut rt, Key::Command('f'), false);
+    assert_eq!(focus(&rt), "input");
+    // A primeira letra faz aparecer o botão de limpar, e o Esc o tira: o campo não perde o foco em nenhum dos dois.
+    press(&mut rt, Key::Text("h".into()), false);
+    press(&mut rt, Key::Text("i".into()), false);
+    assert_eq!((typed(&rt).as_str(), &*focus(&rt)), ("hi", "input"));
+    press(&mut rt, Key::Escape, false);
+    assert_eq!((typed(&rt).as_str(), &*focus(&rt)), ("", "input"));
+    rt.state.explore.find = rune::TextEdit::new("hiber");
+    rt.frame(1.0);
+    rt.click("clear");
+    assert_eq!(typed(&rt), "");
+    // Com uma simulação aberta na Limpeza, o Esc daqui não a descarta.
+    scenes::review(&mut rt.state);
+    (rt.state.screen, rt.state.show) = (Screen::Explore, Show::Files);
+    rt.state.explore.find = rune::TextEdit::new("hiber");
+    rt.frame(1.0);
+    // No campo, o primeiro limpa e o segundo sai dele. Fora do campo, quem responde é a tela.
+    for _ in 0..2 {
+        press(&mut rt, Key::Escape, false);
+        assert!(typed(&rt).is_empty() && matches!(rt.state.flow, Flow::Review(_)));
+    }
+    assert_ne!(focus(&rt), "input");
+    rt.state.explore.find = rune::TextEdit::new("hiber");
+    rt.frame(1.0);
+    for _ in 0..2 {
+        press(&mut rt, Key::Escape, false);
+        assert!(typed(&rt).is_empty() && matches!(rt.state.flow, Flow::Review(_)));
+    }
+}
+
+/// Quem vai tirar um emulador vê primeiro o que mais pesa. Com um caminho só, o tamanho já está na linha.
+#[test]
+fn guides_show_the_size_of_each_place() {
+    let mut rt = show(scenes::results, (1080.0, 900.0), true);
+    let mut sizes = |id: &str| {
+        rt.update(|s, tx| s.open_item(id, tx));
+        rt.frame(1.0);
+        rt.settle_all();
+        let all = rt.elements().into_iter();
+        let all = all.filter(|e| e.key.as_deref() == Some("bytes"));
+        all.filter_map(|e| e.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(sizes("avd"), ["4,1 GB", "2,4 GB"]);
+    assert!(sizes("unused:roaming:editor-antigo").is_empty());
+    // Só seis cabem: a última linha diz quanto somam as outras, para a conta fechar com o total.
+    let avd = rt.state.items.iter_mut().find(|i| i.id == "avd").unwrap();
+    let small = faxina_core::Place {
+        bytes: 1 << 30,
+        ..avd.places[0].clone()
+    };
+    avd.places.extend(vec![small; 6]);
+    rt.update(|s, tx| s.open_item("avd", tx));
+    rt.frame(1.0);
+    rt.settle_all();
+    let mut all = rt.elements().into_iter().filter_map(|e| e.text);
+    assert!(all.any(|t| t == "+ 2 itens · 2,0 GB"));
+}
+
 #[test]
 fn backspace_edits_the_filter_instead_of_leaving_the_folder() {
     let mut rt = show(scenes::tree, (1080.0, 660.0), true);
@@ -516,10 +806,10 @@ fn loose_files_are_placed_by_size_and_large_files_are_found_by_name_or_folder() 
     scenes::tree(&mut s);
     let t = s.explore.tree.as_ref().unwrap();
     assert_eq!((loose(t, 0).0, loose(t, 1).0), (2, 1));
-    assert_eq!(matching(t, " HIBER "), [1]);
-    assert_eq!(matching(t, "appdata"), [0]);
-    assert_eq!(matching(t, ""), [0, 1]);
-    assert!(matching(t, "xyz").is_empty());
+    assert_eq!(matching(t, " HIBER ", false), [1]);
+    assert_eq!(matching(t, "appdata", false), [0]);
+    assert_eq!(matching(t, "", false), [0, 1]);
+    assert!(matching(t, "xyz", false).is_empty());
 }
 
 #[test]
@@ -635,6 +925,98 @@ fn the_end_of_a_scan_keeps_the_focus_on_the_page() {
     assert_eq!(focus(&rt), "input");
 }
 
+/// A varredura leva minutos: parar outra no meio, recusar a permissão ou dar erro não pode apagar a que já veio.
+#[test]
+fn an_unfinished_scan_gives_back_the_one_on_screen() {
+    let scan = |rt: &mut Runtime<State>, end: fn(&mut State, &mut rune::Tx)| {
+        rt.update(|s, tx| {
+            s.start_scan('C', true, Default::default());
+            tx.focus("stop", true);
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.explore.tree.is_none());
+        rt.update(end);
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+    };
+    let failed: fn(&mut State, &mut rune::Tx) = |s, tx| {
+        s.explore.error = Some(Text::same("sem permissão"));
+        s.scanned(tx);
+    };
+    let warned = |rt: &Runtime<State>| {
+        let all = rt.elements();
+        all.iter().any(|e| e.key.as_deref() == Some("scan-error"))
+    };
+    for end in [|s: &mut State, tx: &mut rune::Tx| s.stop_scan(tx), failed] {
+        let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+        rt.state.explore.at = 7;
+        scan(&mut rt, end);
+        let e = &rt.state.explore;
+        assert!(e.tree.is_some() && e.scanning.is_none() && e.at == 7 && !e.turbo);
+        assert_eq!(warned(&rt), rt.state.explore.error.is_some());
+        assert_eq!(focus(&rt), "0");
+    }
+    // O aviso já lido não acompanha a pessoa de pasta em pasta.
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    scan(&mut rt, failed);
+    assert!(warned(&rt));
+    rt.update(|s, tx| s.open_folder(5, tx));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert!(!warned(&rt));
+
+    // Uma limpeza que termina no meio envelhece também a varredura guardada.
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    scan(&mut rt, |s, tx| {
+        let step = StepResult {
+            removed: 1,
+            ..Default::default()
+        };
+        let report = faxina_core::Report {
+            steps: vec![step],
+            ..Default::default()
+        };
+        s.finish(report, tx);
+        s.stop_scan(tx);
+    });
+    assert!(rt.state.explore.tree.is_some() && rt.state.explore.old);
+}
+
+/// Varrer de novo é para ver o que mudou ali, não para começar da raiz outra vez.
+#[test]
+fn a_new_scan_opens_the_same_folder() {
+    let ended = |change: fn(&mut faxina_core::disk::tree::Tree)| {
+        let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+        rt.state.explore.at = 9; // Users\ana\AppData\Local
+        rt.state.explore.find = rune::TextEdit::new("hiber");
+        let mut new = (**rt.state.explore.tree.as_ref().unwrap()).clone();
+        change(&mut new);
+        rt.update(|s, tx| {
+            s.start_scan('C', false, Default::default());
+            s.explore.tree = Some(std::sync::Arc::new(new));
+            s.scanned(tx);
+        });
+        let e = &rt.state.explore;
+        assert!(e.last.is_none() && e.find.text == "hiber");
+        (e.at, e.tree.as_ref().unwrap().path(e.at))
+    };
+    // As pastas mudam de número de uma varredura para outra; o caminho não.
+    let (at, path) = ended(|t| {
+        let mut moved = t.folders[9].clone();
+        moved.children.clear();
+        t.folders.push(moved);
+        let last = t.folders.len() as u32 - 1;
+        t.folders[7].children = vec![10, 11, last];
+    });
+    assert!(
+        at == 17 && path.ends_with(r"Users\ana\AppData\Local"),
+        "{path:?}"
+    );
+    // Sumiu: vale a de cima.
+    let (at, _) = ended(|t| t.folders[7].children = vec![10, 11]);
+    assert_eq!(at, 7);
+}
+
 /// Outro disco e outro filtro são outras listas: começam do maior.
 #[test]
 fn a_new_list_starts_at_the_top() {
@@ -694,8 +1076,8 @@ fn update_does_not_take_focus_and_opens_only_its_release() {
         assert_eq!(focus(&rt), "simulate");
         assert!(spoken(&rt, "update").is_empty());
         let body = br#"{"tag_name":"v0.6.0","draft":false,"prerelease":false,"html_url":"https://example.org"}"#;
-        let release = crate::update::newer("0.5.0", body).unwrap();
-        rt.update(move |s, tx| s.offer_update(release, tx));
+        let latest = crate::update::compare("0.5.0", body);
+        rt.update(move |s, tx| s.checked_for_update(latest, tx));
         rt.frame(0.0);
         rt.settle_all();
         assert_eq!(spoken(&rt, "update"), "Versão 0.6.0 disponível");
@@ -716,20 +1098,52 @@ fn update_does_not_take_focus_and_opens_only_its_release() {
 }
 
 #[test]
-fn disabling_update_checks_persists_and_ignores_a_late_response() {
+fn disabling_update_checks_persists_and_hides_a_late_response() {
+    use crate::update::Latest;
     let mut rt = show(scenes::settings, (1080.0, 1600.0), true);
+    rt.update(|s, _| s.latest = Latest::Asking);
     assert!(rt.state.check_updates);
     rt.click("check-updates");
     rt.frame(0.0);
     assert!(!rt.state.check_updates);
     let mut sample = state();
     scenes::update(&mut sample);
-    let release = sample.update.unwrap();
-    rt.update(move |s, tx| s.offer_update(release, tx));
+    rt.update(move |s, tx| s.checked_for_update(sample.latest, tx));
+    let seen = |rt: &mut Runtime<State>| {
+        rt.frame(1.0);
+        rt.settle_all();
+        format!("{:?}", rt.elements())
+    };
+    let off = seen(&mut rt);
+    assert!(off.contains("A verificação está desligada.") && !off.contains("99.0.0"));
+    // Religar traz o que já se sabia, na lateral e em Ajustes.
+    rt.click("check-updates");
+    let on = seen(&mut rt);
+    assert_eq!(spoken(&rt, "update"), "Versão 99.0.0 disponível");
+    assert!(on.contains("Versão 99.0.0 disponível. Para atualizar, baixe o ZIP"));
+    rt.click("check-updates");
     rt.frame(0.0);
-    assert!(rt.state.update.is_none());
     let prefs = std::mem::replace(&mut rt.state.prefs, Prefs::memory());
     assert!(!State::new(prefs, Lang::Pt).check_updates);
+}
+
+#[test]
+fn settings_tell_a_failed_check_from_the_latest_version() {
+    use crate::update::Latest;
+    let mut rt = show(scenes::settings, (1080.0, 1600.0), true);
+    for (latest, said) in [
+        (Latest::Unasked, "na próxima vez que abrir"),
+        (Latest::Asking, "Verificando…"),
+        (Latest::Installed, "Você tem a versão mais nova."),
+        (Latest::Failed, "Não deu para verificar ao abrir."),
+    ] {
+        rt.update(move |s, _| s.latest = latest);
+        rt.frame(1.0);
+        assert!(format!("{:?}", rt.elements()).contains(said), "{said}");
+    }
+    // Quem procura "atualizar" no Ctrl+K acha o caminho mesmo sem versão nova.
+    let found = crate::ui::matching(&rt.state, "atualizar");
+    assert_eq!(found.len(), 1);
 }
 
 #[test]
@@ -737,9 +1151,9 @@ fn disabling_update_checks_persists_and_ignores_a_late_response() {
 fn update_from_github_opens_the_published_page() {
     let body = crate::update::latest().expect("GitHub indisponível");
     let data: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let release = crate::update::newer("0.5.0", &body).unwrap();
+    let latest = crate::update::compare("0.5.0", &body);
     let mut rt = show(scenes::results, crate::ui::SMALLEST, true);
-    rt.update(move |s, tx| s.offer_update(release, tx));
+    rt.update(move |s, tx| s.checked_for_update(latest, tx));
     rt.frame(0.0);
     rt.settle_all();
     let label = spoken(&rt, "update");
@@ -882,6 +1296,8 @@ fn a_goal_goes_from_the_safest_and_never_picks_what_it_should_not() {
     let short = missing(&s).unwrap();
     let sum: u64 = s.chosen().map(|i| i.size.bytes()).sum();
     assert!(short.bytes == 30 * GB - sum && !short.more);
+    // Só o que a meta marcaria com o programa fechado.
+    assert_eq!(short.closing, of(&s, "edge").size.bytes());
     for id in [
         "claude",
         "lixeira",
@@ -1065,6 +1481,8 @@ fn the_search_works_from_the_keyboard() {
     assert_eq!(rt.state.search.text, "npm");
     press(&mut rt, Key::Escape, false);
     assert!(rt.state.search.text.is_empty());
+    // O cursor fica no campo, para digitar outra coisa.
+    assert_eq!(focus(&rt), "input");
     // Também com o cursor fora do campo.
     press(&mut rt, Key::Escape, false);
     rt.state.search = rune::TextEdit::new("npm");
@@ -1885,6 +2303,237 @@ fn the_rest_opens_the_list_where_the_map_stopped() {
     assert_eq!(focus(&rt), m.shown.to_string());
 }
 
+#[test]
+fn folders_left_out_offer_the_scan_that_reads_them() {
+    let seen = |of: fn(&mut State)| {
+        let rt = show(of, (1080.0, 740.0), true);
+        let button = rt
+            .elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("rescan-turbo"));
+        (format!("{:?}", rt.elements()), button)
+    };
+    let (said, button) = seen(scenes::missing);
+    assert!(said.contains("214 pastas") && said.contains("Cerca de 20,0 GB") && button);
+    // Sem diferença que valha dizer, ou com tamanhos de antes de uma limpeza, só a contagem.
+    assert!(!seen(scenes::tree).0.contains("Cerca de"));
+    let old = |s: &mut State| {
+        scenes::missing(s);
+        s.explore.old = true;
+    };
+    assert!(!seen(old).0.contains("Cerca de"));
+    // Com permissão, o que falta não é permissão.
+    let (said, button) = seen(scene("pastas-com-permissao"));
+    assert!(said.contains("3 registros do disco") && !said.contains("permissão") && !button);
+    // Só o índice de um disco NTFS pode ser lido assim.
+    let fat = |s: &mut State| {
+        scenes::missing(s);
+        s.volumes[0].ntfs = false;
+    };
+    assert!(!seen(fat).1);
+}
+
+/// Confirma a simulação e termina a limpeza como na cena "relatorio": "temp" pela metade, "uv" com erro, o resto inteiro.
+fn cleaned(before: fn(&mut State)) -> Runtime<State> {
+    let mut rt = show(scenes::review, (1080.0, 1700.0), true);
+    rt.update(move |s, tx| {
+        before(s);
+        s.confirm = true;
+        let plan = s.approved().unwrap();
+        s.asked = plan.steps.into_iter().map(|p| p.item).collect();
+        let mut sample = state();
+        scenes::done(&mut sample);
+        let Flow::Done(report, _) = sample.flow else {
+            unreachable!()
+        };
+        s.analyzing = None;
+        s.finish(report, tx);
+    });
+    rt.frame(1.0);
+    rt.settle_all();
+    rt
+}
+fn listed(s: &State) -> Vec<&str> {
+    let mut ids: Vec<&str> = s.items.iter().map(|i| i.id.as_str()).collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn the_list_comes_back_after_a_cleanup_without_what_left() {
+    // O npm saiu inteiro e levou o que estava dentro dele; do temp saiu só uma parte.
+    let mut rt = cleaned(|s| {
+        let at = |path: &str, whole| faxina_core::Place {
+            path: path.into(),
+            bytes: 1 << 30,
+            whole,
+        };
+        let mut put = |id: &str, places| {
+            s.items.iter_mut().find(|i| i.id == id).unwrap().places = places;
+        };
+        put("npm", vec![at(r"C:\npm", true)]);
+        put("lixeira", vec![at(r"c:\NPM\sub", true)]);
+        put("edge", vec![at(r"C:\npm\a", true), at(r"C:\npm2", true)]);
+        put("temp", vec![at(r"C:\temp", true)]);
+    });
+    assert!(rt.state.items.is_empty() && rt.state.can_return());
+    rt.click("return");
+    rt.frame(1.0);
+    rt.settle_all();
+    let s = &rt.state;
+    assert!(matches!(s.flow, Flow::Pick) && s.checked.is_empty() && !s.outdated());
+    let left = [
+        "avd",
+        "docker",
+        "edge",
+        "p2",
+        "temp",
+        "unused:roaming:editor-antigo",
+        "uv",
+    ];
+    assert_eq!(listed(s), left);
+    let one = |id: &str| s.items.iter().find(|i| i.id == id).unwrap();
+    assert_eq!(one("edge").size, Size::UpTo(1 << 30));
+    assert!(one("edge").places.len() == 1 && one("temp").places.is_empty());
+    // O que ficou pela metade só tem um teto, até a simulação medir de novo.
+    let size = |id: &str| s.items.iter().find(|i| i.id == id).unwrap().size;
+    assert!(!matches!(size("temp"), Size::Exact(_)) && matches!(size("p2"), Size::Exact(_)));
+    // As duas etapas são uma limpeza só em "Igual à última".
+    rt.update(|s, _| {
+        s.toggle("p2");
+        assert!(s.can_simulate());
+        s.flow = Flow::Review(Plan {
+            steps: vec![],
+            estimate: 0,
+        });
+        s.confirm = true;
+        s.approved().unwrap();
+    });
+    let last = &rt.state.memory.last().unwrap().1;
+    assert!(last.contains(&"npm".into()) && last.contains(&"biome".into()));
+}
+
+#[test]
+fn an_unfinished_or_outdated_list_does_not_come_back() {
+    assert!(
+        !cleaned(|s| s.analyzing = Some(Default::default()))
+            .state
+            .can_return()
+    );
+    assert!(!cleaned(|s| s.partial = true).state.can_return());
+    let mut rt = cleaned(|_| {});
+    rt.update(|s, tx| s.set_days(60, tx));
+    assert!(!rt.state.can_return());
+    rt.update(|s, tx| s.return_to_list(tx));
+    assert!(matches!(rt.state.flow, Flow::Done(..)));
+}
+
+#[test]
+fn giving_up_a_retry_leaves_the_whole_list() {
+    let mut rt = cleaned(|_| {});
+    rt.update(|s, _| {
+        let Flow::Done(r, _) = &s.flow else {
+            unreachable!()
+        };
+        let items: Vec<_> = s.unfinished(r).into_iter().cloned().collect();
+        s.list_again(&items);
+    });
+    let s = &rt.state;
+    assert!(s.items.len() == 8 && s.checked.len() == 2 && !s.outdated() && s.again);
+    // Com um ajuste novo a lista não vale mais: fica só o que faltou, como antes.
+    let mut rt = cleaned(|_| {});
+    rt.update(|s, tx| {
+        s.set_days(60, tx);
+        let one = s.asked[..1].to_vec();
+        s.list_again(&one);
+    });
+    assert!(rt.state.items.len() == 1 && rt.state.partial);
+}
+
+#[test]
+fn missing_project_folders_are_told_and_lead_to_settings() {
+    let row = |rt: &Runtime<State>| {
+        let mut all = rt.elements().into_iter();
+        all.any(|e| e.key.as_deref() == Some("pick-roots"))
+    };
+    let mut rt = show(scenes::without_projects, (1080.0, 1700.0), true);
+    assert!(row(&rt));
+    // Só depois de procurar, e só para quem quer ver os projetos.
+    type Change = fn(&mut State);
+    let hide: [(Change, Change); 4] = [
+        (
+            |s| s.analyzing = Some(Default::default()),
+            |s| s.analyzing = None,
+        ),
+        (|s| s.stale = true, |s| s.stale = false),
+        (
+            |s| s.show_group(Group::Projects, false),
+            |s| s.show_all_groups(),
+        ),
+        (
+            |s| s.detected = vec!["C:/projetos".into()],
+            |s| s.detected.clear(),
+        ),
+    ];
+    for (on, off) in hide {
+        rt.update(move |s, _| on(s));
+        rt.frame(1.0);
+        rt.settle_all();
+        assert!(!row(&rt));
+        rt.update(move |s, _| off(s));
+        rt.frame(1.0);
+        rt.settle_all();
+        assert!(row(&rt));
+    }
+    rt.click("pick-roots");
+    rt.frame(0.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "roots-add");
+    let said = |rt: &Runtime<State>| {
+        format!("{:?}", rt.elements()).contains("Nenhuma pasta encontrada automaticamente.")
+    };
+    assert!(said(&rt));
+    // Tirar todas as pastas é escolha da pessoa: ali a frase é outra.
+    rt.update(|s, _| s.roots = Some(vec![]));
+    rt.frame(1.0);
+    assert!(!said(&rt));
+}
+
+#[test]
+fn a_rule_says_what_it_found() {
+    let mut rt = show(scenes::rules, (1080.0, 1700.0), true);
+    let seen = |rt: &mut Runtime<State>, change: fn(&mut State)| {
+        rt.update(move |s, _| change(s));
+        rt.frame(1.0);
+        format!("{:?}", rt.elements())
+    };
+    let said = seen(&mut rt, |_| {});
+    assert!(said.contains("2 projetos, 1,2 GB") && said.contains("Nada para limpar agora"));
+    let said = seen(&mut rt, |s| {
+        let it = s.items.iter_mut().find(|i| i.id.starts_with("rule/"));
+        it.unwrap().size = Size::UpTo(GB);
+    });
+    assert!(said.contains("2 projetos, até 1,3 GB"));
+    let said = seen(&mut rt, |s| s.analyzing = Some(Default::default()));
+    assert!(said.contains("Procurando…") && !said.contains("projetos, até"));
+    // Com a lista incompleta, "nada" seria mentira.
+    let quiet: [fn(&mut State); 3] = [
+        |s| (s.analyzing, s.stale) = (None, true),
+        |s| {
+            s.stale = false;
+            s.hidden.insert(Group::Projects);
+        },
+        |s| {
+            s.hidden.clear();
+            s.flow = Flow::Done(Default::default(), vec![]);
+        },
+    ];
+    for change in quiet {
+        let said = seen(&mut rt, change);
+        assert!(!said.contains("projetos, até") && !said.contains("Nada para limpar agora"));
+    }
+}
+
 /// O nome da pasta de cada marca, com quanto dela pode sair.
 fn painted(s: &State) -> Vec<(String, u64)> {
     let t = s.explore.tree.as_ref().unwrap();
@@ -1989,6 +2638,86 @@ fn the_list_says_what_the_map_paints() {
     }
     // Sem nada para limpar, nada é prometido.
     assert_eq!(spoken(&map, "m-11"), "LocalLow, 1,2 GB");
+}
+
+#[test]
+fn the_blue_leads_to_its_items_in_the_list() {
+    let mut rt = show(scene("mapa"), (1080.0, 740.0), true);
+    let before = rt.state.checked.clone();
+    // A pasta aberta no Explorar e o que a Limpeza tem nela.
+    let blue = rt.state.explore.marks.as_ref().unwrap();
+    assert!(blue.contains_key(&rt.state.explore.at));
+    let named = format!("{:?}", rt.elements());
+    assert!(
+        named.contains("dá para limpar · Cópias repetidas do Biome"),
+        "{named}"
+    );
+    rt.click("to-clean");
+    rt.frame(1.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "input");
+    let s = &rt.state;
+    assert!(s.screen == Screen::Clean && s.checked == before);
+    let rows: Vec<&str> = s.rows().map(|i| i.id.as_str()).collect();
+    assert!(rows.contains(&"temp") && rows.contains(&"biome") && rows.len() < s.items.len());
+    // Vale o caminho inteiro de uma pasta, e não um pedaço do nome dela.
+    let found = |s: &mut State, path: &str| {
+        s.search = rune::TextEdit::new(path);
+        s.rows().any(|i| i.id == "temp")
+    };
+    let s = &mut rt.state;
+    assert!(found(s, r"c:\users\ANA\AppData\Local\Temp\bun-1234\"));
+    assert!(!found(s, r"C:\Users\ana\AppData\Local\Tem"));
+}
+
+#[test]
+fn only_a_folder_with_blue_and_an_open_list_lead_to_clean_up() {
+    let has = |change: fn(&mut State)| {
+        let mut rt = show(scene("mapa"), (1080.0, 740.0), true);
+        rt.update(move |s, _| change(s));
+        rt.frame(1.0);
+        let mut all = rt.elements().into_iter();
+        all.any(|e| e.key.as_deref() == Some("to-clean"))
+    };
+    assert!(has(|_| {}));
+    assert!(!has(|s| s.explore.marks = Some([].into())));
+    assert!(!has(|s| s.explore.marks = None));
+    assert!(!has(|s| s.flow = Flow::Done(Default::default(), vec![])));
+    assert!(!has(|s| s.show = Show::Files));
+}
+
+#[test]
+fn history_opens_the_item_in_the_list() {
+    let mut rt = show(scenes::history, (1080.0, 1600.0), true);
+    let before = rt.state.checked.clone();
+    rt.click("go");
+    rt.frame(1.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "more");
+    let s = &rt.state;
+    let open = s.open.clone().unwrap();
+    assert!(s.screen == Screen::Clean && s.checked == before);
+    assert!(s.rows().any(|i| i.id == open));
+    // Na menor janela o item fica bem abaixo do começo da lista.
+    let mut rt = show(scenes::history, crate::ui::SMALLEST, true);
+    rt.click("go");
+    rt.frame(1.0);
+    rt.settle_all();
+    let rect = |key: &str| {
+        let mut all = rt.elements().into_iter();
+        all.find(|e| e.key.as_deref() == Some(key)).unwrap().rect
+    };
+    let ([_, y, _, h], [_, top, _, tall]) = (rect(&format!("i-{open}")), rect("list"));
+    assert!(
+        y >= top - 1.0 && y + h <= top + tall + 1.0,
+        "{y} {h} em {top} {tall}"
+    );
+    // O que não está na lista de agora não leva a lugar nenhum.
+    let mut rt = show(scenes::history, (1080.0, 1600.0), true);
+    rt.update(|s, _| s.items.clear());
+    rt.frame(1.0);
+    let mut all = rt.elements().into_iter();
+    assert!(!all.any(|e| e.key.as_deref() == Some("go")));
 }
 
 #[test]

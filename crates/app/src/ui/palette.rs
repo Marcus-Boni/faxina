@@ -69,6 +69,14 @@ pub fn actions(s: &State) -> Vec<Action> {
         };
         add(name.into(), "Esc", Box::new(run));
     }
+    if s.can_recheck() {
+        let name = l.t("Conferir a simulação de novo", "Check the preview again");
+        let run = |s: &mut State, _: &mut Tx| {
+            s.enter(Screen::Clean);
+            s.recheck();
+        };
+        add(name.into(), "Ctrl+R", Box::new(run));
+    }
     if pick || matches!(s.flow, Flow::Done(..)) {
         let run = |s: &mut State, tx: &mut Tx| {
             s.enter(Screen::Clean);
@@ -99,7 +107,15 @@ pub fn actions(s: &State) -> Vec<Action> {
             s.enter(Screen::Clean);
             s.retry();
         };
-        let name = l.t("Tentar de novo o que faltou", "Retry what is left");
+        let name = l.t("Tentar o que faltou", "Retry what is left");
+        add(name.into(), "", Box::new(run));
+    }
+    if s.can_return() {
+        let run = |s: &mut State, tx: &mut Tx| {
+            s.enter(Screen::Clean);
+            s.return_to_list(tx);
+        };
+        let name = l.t("Voltar à lista da limpeza", "Back to the cleanup list");
         add(name.into(), "", Box::new(run));
     }
     if pick {
@@ -264,7 +280,10 @@ pub fn actions(s: &State) -> Vec<Action> {
     }
     let name = l.t("Abrir a pasta de registros", "Open the records folder");
     add(name.into(), "", Box::new(open_records));
-    let name = l.t("Ver versões no navegador", "See versions in the browser");
+    let name = l.t(
+        "Atualizar o Faxina: ver versões no navegador",
+        "Update Faxina: see versions in the browser",
+    );
     add(name.into(), "", Box::new(open_versions));
     all
 }

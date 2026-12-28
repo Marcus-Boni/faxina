@@ -2,6 +2,7 @@
 use crate::lang::Lang;
 use crate::memory::Trouble;
 use crate::state::{Flow, Preset, Run, RunStep, Screen, Show, State};
+use crate::update::Latest;
 use faxina_core::disk::tree::{BigFile, Folder, Mode, Tree};
 use faxina_core::{
     Action, Cancel, DiskChange, Group, Item, Place, Plan, PlanLine, PlanStep, Report, Risk, Rule,
@@ -21,6 +22,11 @@ pub const ALL: &[Scene] = &[
             i.group == Group::Projects || i.group == Group::Containers || i.group == Group::Mobile
         });
         s.open = Some("p2".into());
+    }),
+    ("detalhes-emuladores", |s| {
+        results(s);
+        s.items.retain(|i| i.group == Group::Mobile);
+        s.open = Some("avd".into());
     }),
     ("vale-olhar", |s| {
         results(s);
@@ -165,6 +171,32 @@ pub const ALL: &[Scene] = &[
         let lost = lost.unwrap().clone();
         plan.steps.extend(vec![lost; 12]);
     }),
+    ("fechar-antes", open_program),
+    ("fechar-antes-de-novo", |s| {
+        open_program(s);
+        s.rechecked = true;
+    }),
+    ("fechar-antes-en", |s| {
+        open_program(s);
+        s.rechecked = true;
+        s.lang = Lang::En;
+    }),
+    ("docker", docker),
+    ("docker-disco", |s| {
+        docker(s);
+        s.items.retain(|i| i.group == Group::Containers);
+        s.open = Some("docker-disk".into());
+    }),
+    ("docker-simulacao", docker_review),
+    ("docker-confirmar", |s| {
+        docker_review(s);
+        s.confirm = true;
+    }),
+    ("docker-relatorio", docker_done),
+    ("docker-relatorio-en", |s| {
+        docker_done(s);
+        s.lang = Lang::En;
+    }),
     ("limpando", cleaning),
     ("relatorio", done),
     ("relatorio-sem-registro", |s| {
@@ -206,6 +238,16 @@ pub const ALL: &[Scene] = &[
     ("explorar", explore_start),
     ("varrendo", scanning),
     ("pastas", tree),
+    ("pastas-sem-permissao", missing),
+    ("pastas-sem-permissao-en", |s| {
+        missing(s);
+        s.lang = Lang::En;
+    }),
+    ("pastas-com-permissao", |s| {
+        missing(s);
+        let t = Arc::make_mut(s.explore.tree.as_mut().unwrap());
+        (t.mode, t.unread) = (Mode::Mft, 3);
+    }),
     ("pastas-limpaveis", |s| painted(s, 7, Show::Folders)),
     ("mapa", |s| painted(s, 7, Show::Map)),
     ("mapa-en", |s| {
@@ -229,6 +271,12 @@ pub const ALL: &[Scene] = &[
         tree(s);
         s.show = Show::Files;
         s.explore.find = rune::TextEdit::new("hiber");
+    }),
+    ("arquivos-soltos", |s| {
+        tree(s);
+        s.show = Show::Files;
+        s.explore.find = rune::TextEdit::new(r"C:\");
+        s.explore.loose = Some(r"C:\".into());
     }),
     ("arquivos-nenhum", |s| {
         tree(s);
@@ -292,6 +340,19 @@ pub const ALL: &[Scene] = &[
         s.open = Some("npm".into());
     }),
     ("ajustes", settings),
+    ("ajustes-atualizacao", |s| {
+        update(s);
+        settings(s);
+    }),
+    ("ajustes-atualizacao-en", |s| {
+        update(s);
+        settings(s);
+        s.lang = Lang::En;
+    }),
+    ("ajustes-sem-resposta", |s| {
+        settings(s);
+        s.latest = Latest::Failed;
+    }),
     ("ajustes-protegidas", |s| {
         settings(s);
         s.protected = vec![
@@ -322,19 +383,18 @@ pub const ALL: &[Scene] = &[
     ("regra-na-lista", |s| {
         results(s);
         s.items.retain(|i| i.group == Group::Projects);
-        let mut it = s.items[0].clone();
-        it.id = r"rule/obj/*.csproj:C:\Users\ana\projetos\loja".into();
-        it.name = Text::new("loja · obj (sua regra)", "loja · obj (your rule)");
-        it.action = Action::Delete {
-            paths: vec![r"C:\Users\ana\projetos\loja\src\obj".into()],
-        };
-        it.consequence = Text::new(
-            "Uma regra sua achou esta pasta. O git não guarda cópia dela e o Faxina não sabe como refazer.",
-            "One of your rules found this folder. Git keeps no copy of it and Faxina does not know how to rebuild it.",
-        );
-        (it.risk, it.by_hand, it.preselect) = (Risk::Loss, true, false);
+        let it = ruled("loja", 4.0);
         s.open = Some(it.id.clone());
         s.items.insert(0, it);
+    }),
+    ("sem-projetos", without_projects),
+    ("sem-projetos-en", |s| {
+        without_projects(s);
+        s.lang = Lang::En;
+    }),
+    ("ajustes-sem-projetos", |s| {
+        without_projects(s);
+        s.screen = Screen::Settings;
     }),
     ("ajustes-perdidos", |s| {
         s.lost_settings = true;
@@ -375,6 +435,10 @@ pub const ALL: &[Scene] = &[
 ];
 
 fn disks(s: &mut State) {
+    s.detected = vec![
+        r"C:\Users\ana\projetos".into(),
+        r"C:\Users\ana\trabalho\clientes".into(),
+    ];
     s.volumes = vec![
         Volume {
             letter: 'C',
@@ -444,9 +508,9 @@ fn gb(x: f64) -> u64 {
 
 pub fn update(s: &mut State) {
     results(s);
-    s.update = crate::update::newer(
-        "0.5.0",
-        br#"{"tag_name":"v0.6.0","draft":false,"prerelease":false}"#,
+    s.latest = crate::update::compare(
+        env!("CARGO_PKG_VERSION"),
+        br#"{"tag_name":"v99.0.0","draft":false,"prerelease":false}"#,
     );
 }
 
@@ -632,6 +696,12 @@ pub fn results(s: &mut State) {
         std::path::Path::new(r"C:\Users\ana\AppData\Roaming\Editor Antigo"),
         gb(1.9),
     )];
+    items[11].places = [("Tablet", 2.4), ("Pixel_9", 4.1)]
+        .map(|(name, size)| {
+            let at = format!(r"C:\Users\ana\.android\avd\{name}.avd");
+            place(std::path::Path::new(&at), gb(size))
+        })
+        .into();
     items[5].idle_days = Some(35);
     items[6].idle_days = Some(107);
     items[6].logical = gb(1.1);
@@ -639,7 +709,7 @@ pub fn results(s: &mut State) {
         "A maior parte só volta depois do pnpm store prune, que roda em seguida.",
         "Most of it returns only after pnpm store prune, which runs next.",
     ));
-    items[8].close_first = vec!["msedge.exe".into()];
+    items[8].close_first = vec!["Microsoft Edge".into()];
     items[8].preselect = false;
     items[9].blocked = Some(Text::new(
         "O Docker está fechado. Abra o Docker Desktop e analise de novo.",
@@ -726,7 +796,36 @@ fn moving_back(s: &mut State) {
     s.items.iter_mut().find(|i| i.id == "npm").unwrap().disk = Some('D');
     s.open = Some("npm".into());
 }
-fn rules(s: &mut State) {
+/// Nenhuma pasta de projetos neste computador.
+pub fn without_projects(s: &mut State) {
+    results(s);
+    s.items.retain(|i| i.group != Group::Projects);
+    s.detected.clear();
+}
+/// O que a regra "obj ao lado de *.csproj" achou em um projeto.
+fn ruled(project: &str, size: f64) -> Item {
+    let mut it = item(
+        &format!(r"rule/obj/*.csproj:C:\Users\ana\projetos\{project}"),
+        Group::Projects,
+        Risk::Loss,
+        Text {
+            pt: format!("{project} · obj (sua regra)").into(),
+            en: format!("{project} · obj (your rule)").into(),
+        },
+        Text::new(
+            "Uma regra sua achou esta pasta. O git não guarda cópia dela e o Faxina não sabe como refazer.",
+            "One of your rules found this folder. Git keeps no copy of it and Faxina does not know how to rebuild it.",
+        ),
+        Size::Exact(gb(size)),
+        del(&format!(r"projetos\{project}\src\obj")),
+    );
+    (it.by_hand, it.idle_days) = (true, Some(107));
+    it
+}
+pub fn rules(s: &mut State) {
+    results(s);
+    s.items
+        .extend([ruled("loja", 0.9), ruled("api-pagamentos", 0.3)]);
     settings(s);
     let rule = |folder: &str, beside: &str, days| Rule {
         folder: folder.into(),
@@ -852,7 +951,11 @@ fn plan(s: &State) -> Plan {
     let steps: Vec<_> = s
         .chosen()
         .map(|i| PlanStep {
-            gain: i.size.bytes(),
+            gain: match i.group {
+                Group::Containers => 0,
+                _ if !i.close_first.is_empty() => 0,
+                _ => i.size.bytes(),
+            },
             lines: match &i.action {
                 Action::Delete { paths } => paths
                     .iter()
@@ -867,17 +970,24 @@ fn plan(s: &State) -> Plan {
                 }],
                 _ => vec![],
             },
-            warning: (i.id == "biome").then(|| {
-                Text::new(
+            waits: i.id == "biome" || !i.close_first.is_empty(),
+            warning: match &*i.id {
+                "edge" => Some(Text::new(
+                    "Feche antes: Microsoft Edge. Com isso aberto, este passo não será feito.",
+                    "Close first: Microsoft Edge. While it is open, this step is skipped.",
+                )),
+                "biome" => Some(Text::new(
                     "O VS Code está aberto. Arquivos em uso serão pulados.",
                     "VS Code is open. Files in use will be skipped.",
-                )
-            }),
+                )),
+                "docker-prune" => i.note.clone(),
+                _ => None,
+            },
             item: i.clone(),
         })
         .collect();
     Plan {
-        estimate: steps.iter().map(|p| p.item.size.bytes()).sum(),
+        estimate: steps.iter().map(|p| p.gain).sum(),
         steps,
     }
 }
@@ -885,6 +995,14 @@ pub fn review(s: &mut State) {
     results(s);
     s.toggle("p1");
     s.toggle("claude");
+    s.flow = Flow::Review(plan(s));
+}
+/// Só o cache de um navegador aberto: nada roda até fechar.
+pub fn open_program(s: &mut State) {
+    results(s);
+    s.checked.clear();
+    s.toggle("edge");
+    s.simulate();
     s.flow = Flow::Review(plan(s));
 }
 /// Dois itens com mais caminhos do que cabem de uma vez.
@@ -913,6 +1031,61 @@ fn result(p: &PlanStep) -> StepResult {
         removed: 1200,
         ..Default::default()
     }
+}
+/// O Docker aberto, com espaço para soltar, e só ele marcado.
+pub fn docker(s: &mut State) {
+    results(s);
+    let i = s.items.iter_mut().find(|i| i.id == "docker").unwrap();
+    i.id = "docker-prune".into();
+    i.name = Text::new(
+        "Docker: contêineres parados e sobras de compilação",
+        "Docker: stopped containers and build leftovers",
+    );
+    (i.blocked, i.risk) = (None, Risk::Loss);
+    (i.size, i.logical) = (Size::UpTo(gb(14.1)), gb(14.1));
+    i.note = Some(Text::new(
+        "O espaço volta para o Docker, não direto para o Windows.",
+        "Space returns to Docker, not directly to Windows.",
+    ));
+    let mut disk = i.clone();
+    disk.id = "docker-disk".into();
+    disk.name = Text::new("Disco virtual do Docker", "Docker virtual disk");
+    disk.consequence = Text::new(
+        "Nada se perde: compactar só devolve ao Windows o espaço já livre dentro do Docker.",
+        "Nothing is lost: compacting only returns to Windows the space already free inside Docker.",
+    );
+    disk.action = Action::Guide(Text::new(
+        "Limpe o Docker, feche o Docker Desktop e rode no Terminal como administrador:\nwsl --shutdown\ndiskpart",
+        "Clean Docker, quit Docker Desktop and run in Terminal as administrator:\nwsl --shutdown\ndiskpart",
+    ));
+    (disk.size, disk.logical, disk.note) = (Size::Unknown, gb(26.7), None);
+    s.on_analyze(faxina_core::AnalyzeEvent::Item(Box::new(disk)));
+    s.on_analyzed(true);
+    s.checked.clear();
+    s.toggle("docker-prune");
+}
+pub fn docker_review(s: &mut State) {
+    docker(s);
+    s.flow = Flow::Review(plan(s));
+}
+pub fn docker_done(s: &mut State) {
+    docker_review(s);
+    let plan = plan(s);
+    let mut step = result(&plan.steps[0]);
+    (step.freed, step.removed, step.inside) = (0, 0, Some(gb(9.2)));
+    s.asked = plan.steps.into_iter().map(|p| p.item).collect();
+    s.record = crate::record::Status::Complete(r"C:\registros\limpeza.txt".into());
+    let free = s.volumes[0].free;
+    let report = Report {
+        disks: vec![DiskChange {
+            letter: 'C',
+            before: free,
+            after: free,
+        }],
+        steps: vec![step],
+        cancelled: false,
+    };
+    s.flow = Flow::Done(report, s.volumes.clone());
 }
 /// O projeto mora em D:, o resto em C:.
 fn on_two_disks(s: &mut State) {
@@ -995,18 +1168,17 @@ pub fn done(s: &mut State) {
     steps[1].freed = 0;
     let before = s.volumes[0].free;
     s.volumes[0].free += steps.iter().map(|x| x.freed).sum::<u64>();
-    s.flow = Flow::Done(
-        Report {
-            disks: vec![DiskChange {
-                letter: 'C',
-                before,
-                after: s.volumes[0].free,
-            }],
-            steps,
-            cancelled: false,
-        },
-        s.volumes.clone(),
-    );
+    let report = Report {
+        disks: vec![DiskChange {
+            letter: 'C',
+            before,
+            after: s.volumes[0].free,
+        }],
+        steps,
+        cancelled: false,
+    };
+    s.rest = Some(s.left(&report));
+    s.flow = Flow::Done(report, s.volumes.clone());
 }
 /// Um dos temas de contraste que vêm no Windows 11.
 fn night_sky() -> rune::SystemContrast {
@@ -1083,6 +1255,11 @@ pub fn tree(s: &mut State) {
     }));
     s.explore.at = 1;
 }
+/// A varredura comum deixou 20 GB de fora.
+pub fn missing(s: &mut State) {
+    tree(s);
+    s.explore.used = gb(467.5);
+}
 /// Uma pasta aberta com a lista da Limpeza já pronta.
 fn painted(s: &mut State, at: u32, show: Show) {
     results(s);
@@ -1112,9 +1289,8 @@ pub fn many_folders(s: &mut State, n: u32) {
 }
 pub fn settings(s: &mut State) {
     disks(s);
+    if s.latest == Latest::Unasked {
+        s.latest = Latest::Installed;
+    }
     s.screen = Screen::Settings;
-    s.detected = vec![
-        r"C:\Users\ana\projetos".into(),
-        r"C:\Users\ana\trabalho\clientes".into(),
-    ];
 }

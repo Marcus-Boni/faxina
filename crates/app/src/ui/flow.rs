@@ -4,7 +4,7 @@ use crate::icons;
 use crate::lang::Lang;
 use crate::state::{Run, State};
 use crate::theme;
-use faxina_core::{Item, Plan, Report, Risk, StepResult};
+use faxina_core::{Group, Item, Plan, Report, Risk, StepResult};
 use rune::tok::motion;
 use rune::{El, Transition, Tx, col, icon, row, spacer, text};
 use rune_kit::{
@@ -18,9 +18,16 @@ fn page(k: &Kit, key: &'static str, head: El, body: El, foot: El) -> El {
         .child(foot)
 }
 
+/// Só o Docker vai rodar: nada volta ao Windows agora, e "Apagar 0 B" não diria o que acontece.
+fn only_docker(plan: &Plan) -> bool {
+    let mut runs = plan.steps.iter().filter(|p| p.runs()).peekable();
+    runs.peek().is_some() && runs.all(|p| p.item.group == Group::Containers)
+}
+
 pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
     let l = s.lang;
     let total = l.size(plan.estimate);
+    let docker = only_docker(plan);
     let head = col()
         .gap(18.0)
         .child(
@@ -33,7 +40,13 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
                 ))
                 .child(para(
                     k,
-                    if l == Lang::Pt {
+                    if docker {
+                        l.t(
+                            "Confira o que será feito, na ordem. O espaço livre do Windows não muda agora.",
+                            "Check what will happen, in order. Free space in Windows does not change now.",
+                        )
+                        .into()
+                    } else if l == Lang::Pt {
                         format!("Confira o que será feito, na ordem. Ganho estimado: até {total}.")
                     } else {
                         format!("Check what will happen, in order. Estimated gain: up to {total}.")
@@ -54,6 +67,15 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
                                 format!("{n} items were still being measured and were left out.")
                             }
                         },
+                    )
+                }))
+                .children((s.rechecked && plan.steps.iter().any(|p| !p.item.close_first.is_empty())).then(|| {
+                    para(
+                        k,
+                        l.t(
+                            "Ainda há programa aberto. Fechar a janela pode não bastar: veja também os ícones perto do relógio.",
+                            "A program is still open. Closing its window may not be enough: check the icons near the clock too.",
+                        ),
                     )
                 })),
         )
@@ -144,6 +166,16 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
             )
     }));
     let foot = footer(k)
+        .children(plan.steps.iter().any(|p| p.waits).then(|| {
+            Button::new(l.t("Conferir de novo", "Check again"))
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::ExtraLarge)
+                .icon(&icons::REFRESH)
+                .shortcut("ctrl+r")
+                .on_press(|s: &mut State| s.recheck())
+                .build(k)
+                .key("recheck")
+        }))
         .child(spacer())
         .child(
             Button::new(l.t("Voltar", "Back"))
@@ -154,14 +186,19 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("back"),
         )
         .child(
-            Button::new(format!("{} {total}", l.t("Apagar", "Delete")))
-                .skin(theme::primary(k))
-                .control_size(ControlSize::ExtraLarge)
-                .icon(&icons::TRASH)
-                .disabled(plan.steps.is_empty())
-                .on_press(|s: &mut State| s.confirm = true)
-                .build(k)
-                .key("delete"),
+            Button::new(if docker {
+                l.t("Limpar o Docker", "Clean Docker").to_owned()
+            } else {
+                format!("{} {total}", l.t("Apagar", "Delete"))
+            })
+            .skin(theme::primary(k))
+            .control_size(ControlSize::ExtraLarge)
+            .icon(&icons::TRASH)
+            // Fechado o programa agora, o número mostrado já não valeria: primeiro, conferir de novo.
+            .disabled(!plan.steps.iter().any(|p| p.runs()))
+            .on_press(|s: &mut State| s.confirm = true)
+            .build(k)
+            .key("delete"),
         );
     confirm(s, plan, k, layer);
     page(k, "review", head, body, foot)
@@ -198,7 +235,9 @@ fn confirm(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) {
         );
     let mut d = Dialog::alert(
         "confirm",
-        if l == Lang::Pt {
+        if only_docker(plan) {
+            l.t("Limpar o Docker?", "Clean Docker?").to_owned()
+        } else if l == Lang::Pt {
             format!("Apagar {total}?")
         } else {
             format!("Delete {total}?")
@@ -472,12 +511,20 @@ pub fn done(s: &State, r: &Report, k: &Kit) -> El {
         }))
         .child(spacer())
         .children((!s.unfinished(r).is_empty()).then(|| {
-            Button::new(l.t("Tentar de novo o que faltou", "Retry what is left"))
+            Button::new(l.t("Tentar o que faltou", "Retry what is left"))
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::ExtraLarge)
                 .on_press(|s: &mut State| s.retry())
                 .build(k)
                 .key("retry")
+        }))
+        .children(s.can_return().then(|| {
+            Button::new(l.t("Voltar à lista", "Back to the list"))
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::ExtraLarge)
+                .on_press(|s: &mut State, tx: &mut Tx| s.return_to_list(tx))
+                .build(k)
+                .key("return")
         }))
         .child(
             Button::new(l.t("Analisar de novo", "Analyze again"))
@@ -584,6 +631,7 @@ fn result(s: &State, k: &Kit, i: usize, x: &StepResult) -> El {
                                 .wrap()
                                 .w_full()
                         }))
+                        .children(crate::record::inside_docker(l, x).map(small))
                         .children(kept)
                         .children(x.skipped.iter().take(5).enumerate().map(|(j, p)| {
                             let held = if p.held_by.is_empty() {

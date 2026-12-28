@@ -3,9 +3,9 @@ use super::{heading, para};
 use crate::icons;
 use crate::lang::Lang;
 use crate::map::{self, Block, Map, Mark, Tile};
-use crate::state::{ROW, Show, State, loose};
+use crate::state::{Flow, ROW, Show, State, loose};
 use crate::theme;
-use faxina_core::disk::tree::Tree;
+use faxina_core::disk::tree::{Mode, Tree};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Progress,
@@ -99,7 +99,7 @@ fn start(s: &State, k: &Kit, ntfs: bool) -> El {
             .child(act)
     };
     col().key("start").w_full().max_w(720.0)
-        .children(s.explore.error.as_ref().map(|e| Callout::warning().title(l.text(e).to_owned()).build(k)))
+        .children(trouble(s, k))
         .children(ntfs.then(|| option("turbo", &icons::BOLT, l.t("Varredura turbo", "Turbo scan"),
             l.t("Lê o índice do disco de uma vez. O Windows pede permissão de administrador, usada só para ler.", "Reads the disk index at once. Windows asks for administrator permission, used only to read."),
             Button::new(l.t("Varrer com permissão", "Scan with permission")).skin(theme::primary(k)).control_size(ControlSize::ExtraLarge).icon(&icons::SHIELD)
@@ -108,6 +108,13 @@ fn start(s: &State, k: &Kit, ntfs: bool) -> El {
         .child(option("walk", &glyphs::FOLDER, l.t("Varredura comum", "Regular scan"),
             l.t("Abre pasta por pasta, sem permissão especial. Pode levar alguns minutos em um disco cheio.", "Opens folder by folder, with no special permission. May take a few minutes on a full disk."),
             Button::new(l.t("Varrer", "Scan")).variant(ButtonVariant::Outline).control_size(ControlSize::ExtraLarge).on_press(|s: &mut State, tx: &mut Tx| s.scan(false, tx)).build(k).key("go-walk")))
+}
+
+/// Por que a última varredura não veio.
+fn trouble(s: &State, k: &Kit) -> Option<El> {
+    let e = s.explore.error.as_ref()?;
+    let said = s.lang.text(e).to_owned();
+    Some(Callout::warning().title(said).build(k).key("scan-error"))
 }
 
 fn scanning(s: &State, k: &Kit) -> El {
@@ -213,9 +220,22 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
         });
     let files = s.show == Show::Files;
     let found = if files {
-        matching(t, &e.find.text)
+        matching(t, &e.find.text, e.only_loose())
     } else {
         vec![]
+    };
+    let filtered = files && !e.find.text.trim().is_empty();
+    let total = if filtered {
+        let bytes = found.iter().map(|&i| t.big[i].physical).sum();
+        let n = match found.len() {
+            1 => l.t("1 arquivo", "1 file").to_owned(),
+            n => format!("{} {}", l.count(n as u64), l.t("arquivos", "files")),
+        };
+        format!("{n} · {}", l.size(bytes))
+    } else if files {
+        l.size(t.folders[0].physical)
+    } else {
+        l.size(here.physical)
     };
     let (loose_at, loose) = loose(t, e.at);
     let count = if files {
@@ -274,10 +294,11 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                                 name: f.name.to_string(),
                                 under: None,
                                 mark: mark_of(s, t, Tile::Folder(id), 0),
+                                who: owner(s, t, Tile::Folder(id)),
                                 physical: f.physical,
                                 logical: f.logical,
                                 of: here.physical,
-                                open: Some(id),
+                                open: Some(Tile::Folder(id)),
                                 path: Some(t.path(id)),
                             },
                         )
@@ -295,10 +316,13 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                                 .into(),
                             under: None,
                             mark: mark_of(s, t, Tile::Loose, loose),
+                            who: owner(s, t, Tile::Loose),
                             physical: loose,
                             logical: loose,
                             of: here.physical,
-                            open: None,
+                            // Só entram na outra lista os maiores do disco: sem nenhum deles aqui, ela viria vazia.
+                            open: (t.big.iter().any(|f| f.folder == s.explore.at))
+                                .then_some(Tile::Loose),
                             path: Some(t.path(s.explore.at)),
                         },
                     ),
@@ -311,6 +335,7 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
         .min_h(0.0)
         .w_full()
         .gap(12.0)
+        .children(trouble(s, k))
         .child(
             row()
                 .w_full()
@@ -343,24 +368,40 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                         .children((!files).then_some(crumbs).into_iter().flatten())
                         .children(files.then(|| {
                             let name = l.t("Filtrar por nome ou pasta", "Filter by name or folder");
-                            TextInput::new(&e.find)
+                            let find = TextInput::new(&e.find)
                                 .placeholder(name)
                                 .label(name)
                                 .width(None)
-                                .on_edit(|s: &mut State| &mut s.explore.find)
-                                .build(k)
-                                .key("find")
-                                .max_w(280.0)
+                                // O campo usaria o Esc só para sair; primeiro ele limpa o filtro, como fora do campo.
+                                .on_key_preview(|s: &mut State, e, tx| {
+                                    let clear = e.key == rune::Key::Escape
+                                        && !s.explore.find.text.is_empty();
+                                    if clear {
+                                        clear_find(s, tx);
+                                    }
+                                    clear
+                                })
+                                .on_edit(|s: &mut State| &mut s.explore.find);
+                            let find = if e.find.text.is_empty() {
+                                find
+                            } else {
+                                find.trailing(
+                                    IconButton::new(k.glyph.close)
+                                        .variant(IconButtonVariant::GhostMuted)
+                                        .label(l.t("Limpar o filtro", "Clear the filter"))
+                                        .on_press(clear_find)
+                                        .build(k)
+                                        .key("clear"),
+                                )
+                            };
+                            find.build(k).key("find").max_w(280.0)
                         })),
                 )
                 .child(
-                    text(l.size(if files {
-                        t.folders[0].physical
-                    } else {
-                        here.physical
-                    }))
-                    .font(theme::num(theme::strong()))
-                    .color(k.c.text_base),
+                    text(total)
+                        .key("total")
+                        .font(theme::num(theme::strong()))
+                        .color(k.c.text_base),
                 ),
         )
         .children(empty)
@@ -368,37 +409,104 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
             Show::Map => blocks(s, k, t),
             _ => k.scroll_bar(list),
         })
-        .children(legend(s, k, t).map(|t| {
-            text(t)
-                .key("legend")
-                .role("status")
-                .min_h(16.0)
+        .children(legend(s, k, t).map(|said| {
+            let blue = e.marks.as_ref().and_then(|m| map::mark(t, m, e.at));
+            let go = blue.is_some() && matches!(s.flow, Flow::Pick);
+            row()
+                .w_full()
+                // A altura do botão, com ou sem ele: a lista e o mapa não mudam de tamanho de uma pasta para outra.
+                .min_h(28.0)
+                .gap(16.0)
+                .center_y()
+                .child(
+                    text(said)
+                        .key("legend")
+                        .role("status")
+                        .font(theme::small())
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .children(go.then(|| {
+                    Button::new(l.t("Ver na Limpeza", "See in Clean up"))
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Large)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.list_folder(tx))
+                        .build(k)
+                        .key("to-clean")
+                }))
+        }))
+        .children((t.unread > 0).then(|| unread(s, k, t)))
+        .pb(12.0)
+}
+
+/// O que ficou fora da conta e, se for por falta de permissão, o botão que resolve.
+fn unread(s: &State, k: &Kit, t: &Tree) -> El {
+    let l = s.lang;
+    let walked = t.mode == Mode::Walk;
+    let mut said = match (t.unread, walked) {
+        (1, true) => l
+            .t(
+                "1 pasta não pôde ser lida sem permissão e ficou fora da conta.",
+                "1 folder could not be read without permission and is not counted.",
+            )
+            .to_owned(),
+        (n, true) => format!(
+            "{} {}",
+            l.count(n),
+            l.t(
+                "pastas não puderam ser lidas sem permissão e ficaram fora da conta.",
+                "folders could not be read without permission and are not counted."
+            )
+        ),
+        // A varredura com permissão lê o índice do disco: o que falta é registro estragado, não pasta fechada.
+        (1, false) => l
+            .t(
+                "1 registro do disco não pôde ser lido e ficou fora da conta.",
+                "1 disk record could not be read and is not counted.",
+            )
+            .to_owned(),
+        (n, false) => format!(
+            "{} {}",
+            l.count(n),
+            l.t(
+                "registros do disco não puderam ser lidos e ficaram fora da conta.",
+                "disk records could not be read and are not counted."
+            )
+        ),
+    };
+    let missing = s.explore.used.saturating_sub(t.folders[0].physical);
+    if walked && !s.explore.old && missing >= 1 << 30 {
+        let size = l.size(missing);
+        said += &match l {
+            Lang::Pt => format!(" Cerca de {size} em uso no disco não aparecem nesta varredura."),
+            Lang::En => format!(" About {size} in use on the drive is missing from this scan."),
+        };
+    }
+    let ntfs = s.drive().is_some_and(|v| v.ntfs);
+    row()
+        .key("unread")
+        .w_full()
+        .gap(16.0)
+        .center_y()
+        .child(
+            text(said)
                 .font(theme::small())
                 .color(k.c.text_muted)
                 .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .children((walked && ntfs).then(|| {
+            Button::new(l.t("Varrer com permissão", "Scan with permission"))
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Large)
+                .icon(&icons::SHIELD)
+                .on_press(|s: &mut State, tx: &mut Tx| s.scan(true, tx))
+                .build(k)
+                .key("rescan-turbo")
         }))
-        .children((t.unread > 0).then(|| {
-            text(match t.unread {
-                1 => l
-                    .t(
-                        "1 pasta não pôde ser lida sem permissão e ficou fora da conta.",
-                        "1 folder could not be read without permission and is not counted.",
-                    )
-                    .into(),
-                n => format!(
-                    "{} {}",
-                    l.count(n),
-                    l.t(
-                        "pastas não puderam ser lidas sem permissão e ficaram fora da conta.",
-                        "folders could not be read without permission and are not counted."
-                    )
-                ),
-            })
-            .font(theme::small())
-            .color(k.c.text_muted)
-            .wrap()
-        }))
-        .pb(12.0)
 }
 
 /// Uma linha que diz o que o azul quer dizer nesta pasta, ou por que ainda não há azul.
@@ -462,11 +570,24 @@ fn legend(s: &State, k: &Kit, t: &Tree) -> Option<String> {
     })
 }
 
-/// "até 32,4 GB dá para limpar"
-fn offer(s: &State, m: Mark) -> String {
+/// "até 32,4 GB dá para limpar · Cache do Edge"
+fn offer(s: &State, m: Mark, who: Option<String>) -> String {
     let l = s.lang;
     let (a, b) = (l.t("até", "up to"), l.t("dá para limpar", "can be cleaned"));
-    format!("{a} {} {b}", l.size(m.bytes))
+    let who = who.map(|w| format!(" · {w}")).unwrap_or_default();
+    format!("{a} {} {b}{who}", l.size(m.bytes))
+}
+
+/// O nome do item da Limpeza que explica o azul de uma linha ou de um bloco, quando é um só.
+fn owner(s: &State, t: &Tree, tile: Tile) -> Option<String> {
+    let at = match tile {
+        Tile::Folder(id) => id,
+        Tile::Loose => s.explore.at,
+        Tile::Rest => return None,
+    };
+    let id = map::owner(t, s.explore.marks.as_ref()?, &s.explore.why, at)?;
+    let it = s.items.iter().find(|i| i.id == id)?;
+    Some(s.lang.text(&it.name).to_owned())
 }
 
 /// O que a Limpeza oferece em uma linha ou em um bloco com `bytes` bytes.
@@ -595,7 +716,7 @@ fn block(s: &State, k: &Kit, t: &Tree, b: &Block, m: &Map) -> El {
             n => format!("{} more folders", l.count(n as u64)),
         },
     };
-    let offer = mark.map(|m| offer(s, m));
+    let offer = mark.map(|m| offer(s, m, owner(s, t, b.tile)));
     let full = [Some(name.clone()), Some(l.size(b.bytes)), offer.clone()];
     let full = full.into_iter().flatten().collect::<Vec<_>>().join(", ");
     let line = |t: String, font, ink| text(t).font(font).color(ink).truncate().w_full();
@@ -656,11 +777,19 @@ fn block(s: &State, k: &Kit, t: &Tree, b: &Block, m: &Map) -> El {
     }
 }
 
-/// Quais dos maiores arquivos têm o texto no nome ou no caminho.
-pub fn matching(t: &Tree, find: &str) -> Vec<usize> {
+fn clear_find(s: &mut State, tx: &mut Tx) {
+    s.explore.find = rune::TextEdit::default();
+    tx.focus("find", tx.focus_visible());
+}
+
+/// Quais dos maiores arquivos têm o texto no nome ou no caminho. `loose` = só os que estão direto nesta pasta.
+pub fn matching(t: &Tree, find: &str, loose: bool) -> Vec<usize> {
     let find = find.trim().to_lowercase();
     let has = |i: &usize| {
         let f = &t.big[*i];
+        if loose {
+            return super::clean::shown(&t.path(f.folder)).to_lowercase() == find;
+        }
         find.is_empty()
             || f.name.to_lowercase().contains(&find)
             || super::clean::shown(&t.path(f.folder))
@@ -674,10 +803,12 @@ struct Line {
     name: String,
     under: Option<String>,
     mark: Option<Mark>,
+    /// O item da Limpeza por trás da marca.
+    who: Option<String>,
     physical: u64,
     logical: u64,
     of: u64,
-    open: Option<u32>,
+    open: Option<Tile>,
     path: Option<PathBuf>,
 }
 
@@ -685,7 +816,7 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
     let l = s.lang;
     let share = |b: u64| (b as f64 / x.of.max(1) as f64).clamp(0.0, 1.0) as f32;
     let blue = x.mark.map_or(0, |m| m.bytes);
-    let offer = x.mark.map(|m| offer(s, m));
+    let offer = x.mark.map(|m| offer(s, m, x.who));
     let apparent = (x.logical > x.physical + x.physical / 10).then(|| {
         format!(
             "{} {}",
@@ -712,7 +843,7 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
         .radius(8.0)
         .child(
             icon(
-                if x.open.is_some() {
+                if matches!(x.open, Some(Tile::Folder(_))) {
                     &glyphs::FOLDER
                 } else {
                     &glyphs::FILE
@@ -731,13 +862,15 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
                         .color(k.c.text_base)
                         .truncate(),
                 )
-                .children(x.under.or(offer).map(|u| {
-                    text(u)
-                        .font(theme::small())
-                        .color(k.c.text_muted)
-                        .truncate_middle()
-                        .w_full()
-                })),
+                .children(
+                    x.under
+                        .map(|u| text(u).truncate_middle())
+                        .or_else(|| {
+                            // O nome do item vem por último: é o que pode ser cortado.
+                            offer.map(|o| text(o).truncate())
+                        })
+                        .map(|u| u.font(theme::small()).color(k.c.text_muted).w_full()),
+                ),
         )
         .children(apparent.map(|t| {
             text(t)
@@ -805,14 +938,17 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
             );
     }
     match x.open {
-        Some(id) => r
+        Some(what) => r
             .role("button")
             .focusable(true)
             .label(label)
             .hover(k.c.hover)
             // Para dentro: a lista corta o que passa da borda dela.
             .focus_ring(2.0, -2.0, k.c.bg_accent)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.open_folder(id, tx)),
+            .on_press(move |s: &mut State, tx: &mut Tx| match what {
+                Tile::Folder(id) => s.open_folder(id, tx),
+                _ => s.list_loose(tx),
+            }),
         None => r,
     }
 }
@@ -827,6 +963,7 @@ fn file_row(s: &State, k: &Kit, t: &Tree, i: usize) -> El {
             name: f.name.to_string(),
             under: Some(super::clean::shown(&folder)),
             mark: None,
+            who: None,
             physical: f.physical,
             logical: f.logical,
             of: t.big[0].physical,

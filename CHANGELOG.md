@@ -4,6 +4,43 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-28
+
+To update, close Faxina and extract the new ZIP. Your settings and cleanup history stay in your Windows profile.
+
+### Added
+
+- Check again, in the preview: after closing a program, repeat the same preview without going back to the list. Also Ctrl+R.
+- When a space goal falls short, Clean up says how much depends on closing open programs.
+- The details of the Docker virtual disk show how much its file takes.
+- Settings says whether you have the latest version, whether the check failed or is off, and how to update when there is a new one. Ctrl+K finds it by "update".
+- Explore offers Scan with permission next to the folders it could not read and, when at least 1 GB is missing, says about how much.
+- See in Clean up, in Explore: opens Clean up with only what is in that folder. When a single item explains the blue, its name shows next to the size. The search in Clean up also takes a folder path.
+- In History, each item that is on the current Clean up list has a button that opens it there, with its details.
+- Back to the list, in the report: returns to what was not cleaned, with nothing selected and without analyzing everything again. It needs a finished analysis and no settings changed since.
+- When there are no project folders to search, Clean up says that idle projects were left out and leads to where you choose a folder.
+- In Settings, each rule of yours shows what it found, as in "2 projects, 1.2 GB".
+- The details of items Faxina only explains show the size of each Rust and Node version, each Android emulator and each system image, largest first.
+- The Faxina button on the taskbar shows when it is working, and flashes when an analysis, a scan, a cleanup or a checkup ends while you are in another window. Stopping one yourself doesn't flash.
+- Undo, in Settings: removing a project folder, a time limit, a rule or a protected folder leaves a line that brings it back as it was, until you change that list or leave Settings.
+- In Explore, Loose files in this folder opens the largest files that are directly in it. With a filter on, Largest files says how many it shows and their total. Ctrl+F goes to the filter and Esc clears it.
+
+### Changed
+
+- Clean up names the program to close in the item's own line, as in "Close first: Microsoft Edge", instead of only in the details and by file name. `close_first` in `faxina list --json` carries the same names.
+- The delete button is off when no step in the preview can run.
+- Giving up on Retry what is left goes back to the whole list, when it is still valid, instead of only to what was left.
+- Same as last time counts two cleanups made from the same analysis as one.
+- Scanning a drive again in Explore opens the folder you were in, instead of the root.
+- Esc clears the search in Clean up and keeps the cursor there, ready to type something else.
+
+### Fixed
+
+- Closing a program after the preview no longer lets its step run in that cleanup. The preview had said it would be left out and the confirmation did not count it; now you check again or try again first.
+- After a scan with permission, Explore no longer blames missing permission for damaged disk records.
+- Stopping a scan in Explore, refusing the permission or hitting an error no longer throws away the scan that was on screen.
+- Cleaning only Docker no longer offers to "Delete 0 B" or reports 0 B without a word. The preview, the report and the record say that the space stays in Docker's virtual disk, and how much Docker released.
+
 ## [0.8.0] - 2026-12-28
 
 To update, close Faxina and extract the new ZIP. Your settings and cleanup history stay in your Windows profile.
@@ -157,7 +194,8 @@ First release.
 - The program is not code-signed, so SmartScreen may warn on first run.
 - Compacting the Docker virtual disk is explained step by step, not automated.
 
-[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Marcus-Boni/faxina/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Marcus-Boni/faxina/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Marcus-Boni/faxina/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Marcus-Boni/faxina/compare/v0.5.0...v0.6.0

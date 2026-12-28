@@ -94,6 +94,24 @@ fn create(dir: &Path, kind: &str) -> io::Result<(PathBuf, File)> {
     Err(last)
 }
 
+/// Para onde foi o espaço que o Docker soltou: os 0 B da linha, sozinhos, pareceriam falha.
+pub fn inside_docker(l: Lang, x: &StepResult) -> Option<String> {
+    if x.id != "docker-prune" || x.error.is_some() {
+        return None;
+    }
+    let much = x.inside.map(|b| l.size(b));
+    Some(match (l, much) {
+        (Lang::Pt, Some(b)) => format!(
+            "O Docker soltou {b}, que ficam no disco virtual dele. Para devolver ao Windows, é preciso compactar esse disco."
+        ),
+        (Lang::Pt, None) => "O que o Docker soltou fica no disco virtual dele. Para devolver ao Windows, é preciso compactar esse disco.".into(),
+        (_, Some(b)) => format!(
+            "Docker released {b}, which stays in its virtual disk. To return it to Windows, that disk must be compacted."
+        ),
+        _ => "What Docker released stays in its virtual disk. To return it to Windows, that disk must be compacted.".into(),
+    })
+}
+
 impl Record {
     pub fn start(dir: &Path, lang: Lang, plan: &Plan) -> io::Result<Self> {
         let (day, time) = now();
@@ -141,6 +159,9 @@ impl Record {
         );
         if let Some(e) = &x.error {
             let _ = writeln!(t, "  {}", l.text(e));
+        }
+        if let Some(where_to) = inside_docker(l, x) {
+            let _ = writeln!(t, "  {where_to}");
         }
         if x.skipped_total > 0 {
             let kept = l.t("Arquivos que ficaram", "Files kept");

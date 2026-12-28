@@ -5,8 +5,8 @@ use crate::memory::Trouble;
 use crate::state::{Flow, State};
 use crate::theme;
 use faxina_core::Size;
-use rune::{El, col, el, row, text};
-use rune_kit::{Divider, Kit};
+use rune::{El, Tx, col, el, row, text};
+use rune_kit::{Divider, IconButton, IconButtonVariant, Kit, glyphs};
 
 const REFILLS: usize = 8;
 const GROWN: usize = 5;
@@ -107,11 +107,14 @@ pub fn view(s: &State, k: &Kit) -> El {
                 Size::Exact(b) if b > 0 => Some(b),
                 _ => None,
             });
-            line(
+            let now = now.map(|b| format!("{} {}", l.size(b), l.t("agora", "now")));
+            let name = l.t(r.pt, r.en);
+            linked(
                 k,
-                l.t(r.pt, r.en),
+                name,
                 format!("{days} · {last}"),
-                now.map(|b| format!("{} {}", l.size(b), l.t("agora", "now"))),
+                now,
+                go(s, k, r.id, name),
             )
         });
         section(
@@ -132,12 +135,9 @@ pub fn view(s: &State, k: &Kit) -> El {
         .collect();
     grown.sort_by_key(|g| std::cmp::Reverse(g.1.by));
     let rows = grown.iter().take(GROWN).map(|(i, c)| {
-        line(
-            k,
-            l.text(&i.name),
-            super::clean::change(s, c),
-            Some(l.size(i.size.bytes())),
-        )
+        let (name, size) = (l.text(&i.name), l.size(i.size.bytes()));
+        let go = go(s, k, &i.id, name);
+        linked(k, name, super::clean::change(s, c), Some(size), go)
     });
     let none = if s.analyzing.is_some() {
         l.t(
@@ -283,7 +283,25 @@ fn section(
         }))
 }
 
+/// O botão que abre o item na Limpeza. Só com ele na lista de agora.
+fn go(s: &State, k: &Kit, id: &str, name: &str) -> Option<El> {
+    let listed = matches!(s.flow, Flow::Pick) && s.visible().any(|i| i.id == id);
+    listed.then(|| {
+        let (what, id) = (s.lang.t("Ver na Limpeza", "See in Clean up"), id.to_owned());
+        IconButton::new(&glyphs::CHEVRON_RIGHT)
+            .variant(IconButtonVariant::GhostMuted)
+            .label(format!("{what}: {name}"))
+            .help(what)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_item(&id, tx))
+            .build(k)
+            .key("go")
+    })
+}
+
 pub fn line(k: &Kit, name: &str, under: String, right: Option<String>) -> El {
+    linked(k, name, under, right, None)
+}
+fn linked(k: &Kit, name: &str, under: String, right: Option<String>, go: Option<El>) -> El {
     col()
         .role("listitem")
         .w_full()
@@ -317,6 +335,7 @@ pub fn line(k: &Kit, name: &str, under: String, right: Option<String>) -> El {
                     text(r)
                         .font(theme::num(theme::strong()))
                         .color(k.c.text_base)
-                })),
+                }))
+                .children(go),
         )
 }

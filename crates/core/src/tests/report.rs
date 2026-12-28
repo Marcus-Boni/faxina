@@ -76,6 +76,7 @@ fn command_that_was_never_simulated_is_refused() {
             item,
             lines: vec![],
             warning: None,
+            waits: false,
         }],
         estimate: 0,
     };
@@ -163,13 +164,20 @@ fn docker_does_not_claim_windows_space() {
     let lab = Lab::new();
     let noise = lab.put("home/noise.bin", &"x".repeat(30_000_000));
     let script = format!(
-        "@if \"%1\"==\"context\" (echo npipe:////./pipe/x) else if \"%2\"==\"prune\" (del \"{}\") else (echo {{}})\r\n",
+        "@if \"%1\"==\"context\" (echo npipe:////./pipe/x) else if \"%2\"==\"prune\" (del \"{}\"& echo Total reclaimed space: 9.264GB) else (echo {{}})\r\n",
         noise.display()
     );
     lab.put("bin/docker.cmd", &script);
-    let r = lab.clean(lab.plan("docker-prune", Group::Containers));
+    let plan = lab.plan("docker-prune", Group::Containers);
+    // Zero sem explicação parece defeito: a simulação diz para onde o espaço vai.
+    let said = plan.steps[0].warning.as_ref().unwrap();
+    assert!(said.pt.contains("volta para o Docker"), "{said:?}");
+    let r = lab.clean(plan);
     assert!(!noise.exists() && r.steps[0].error.is_none());
-    assert_eq!(r.steps[0].freed, 0);
+    assert_eq!(
+        (r.steps[0].freed, r.steps[0].inside),
+        (0, Some(9_264_000_000))
+    );
 }
 
 /// Um contêiner parado depois da simulação não foi mostrado: o comando o levaria junto.
@@ -204,8 +212,20 @@ fn open_program_is_not_in_the_estimate() {
     lab.put("local/Google/Chrome/User Data/Default/Preferences", "{}");
     lab.env.running = || vec!["chrome.exe".into()];
     let plan = lab.plan("browser-cache:chrome", Group::Browsers);
-    assert!(plan.steps[0].warning.is_some());
+    // Quem lê conhece o programa pelo nome, não por "chrome.exe".
+    assert_eq!(plan.steps[0].item.close_first, ["Google Chrome"]);
+    let said = &plan.steps[0].warning.as_ref().unwrap().pt;
+    assert!(said.contains("Feche antes: Google Chrome.") && plan.steps[0].waits);
     assert_eq!(plan.estimate, 0);
+    lab.env.running = Vec::new;
+    // Fechar o programa depois não muda o que foi confirmado: "este passo não será feito".
+    let cache = lab.at("local/Google/Chrome/User Data/Default/Cache/a.bin");
+    let r = lab.clean(plan);
+    let said = r.steps[0].error.as_ref().unwrap();
+    assert!(said.pt.contains("Google Chrome estava aberto") && cache.exists());
+    let plan = lab.plan("browser-cache:chrome", Group::Browsers);
+    assert!(!plan.steps[0].waits);
+    assert!(lab.clean(plan).steps[0].error.is_none() && !cache.exists());
 }
 
 /// Medir de novo o que a análise acabou de medir dobraria a espera.

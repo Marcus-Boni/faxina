@@ -74,7 +74,7 @@ pub(crate) fn editors(env: &Env) -> Vec<Entry> {
                     .into_iter()
                     .chain(web_storage(&dir)),
             )
-            .close(&[&exe]),
+            .close(&[(&exe, label)]),
         );
         out.push(
             Entry::new(
@@ -102,7 +102,7 @@ pub(crate) fn editors(env: &Env) -> Vec<Entry> {
             )
             .delete(spaces.iter().map(|s| s.join("biomejs.biome")))
             .by_hand()
-            .close(&[&exe]),
+            .close(&[(&exe, label)]),
         );
         out.push(
             Entry::new(
@@ -116,7 +116,7 @@ pub(crate) fn editors(env: &Env) -> Vec<Entry> {
                 ),
             )
             .delete(spaces.into_iter().filter(|s| orphan(s, &env.home) || is_leftover(&name_of(s))))
-            .close(&[&exe]),
+            .close(&[(&exe, label)]),
         );
     }
     out
@@ -183,7 +183,7 @@ pub(crate) fn browsers(env: &Env) -> Vec<Entry> {
                     .flat_map(|p| CACHES.map(|c| p.join(c)))
                     .chain(shared),
             )
-            .close(&[exe]),
+            .close(&[(exe, app)]),
         );
         out.push(
             Entry::new(
@@ -198,7 +198,7 @@ pub(crate) fn browsers(env: &Env) -> Vec<Entry> {
             )
             .delete(profiles.iter().flat_map(|p| offline(p)))
             .by_hand()
-            .close(&[exe]),
+            .close(&[(exe, app)]),
         );
     }
     out

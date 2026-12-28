@@ -23,6 +23,19 @@ impl Release {
     }
 }
 
+/// O que se sabe da versão publicada.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Latest {
+    /// Ainda sem consulta desde que o app abriu.
+    #[default]
+    Unasked,
+    Asking,
+    Installed,
+    Newer(Release),
+    /// Sem resposta, ou com uma que não dá para entender.
+    Failed,
+}
+
 // O Faxina publica versões estáveis no formato vX.Y.Z.
 fn numbers(version: &str) -> Option<[u64; 3]> {
     let mut parts = version.split('.');
@@ -37,7 +50,10 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(result)
 }
 
-pub fn newer(installed: &str, body: &[u8]) -> Option<Release> {
+pub fn compare(installed: &str, body: &[u8]) -> Latest {
+    read(installed, body).unwrap_or(Latest::Failed)
+}
+fn read(installed: &str, body: &[u8]) -> Option<Latest> {
     let data: Value = serde_json::from_slice(body).ok()?;
     if data["draft"] != false || data["prerelease"] != false {
         return None;
@@ -45,13 +61,13 @@ pub fn newer(installed: &str, body: &[u8]) -> Option<Release> {
     let tag = data["tag_name"].as_str()?;
     let version = tag.strip_prefix('v').unwrap_or(tag);
     if numbers(version)? <= numbers(installed)? {
-        return None;
+        return Some(Latest::Installed);
     }
     // Nunca abrir um endereço arbitrário vindo da resposta.
-    Some(Release {
+    Some(Latest::Newer(Release {
         version: version.into(),
         url: format!("{RELEASES}/tag/{tag}"),
-    })
+    }))
 }
 
 struct Handle(*mut c_void);
@@ -156,14 +172,16 @@ mod tests {
     fn only_newer_stable_releases_are_offered() {
         let check = |tag: &str| {
             let json = serde_json::json!({"tag_name": tag, "draft": false, "prerelease": false});
-            newer("0.9.2", json.to_string().as_bytes())
+            compare("0.9.2", json.to_string().as_bytes())
         };
         for tag in ["v0.9.3", "0.10.0", "v1.0.0"] {
-            assert!(check(tag).is_some(), "{tag}");
+            assert!(matches!(check(tag), Latest::Newer(_)), "{tag}");
         }
+        for tag in ["v0.9.2", "v0.8.10"] {
+            assert_eq!(check(tag), Latest::Installed, "{tag}");
+        }
+        // O que não se entende não é "você está em dia".
         for tag in [
-            "v0.9.2",
-            "v0.8.10",
             "v0.10",
             "v0.10.0-rc.1",
             "v01.0.0",
@@ -172,7 +190,7 @@ mod tests {
             "v1.0.+1",
             "v1.0.18446744073709551616",
         ] {
-            assert!(check(tag).is_none(), "{tag}");
+            assert_eq!(check(tag), Latest::Failed, "{tag}");
         }
         for body in [
             "",
@@ -182,7 +200,7 @@ mod tests {
             r#"{"tag_name":"v1.0.0","draft":true,"prerelease":false}"#,
             r#"{"tag_name":"v1.0.0","draft":false,"prerelease":true}"#,
         ] {
-            assert!(newer("0.5.0", body.as_bytes()).is_none());
+            assert_eq!(compare("0.5.0", body.as_bytes()), Latest::Failed);
         }
     }
 }
