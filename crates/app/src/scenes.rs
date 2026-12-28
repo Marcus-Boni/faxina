@@ -22,7 +22,27 @@ pub const ALL: &[Scene] = &[
         });
         s.open = Some("p2".into());
     }),
+    ("vale-olhar", |s| {
+        results(s);
+        s.items
+            .retain(|i| i.group == Group::Unused || i.group == Group::Ai);
+        s.open = Some("unused:roaming:editor-antigo".into());
+    }),
     ("analisando", measuring),
+    ("enchendo", |s| {
+        filling(s);
+        s.screen = Screen::Clean;
+    }),
+    ("historico-enchendo", filling),
+    ("historico-enchendo-en", |s| {
+        filling(s);
+        s.lang = Lang::En;
+    }),
+    ("analisando-de-novo", |s| {
+        remembered(s);
+        s.screen = Screen::Clean;
+        still_measuring(s);
+    }),
     ("vazio", |s| {
         disks(s);
     }),
@@ -100,6 +120,37 @@ pub const ALL: &[Scene] = &[
     }),
     ("contraste-historico", |s| {
         history(s);
+        s.forced = Some(night_sky());
+    }),
+    ("checkup", |s| {
+        results(s);
+        s.screen = Screen::Checkup;
+    }),
+    ("checkup-testando", |s| {
+        checkup(s, Some(0), 0);
+        s.checkup = None;
+        s.checking = true;
+    }),
+    ("checkup-certo", |s| checkup(s, Some(0), 1_564)),
+    ("checkup-acumulado", |s| checkup(s, Some(0), 48_210)),
+    ("checkup-problema", |s| checkup(s, Some(18), 262_144)),
+    ("checkup-problema-en", |s| {
+        checkup(s, Some(18), 262_144);
+        s.lang = Lang::En;
+    }),
+    ("checkup-incerto", |s| checkup(s, Some(1), 1_580)),
+    ("checkup-sem-inicio", |s| {
+        checkup(s, Some(0), 1_564);
+        s.lang = Lang::En;
+        s.checkup.as_mut().unwrap().startup.clear();
+    }),
+    ("checkup-sem-teste", |s| checkup(s, None, 1_564)),
+    ("checkup-limpando", |s| {
+        cleaning(s);
+        s.screen = Screen::Checkup;
+    }),
+    ("contraste-checkup", |s| {
+        checkup(s, Some(18), 262_144);
         s.forced = Some(night_sky());
     }),
     ("simulacao", review),
@@ -560,7 +611,27 @@ pub fn results(s: &mut State) {
                 "Open Android Studio, go to Device Manager and delete the ones you don't use.",
             )),
         ),
+        item(
+            "unused:roaming:editor-antigo",
+            Group::Unused,
+            Risk::Loss,
+            Text::same("Editor Antigo"),
+            Text::new(
+                "Pode guardar jogos salvos, projetos ou ajustes. Confira antes de apagar.",
+                "It may hold saved games, projects or settings. Check before deleting.",
+            ),
+            Size::Exact(gb(1.9)),
+            Action::Guide(Text::new(
+                "Nenhum arquivo daqui muda há muito tempo, mas o programa ainda pode estar em uso. O Faxina não apaga esta pasta, porque não sabe o que há nela. Se você não usa mais o programa, desinstale-o em Configurações > Aplicativos. Se já desinstalou, abra a pasta e veja o que ficou.",
+                "No file here has changed in a long time, but the program may still be in use. Faxina does not delete this folder, because it can't tell what is in it. If you no longer use the program, uninstall it in Settings > Apps. If you already did, open the folder and see what was left.",
+            )),
+        ),
     ];
+    items[12].idle_days = Some(305);
+    items[12].places = vec![place(
+        std::path::Path::new(r"C:\Users\ana\AppData\Roaming\Editor Antigo"),
+        gb(1.9),
+    )];
     items[5].idle_days = Some(35);
     items[6].idle_days = Some(107);
     items[6].logical = gb(1.1);
@@ -677,12 +748,96 @@ fn limits(s: &mut State) {
     s.lost = vec![r"C:\Users\ana\clientes".into()];
     s.stray = vec![r"D:\arquivo\contratos".into()];
 }
+fn checkup(s: &mut State, stuck: Option<usize>, kept: u64) {
+    use faxina_core::disk::checkup::{Graphics, Machine};
+    use faxina_core::disk::{memory::Using, startup::Opens};
+    let using = |name: &str, exe: &str, mb: u64, processes, with: &[&str]| Using {
+        name: name.into(),
+        exe: exe.into(),
+        bytes: mb << 20,
+        processes,
+        with: with.iter().map(|&w| w.into()).collect(),
+    };
+    let opens = |name: &str, exe: &str| Opens {
+        name: name.into(),
+        exe: exe.into(),
+    };
+    results(s);
+    s.screen = Screen::Checkup;
+    let card = |name: &str, version: &str, date: &str| Graphics {
+        name: name.into(),
+        version: version.into(),
+        date: Some(date.into()),
+    };
+    s.checkup = Some(faxina_core::checkup::Checkup {
+        stuck,
+        machine: Machine {
+            kept: Some(kept),
+            kernel: Some((3 << 30) + kept * (64 << 10)),
+            up: std::time::Duration::from_secs(32 * 3600),
+        },
+        graphics: vec![
+            card(
+                "Placa integrada Exemplo 780",
+                "32.0.12011.1036",
+                "2025-08-12",
+            ),
+            card("Placa dedicada Exemplo 4060", "31.0.15.5222", "2026-04-03"),
+        ],
+        ram: Some((16 * GB, 5 * GB)),
+        using: vec![
+            using("vmmemWSL", "vmmemWSL", 4_300, 1, &[]),
+            using(
+                "Editor Exemplo",
+                "editor",
+                2_150,
+                47,
+                &["node", "git", "terminal", "python"],
+            ),
+            using("", "", 1_480, 163, &["dwm", "explorer"]),
+            using("Navegador Exemplo", "navegador", 1_240, 22, &[]),
+            using("MsMpEng", "MsMpEng", 410, 1, &[]),
+            using(
+                "Conversas Exemplo",
+                "conversas",
+                380,
+                6,
+                &["conversas-chamada"],
+            ),
+            using("Música Exemplo", "musica", 190, 4, &[]),
+        ],
+        startup: vec![
+            opens("Conversas Exemplo", "conversas"),
+            opens("Música Exemplo", "musica"),
+            opens(
+                "Atualizador de um programa com nome bem comprido, de uma empresa também comprida",
+                "atualizador",
+            ),
+            opens("Painel de som Exemplo", "som"),
+        ],
+    });
+}
+fn filling(s: &mut State) {
+    history(s);
+    let (today, now) = (s.memory.today.clone(), s.volumes.clone());
+    for (day, more) in [("11-28", 21), ("12-04", 17), ("12-10", 12), ("12-17", 6)] {
+        s.memory.today = format!("2026-{day}");
+        let mut then = now.clone();
+        then[0].free += more * GB;
+        s.memory.measured(&then);
+    }
+    s.memory.today = today;
+    s.memory.measured(&now);
+}
 pub fn history(s: &mut State) {
     remembered(s);
     s.screen = Screen::History;
 }
 fn measuring(s: &mut State) {
     results(s);
+    still_measuring(s);
+}
+fn still_measuring(s: &mut State) {
     for i in s
         .items
         .iter_mut()

@@ -108,6 +108,18 @@ fn node(env: &Env) -> Vec<Entry> {
         "firefox",
     ];
     let browsers = browsers.map(|b| pieces(&puppeteer.join(b), &usual.join(b), pieces::puppeteer));
+    let usual_cypress = local.join(r"Cypress\Cache");
+    let usual_electron = local.join(r"electron\Cache");
+    let builder = local.join(r"electron-builder\Cache");
+    let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    let mut electron = pieces(
+        &env.dir("ELECTRON_CONFIG_CACHE", usual_electron.clone()),
+        &usual_electron,
+        pieces::electron,
+    );
+    // As duas podem ser a mesma pasta: o que já está em uma não conta de novo.
+    electron.retain(|p| !low(p).starts_with(low(&builder)));
+    electron.push(builder);
     let mut out = vec![
         npm_cache,
         // `npm cache npx rm` só existe no npm 11 e apaga até o que está rodando. Aqui, a pasta de quem está rodando fica.
@@ -136,6 +148,21 @@ fn node(env: &Env) -> Vec<Entry> {
             "To use it again, run npx puppeteer browsers install.",
         )
         .delete(browsers.concat()),
+        rebuild(
+            "cypress",
+            Text::new("Versões do Cypress", "Cypress versions"),
+            "Antes de testar de novo, rode npx cypress install no projeto.",
+            "Before testing again, run npx cypress install in the project.",
+        )
+        .delete(pieces(
+            &env.dir("CYPRESS_CACHE_FOLDER", usual_cypress.clone()),
+            &usual_cypress,
+            pieces::cypress,
+        )),
+        // O electron-builder guarda à parte o que usa para montar instaladores.
+        safe("electron", "Pacotes baixados do Electron", "Downloaded Electron packages").delete(
+            electron,
+        ),
     ];
     out.extend(apps::playwright(env));
     // Só as listas de versões: `dlx` guarda programas inteiros.

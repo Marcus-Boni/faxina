@@ -16,7 +16,7 @@ pub(crate) fn group(env: &Env, g: Group, cancel: &AtomicBool) -> Vec<Entry> {
     let mut all = match g {
         Group::System => system(env, cancel),
         Group::Packages => packages::all(env),
-        Group::Projects => vec![],
+        Group::Projects | Group::Unused => vec![],
         Group::Editors => apps::editors(env),
         Group::Browsers => {
             let mut all = apps::browsers(env);
@@ -39,7 +39,7 @@ pub(crate) fn group(env: &Env, g: Group, cancel: &AtomicBool) -> Vec<Entry> {
 /// O que já foi procurado nesta rodada: simular dez itens do mesmo grupo não o procura dez vezes.
 #[derive(Default)]
 pub(crate) struct Memo {
-    groups: [OnceLock<Vec<Entry>>; 8],
+    groups: [OnceLock<Vec<Entry>>; 9],
     temp: OnceLock<Vec<Entry>>,
     pnpm: OnceLock<Vec<Entry>>,
 }

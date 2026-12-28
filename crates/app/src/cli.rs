@@ -232,7 +232,7 @@ fn item_json(l: Lang, i: &Item) -> Value {
         Action::Delete { paths } => ("delete", paths.iter().map(|p| shown(p)).collect()),
         Action::Command { .. } => ("command", vec![]),
         Action::RecycleBin { .. } => ("recycle_bin", vec![]),
-        Action::Guide(_) => ("guide", vec![]),
+        Action::Guide(_) => ("guide", i.places.iter().map(|p| shown(&p.path)).collect()),
     };
     let size = match i.size {
         Size::Exact(_) => "exact",
@@ -522,6 +522,12 @@ mod tests {
         let items = v["items"].as_array().unwrap();
         assert_eq!(items.len(), s.visible().count());
         assert!(items.iter().all(|i| i["group"] != "browsers"));
+        // O que só orienta também diz onde está.
+        let guide = |i: &&Item| matches!(i.action, Action::Guide(_)) && !i.places.is_empty();
+        let one = s.visible().find(guide).unwrap();
+        let it = items.iter().find(|i| i["id"] == one.id.as_str()).unwrap();
+        assert_eq!(it["paths"][0], json!(shown(&one.places[0].path)));
+        assert_eq!(it["can_clean"], json!(false));
         let temp = items.iter().find(|i| i["id"] == "temp").unwrap();
         assert_eq!(
             (&temp["risk"], &temp["size"]),

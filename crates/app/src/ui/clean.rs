@@ -767,7 +767,12 @@ fn item(s: &State, k: &Kit, it: &Item) -> El {
                     let limit = it.idle_limit.map_or(String::new(), |n| {
                         format!(" · {} {n}", l.t("prazo", "limit"))
                     });
-                    text(format!("{d} {}{limit}", l.t("dias parado", "days idle")))
+                    let days = if it.group == Group::Unused {
+                        l.t("dias sem mudanças", "days unchanged")
+                    } else {
+                        l.t("dias parado", "days idle")
+                    };
+                    text(format!("{d} {days}{limit}"))
                         .font(theme::num(theme::small()))
                         .color(k.c.text_muted)
                 }))
@@ -805,7 +810,27 @@ fn size(s: &State, k: &Kit, it: &Item) -> El {
             .color(k.c.text_base)
     };
     match it.size {
-        Size::Measuring => cell.child(Skeleton::new().size(56.0, 12.0).build(k)),
+        Size::Measuring => {
+            let before = s.memory.before(&it.id).filter(|_| !s.compact);
+            cell.child(
+                col()
+                    .gap(4.0)
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_end()
+                            .child(Skeleton::new().size(56.0, 12.0).build(k)),
+                    )
+                    .children(before.map(|b| {
+                        row().w_full().justify_end().child(
+                            text(format!("{} {}", l.t("era", "was"), l.size(b)))
+                                .key("before")
+                                .font(theme::num(theme::small()))
+                                .color(k.c.text_muted),
+                        )
+                    })),
+            )
+        }
         Size::Exact(b) => {
             let grew = s.memory.change(it).filter(|c| c.grew && !s.compact);
             cell.child(
@@ -866,7 +891,7 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
         Action::Delete { paths } => paths.iter().map(|p| shown(p)).collect(),
         Action::Command { exe, args } => vec![command(exe, args)],
         Action::RecycleBin { .. } => vec![],
-        Action::Guide(_) => vec![],
+        Action::Guide(_) => it.places.iter().map(|p| shown(&p.path)).collect(),
     };
     let more = lines.len().saturating_sub(6);
     lines.truncate(6);
@@ -882,6 +907,21 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
         .children((!it.close_first.is_empty()).then(|| line(format!("{} {}", l.t("Feche antes:", "Close first:"), it.close_first.join(", ")))))
         .children(lines.into_iter().enumerate().map(|(i, p)| text(p).key(format!("p-{i}")).font(theme::mono()).color(k.c.text_muted).truncate_middle().w_full().align(Align::Start)))
         .children((more > 0).then(|| line(format!("+ {}", l.items(more)))))
+        .children(it.places.first().filter(|_| it.group == Group::Unused).map(|p| {
+            let path = p.path.clone();
+            row().w_full().pt(4.0).child(
+                Button::new(l.t("Mostrar no Explorer", "Show in Explorer"))
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Large)
+                    .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                        if let Err(e) = tx.reveal_path(&path) {
+                            eprintln!("abrir pasta: {e}");
+                        }
+                    })
+                    .build(k)
+                    .key("reveal"),
+            )
+        }))
         .children(super::relocate::button(s, k, &it.id).map(|b| row().w_full().pt(4.0).child(b)))
 }
 

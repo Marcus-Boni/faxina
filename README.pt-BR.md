@@ -11,7 +11,7 @@ Limpador de disco para quem programa no Windows. Encontra os caches que as ferra
 Baixe o zip em [Releases](https://github.com/Marcus-Boni/faxina/releases), extraia e abra o `faxina.exe`. Não há instalador. O programa não tem assinatura digital, então o Windows pode mostrar um aviso do SmartScreen na primeira vez. Para conferir que o arquivo veio deste repositório:
 
 ```powershell
-gh attestation verify faxina-v0.7.0-windows-x64.zip --repo Marcus-Boni/faxina
+gh attestation verify faxina-v0.8.0-windows-x64.zip --repo Marcus-Boni/faxina
 ```
 
 Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde ficam os ajustes, os registros das limpezas e o histórico. O cache gráfico em `%LOCALAPPDATA%\rune\pipeline-cache` é pequeno e dividido com outros programas feitos em Rune.
@@ -20,11 +20,13 @@ Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde fica
 
 ## O que ele faz
 
-- **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, navegadores, editores, agentes de código e aplicativos como Notion, Discord e Teams, além de `node_modules`, `target` e ambientes Python de projetos parados. Cada item diz o que acontece depois de apagar. Dá para buscar, ordenar, ocultar grupos, repetir a última escolha ou pedir 10, 20 ou 30 GB e deixar que ele marque a partir do mais seguro.
+- **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, Electron, Cypress, navegadores, editores, agentes de código e aplicativos como Notion, Discord e Teams, além de `node_modules`, `target` e ambientes Python de projetos parados. Cada item diz o que acontece depois de apagar. Dá para buscar, ordenar, ocultar grupos, repetir a última escolha ou pedir 10, 20 ou 30 GB e deixar que ele marque a partir do mais seguro.
+- **Vale a pena olhar:** no fim da Limpeza, as pastas grandes de programas em que nada muda há 90 dias, mesmo de programas que o Faxina não conhece. Ele só avisa e mostra onde ficam; quem decide é você.
 - **Simulação antes de tudo:** você vê os caminhos e os comandos exatos, na ordem em que vão rodar. Nada é apagado sem passar por ela e por uma confirmação.
 - **Relatório:** compara o espaço livre antes e depois. Arquivo em uso não é apagado, e o relatório mostra qual programa está com ele aberto.
 - **Explorar:** mostra as maiores pastas, em lista ou em mapa, com o que dá para limpar em azul, e os maiores arquivos. Conta uma vez só o arquivo que aparece em várias pastas, por isso o número pode ser menor que o do Explorer.
-- **Histórico:** quanto cada mês devolveu, o que enche de novo e o que mais cresceu. Fica só neste computador.
+- **Histórico:** quanto cada mês devolveu, o que enche de novo, o que mais cresceu e, se um disco vem perdendo espaço, em quanto tempo ele enche. Fica só neste computador.
+- **Check-up:** em alguns computadores, um defeito faz o Windows guardar programas que já fecharam, e a memória some sem o Gerenciador de Tarefas mostrar o motivo. O check-up abre 20 processos pequenos do próprio Faxina, confere se eles saíram da memória e diz o que fazer se não saíram. Também mostra quais programas estão usando a memória agora, cada um somado com o que abriu, e quais abrem com o Windows. Só lê: não fecha programas nem promete acelerar o computador.
 - **Prazo por pasta:** você diz depois de quantos dias um projeto conta como parado, com um número para cada pasta.
 - **Regras suas:** diga o nome de uma pasta gerada que só você conhece, como `obj` ao lado de `*.csproj`. O Faxina só a oferece em projeto parado, só se o git ignora a pasta e enxerga o arquivo ao lado, e nunca marcada.
 - **Mudar o cache de lugar:** se outro disco tem mais espaço livre, mostra o comando que leva o cache do npm ou do pip para lá e depois acha o que ficou para trás. Depois, o Ctrl+K mostra como trazer de volta.

@@ -197,6 +197,7 @@ fn holders(files: &[&Path]) -> io::Result<Vec<Holder>> {
     Err(io::Error::from_raw_os_error(ERROR_MORE_DATA as i32))
 }
 
+#[derive(Clone)]
 pub struct Proc {
     pub pid: u32,
     pub ppid: u32,
@@ -394,7 +395,7 @@ fn current_dir(h: BorrowedHandle) -> Option<String> {
 }
 
 /// Quando o processo começou (FILETIME); `None` se já acabou ou é protegido.
-fn started(pid: u32) -> Option<u64> {
+pub(crate) fn started(pid: u32) -> Option<u64> {
     // SAFETY: o handle é nosso e os quatro ponteiros vivem além da chamada.
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -409,7 +410,7 @@ fn started(pid: u32) -> Option<u64> {
 }
 
 /// [quem segura, pai, avô...]. O Windows reaproveita números e não limpa o do pai: um "pai" mais novo é um estranho.
-fn chain(procs: &[Proc], pid: u32, started: impl Fn(u32) -> Option<u64>) -> Vec<&Proc> {
+pub(crate) fn chain(procs: &[Proc], pid: u32, started: impl Fn(u32) -> Option<u64>) -> Vec<&Proc> {
     let mut out: Vec<&Proc> = vec![];
     let mut cur = pid;
     while let Some(p) = procs.iter().find(|p| p.pid == cur) {
@@ -428,10 +429,10 @@ fn chain(procs: &[Proc], pid: u32, started: impl Fn(u32) -> Option<u64>) -> Vec<
     out
 }
 
-fn ft(t: FILETIME) -> u64 {
+pub(crate) fn ft(t: FILETIME) -> u64 {
     (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64
 }
-fn wide(s: &[u16]) -> String {
+pub(crate) fn wide(s: &[u16]) -> String {
     String::from_utf16_lossy(&s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())])
 }
 

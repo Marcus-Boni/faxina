@@ -155,6 +155,16 @@ pub(crate) fn poetry(p: &Path) -> bool {
 pub(crate) fn puppeteer(p: &Path) -> bool {
     ["win64-", "win32-"].iter().any(|k| name(p).starts_with(k))
 }
+/// `13.6.0/Cypress/Cypress.exe`, e mais nada ao lado: um projeto pode ter o Cypress descompactado dentro.
+pub(crate) fn cypress(p: &Path) -> bool {
+    let own = |c: &Path| matches!(&*name(c), "cypress" | "binary_state.json");
+    p.join(r"Cypress\Cypress.exe").is_file() && all(p, own)
+}
+/// O sha256 do endereço, com o zip dentro.
+pub(crate) fn electron(p: &Path) -> bool {
+    let zip = |f: &PathBuf| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    hex(&name(p), 64) && crate::measure::inside(p).iter().any(zip)
+}
 /// `projeto-Ab_1-9Zz-py3.12`: o Poetry só cria e só refaz ambientes com este nome.
 pub(crate) fn poetry_venv(n: &str) -> bool {
     let Some((base, version)) = n.rsplit_once("-py") else {

@@ -1,4 +1,5 @@
 //! Casca do app e as peças que mais de uma tela usa.
+pub mod checkup;
 mod clean;
 pub use clean::shown;
 pub mod explore;
@@ -66,6 +67,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             explore::view(s, k)
         }
         Screen::History => history::view(s, k),
+        Screen::Checkup => checkup::view(s, k),
         Screen::Settings => settings::view(s, k),
     };
     relocate::view(s, k, &mut layer);
@@ -130,7 +132,8 @@ fn sidebar(s: &State, k: &Kit) -> El {
                 .gap(2.0)
                 .child(nav(s, k, 0, &icons::BROOM))
                 .child(nav(s, k, 1, &icons::PIE))
-                .child(nav(s, k, 2, &glyphs::CLOCK)),
+                .child(nav(s, k, 2, &glyphs::CLOCK))
+                .child(nav(s, k, 3, &icons::PULSE)),
         )
         .child(spacer())
         .child(
@@ -157,7 +160,7 @@ fn sidebar(s: &State, k: &Kit) -> El {
                         .py(8.0)
                 }))
                 .child(find(s, k))
-                .child(nav(s, k, 3, &icons::SLIDERS)),
+                .child(nav(s, k, 4, &icons::SLIDERS)),
         )
 }
 
@@ -215,7 +218,7 @@ fn nav(s: &State, k: &Kit, i: usize, ic: &'static Icon) -> El {
         )
         .on_press(move |s: &mut State| s.enter(to))
         .help(label)
-        .help_keys(["Ctrl", ["1", "2", "3", "4"][i]])
+        .help_keys(["Ctrl", ["1", "2", "3", "4", "5"][i]])
         .child(icon(ic, 16.0).color(ink))
         .child(text(label).font(theme::strong()).color(ink))
 }
@@ -413,6 +416,9 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
                 false,
             )));
     }
+    // Só ao escolher: depois de simular, a conta seria a de um disco que vai mudar.
+    let mut filling = s.memory.filling().into_iter();
+    let filling = filling.find(|f| matches!(s.flow, Flow::Pick) && f.letter.starts_with(d.letter));
     col()
         .key(format!("disk-{}", d.letter))
         .w_full()
@@ -445,7 +451,16 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
                     l.t("Livre", "Free"),
                     d.free,
                     false,
-                )),
+                ))
+                .children(filling.map(|f| {
+                    let when = l.about(f.days);
+                    text(format!("{} {when}", l.t("cheio em", "full in")))
+                        .key("filling")
+                        .font(theme::small())
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .min_w(0.0)
+                })),
         )
 }
 
@@ -503,7 +518,7 @@ pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
             palette::toggle(s);
             true
         }
-        rune::Key::Command(c @ '1'..='4') => {
+        rune::Key::Command(c @ '1'..='5') => {
             s.enter(palette::SCREENS[*c as usize - '1' as usize]);
             true
         }

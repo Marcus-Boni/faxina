@@ -2,7 +2,7 @@
 use super::*;
 
 /// Nomes comuns em pasta de trabalho que também são nomes de peças de cache.
-const WORK: [&str; 8] = [
+const WORK: [&str; 10] = [
     "client/src/main.rs",
     "fe/index.js",
     "be/app.py",
@@ -11,7 +11,61 @@ const WORK: [&str; 8] = [
     "v1/api.json",
     "8.5/notes.md",
     "site-v2/index.html",
+    // Um projeto com o Cypress descompactado dentro.
+    "loja/Cypress/Cypress.exe",
+    "loja/src/main.js",
 ];
+
+const ELECTRON: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/electron-v30.0.0-win32-x64.zip";
+
+/// O que não é cache destas ferramentas fica, mesmo ao lado dele.
+#[test]
+fn test_browsers_and_electron_packages_leave_alone_what_is_beside_them() {
+    let lab = Lab::new();
+    let gone = [
+        "local/Cypress/Cache/13.6.0/Cypress/Cypress.exe".to_owned(),
+        format!("local/electron/Cache/{ELECTRON}"),
+        "local/electron-builder/Cache/nsis/nsis-3.0/x".into(),
+    ];
+    let gone = gone.map(|f| lab.put(&f, "x"));
+    let kept = [
+        "local/Cypress/outra/x",
+        "local/electron/projeto/x",
+        "roaming/Cypress/cy/production/x",
+    ];
+    let kept = kept.map(|f| lab.put(f, "x"));
+    for id in ["cypress", "electron"] {
+        lab.clean(lab.plan(id, Group::Packages));
+    }
+    assert!(gone.iter().all(|p| !p.exists()));
+    assert!(kept.iter().all(|p| p.exists()));
+}
+
+/// As duas ferramentas na mesma pasta: o tamanho não conta duas vezes.
+#[test]
+fn electron_packages_inside_the_builder_folder_count_once() {
+    let mut lab = Lab::new();
+    lab.put(&format!("local/electron-builder/Cache/{ELECTRON}"), "x");
+    lab.var("ELECTRON_CONFIG_CACHE", "local/Electron-Builder/cache");
+    let all = lab.group(Group::Packages);
+    let one = all.iter().find(|e| e.item.id == "electron").unwrap();
+    assert_eq!(one.what, [lab.at("local/electron-builder/Cache")]);
+}
+
+/// Modelos do Ollama dividem arquivos entre si: a tela mostra quanto ocupam e ensina o comando dele.
+#[test]
+fn ollama_models_are_shown_and_never_deleted() {
+    let mut lab = Lab::new();
+    lab.var("OLLAMA_MODELS", "home/modelos");
+    let model = lab.put("home/modelos/blobs/sha256-1", "x");
+    let all = lab.group(Group::Ai);
+    let one = all.iter().find(|e| e.item.id == "ollama").unwrap();
+    assert!(matches!(one.item.action, Action::Guide(_)) && !one.item.preselect);
+    assert_eq!(one.what, [lab.at("home/modelos")]);
+    assert_eq!(one.item.risk, Risk::Rebuild);
+    assert!(lab.plan("ollama", Group::Ai).steps.is_empty());
+    assert!(model.exists());
+}
 
 #[test]
 fn variable_pointing_to_a_work_folder_wipes_nothing() {
@@ -22,6 +76,12 @@ fn variable_pointing_to_a_work_folder_wipes_nothing() {
         ("nuget-http", "NUGET_HTTP_CACHE_PATH", "0c14$ps_api/x.dat"),
         ("bun", "BUN_INSTALL_CACHE_DIR", "@s/a@1.0.0@@@1/x.js"),
         ("gradle", "GRADLE_USER_HOME", "caches/modules-2/x"),
+        (
+            "cypress",
+            "CYPRESS_CACHE_FOLDER",
+            "13.6.0/Cypress/Cypress.exe",
+        ),
+        ("electron", "ELECTRON_CONFIG_CACHE", ELECTRON),
     ] {
         let mut lab = Lab::new();
         lab.var(var, "home/dev");

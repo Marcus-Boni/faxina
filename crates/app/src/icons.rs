@@ -13,6 +13,7 @@ icon!(
     "fx-pie",
     r#"<path d="M21 12a9 9 0 1 1-9-9v9z"/><path d="M16 3.900A9 9 0 0 1 20.100 8"/>"#
 );
+icon!(PULSE, "fx-pulse", r#"<path d="M3 12h4l3-8 4 16 3-8h4"/>"#);
 icon!(
     SLIDERS,
     "fx-sliders",

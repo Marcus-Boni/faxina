@@ -54,6 +54,31 @@ pub fn view(s: &State, k: &Kit) -> El {
         None => None,
     };
 
+    let room = m.filling();
+    let filling = (!room.is_empty()).then(|| {
+        let rows = room.iter().map(|f| {
+            let (was, now, since) = (l.size(f.was), l.size(f.now), l.day(f.since, &m.today));
+            let (name, under) = match l {
+                Lang::Pt => (
+                    format!("O disco {}: enche em {}", f.letter, l.about(f.days)),
+                    format!("Tinha {was} livres em {since} e {now} na última análise."),
+                ),
+                Lang::En => (
+                    format!("Drive {}: will be full in {}", f.letter, l.about(f.days)),
+                    format!("It had {was} free on {since} and {now} in the last analysis."),
+                ),
+            };
+            line(k, &name, under, None)
+        });
+        section(
+            k,
+            "filling",
+            l.t("Se o ritmo continuar", "If the pace continues"),
+            "",
+            rows.collect(),
+        )
+    });
+
     let refills = m.refills();
     let any = !months.is_empty();
     let again = any.then(|| {
@@ -211,6 +236,7 @@ pub fn view(s: &State, k: &Kit) -> El {
                             .pt(6.0)
                     })),
             )
+            .children(filling)
             .children(again)
             .child(grown)
             .children(by_month),
@@ -257,7 +283,7 @@ fn section(
         }))
 }
 
-fn line(k: &Kit, name: &str, under: String, right: Option<String>) -> El {
+pub fn line(k: &Kit, name: &str, under: String, right: Option<String>) -> El {
     col()
         .role("listitem")
         .w_full()
@@ -280,12 +306,12 @@ fn line(k: &Kit, name: &str, under: String, right: Option<String>) -> El {
                                 .color(k.c.text_base)
                                 .truncate(),
                         )
-                        .child(
+                        .children((!under.is_empty()).then(|| {
                             text(under)
                                 .font(theme::num(theme::small()))
                                 .color(k.c.text_muted)
-                                .wrap(),
-                        ),
+                                .wrap()
+                        })),
                 )
                 .children(right.map(|r| {
                     text(r)

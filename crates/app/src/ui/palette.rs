@@ -34,19 +34,21 @@ pub struct Action {
 }
 
 /// As telas na ordem do menu, com o número do atalho.
-pub const SCREENS: [Screen; 4] = [
+pub const SCREENS: [Screen; 5] = [
     Screen::Clean,
     Screen::Explore,
     Screen::History,
+    Screen::Checkup,
     Screen::Settings,
 ];
-pub const SCREEN_KEYS: [&str; 4] = ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4"];
+pub const SCREEN_KEYS: [&str; 5] = ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"];
 
 pub fn screen(l: Lang, to: Screen) -> &'static str {
     match to {
         Screen::Clean => l.t("Limpeza", "Clean up"),
         Screen::Explore => l.t("Explorar", "Explore"),
         Screen::History => l.t("Histórico", "History"),
+        Screen::Checkup => l.t("Check-up", "Checkup"),
         Screen::Settings => l.t("Ajustes", "Settings"),
     }
 }
@@ -192,6 +194,15 @@ pub fn actions(s: &State) -> Vec<Action> {
         }
     }
     explore(s, &mut add);
+    if s.can_check_up() {
+        let run = |s: &mut State, tx: &mut Tx| {
+            s.enter(Screen::Checkup);
+            tx.focus("go-checkup", tx.focus_visible());
+            s.check_up(tx);
+        };
+        let name = l.t("Fazer check-up da memória", "Run the memory checkup");
+        add(name.into(), "", Box::new(run));
+    }
     for (scheme, name) in [
         (
             ColorScheme::System,

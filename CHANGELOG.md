@@ -4,6 +4,24 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
+To update, close Faxina and extract the new ZIP. Your settings and cleanup history stay in your Windows profile.
+
+### Added
+
+- Checkup screen: tests whether programs that close are really leaving memory. A defect, often in a driver, can make Windows keep them until the computer gets slow, and Task Manager does not show it. Faxina opens 20 small processes of its own, checks whether Windows let them go and, if not, says what to do. It runs only when you ask, needs no administrator permission and closes none of your programs.
+- Checkup also shows what uses the most memory. Each program is added to everything it opened, so one that started 50 processes shows up as one line with its total. WSL comes with how to give its memory back.
+- Checkup also lists the programs turned on to open with Windows, with how much memory each one was using, and opens the Windows page where you turn them off.
+- Clean up finds Cypress versions and the packages Electron and electron-builder download. For Ollama, it shows how much the models take and the command that removes one.
+- Faxina notes the free space of each drive at every full analysis. When a drive keeps losing space, History says about when it will be full at that pace, and so does Clean up for the Windows drive. It needs at least five days of analysis over two weeks, a single sudden drop, such as an installed game, is not enough to trigger it, and it starts over after a cleanup gives space back.
+- Worth a look, at the end of Clean up: program folders over 100 MB where nothing has changed for 90 days, even from programs Faxina doesn't know. Faxina never deletes them, because they may hold saved games or projects; it shows the folder and what to check.
+
+### Changed
+
+- While an item is being measured again, the list shows the size it had in the last analysis.
+- Ctrl+4 now opens Checkup. Settings moved to Ctrl+5.
+
 ## [0.7.0] - 2026-12-27
 
 If you use 0.6.0 or earlier, close Faxina and extract the new ZIP to update manually. Your settings and cleanup history stay in your Windows profile.
@@ -139,7 +157,8 @@ First release.
 - The program is not code-signed, so SmartScreen may warn on first run.
 - Compacting the Docker virtual disk is explained step by step, not automated.
 
-[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Marcus-Boni/faxina/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Marcus-Boni/faxina/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Marcus-Boni/faxina/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Marcus-Boni/faxina/compare/v0.4.0...v0.5.0

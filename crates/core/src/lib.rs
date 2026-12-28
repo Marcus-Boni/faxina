@@ -4,6 +4,7 @@ mod account;
 mod ai;
 mod apps;
 mod catalog;
+pub mod checkup;
 mod clean;
 mod docker;
 pub mod engine;
@@ -19,6 +20,7 @@ mod roots;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod unused;
 pub use account::sid;
 pub use engine::{analyze, analyze_projects, clean, simulate, volumes};
 pub use faxina_disk as disk;

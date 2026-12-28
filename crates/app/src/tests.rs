@@ -192,6 +192,37 @@ fn rows_stay_put_while_measuring() {
 }
 
 #[test]
+fn a_rough_time_has_no_exact_days() {
+    let said = |d| Lang::Pt.about(d);
+    assert_eq!(said(0), "menos de um dia");
+    assert_eq!(said(1), "cerca de 1 dia");
+    assert_eq!(
+        [said(13), said(14)],
+        ["cerca de 13 dias", "cerca de 2 semanas"]
+    );
+    assert_eq!(
+        [said(59), said(60)],
+        ["cerca de 8 semanas", "cerca de 2 meses"]
+    );
+}
+
+/// A análise leva minutos em um disco cheio: até lá, a lista já diz o que ocupava mais da última vez.
+#[test]
+fn the_last_size_shows_while_measuring() {
+    let mut s = state();
+    assert_eq!(s.memory.before("npm"), None);
+    scenes::remembered(&mut s);
+    let shown = format!("era {}", s.lang.size(s.memory.before("npm").unwrap()));
+    let says = |name| {
+        let rt = show(scene(name), (1080.0, 1600.0), true);
+        format!("{:?}", rt.elements()).contains(&shown)
+    };
+    assert!(says("analisando-de-novo"), "{shown}");
+    // Na primeira análise não há o que lembrar.
+    assert!(!says("analisando") && !says("limpeza"));
+}
+
+#[test]
 fn what_is_measured_can_be_simulated_before_the_rest() {
     let mut s = state();
     scenes::results(&mut s);
@@ -1232,7 +1263,11 @@ fn an_analysis_without_the_settings_does_not_touch_the_history() {
     assert!(!kept.exists());
     s.unread_settings = false;
     s.measured();
-    assert!(kept.exists());
+    // O espaço livre de cada disco vai junto: é dele que sai a previsão.
+    let all = std::fs::read_to_string(&kept).unwrap();
+    let all: serde_json::Value = serde_json::from_str(&all).unwrap();
+    let free = s.volumes[0].free;
+    assert_eq!(all["livre"][s.volumes[0].letter.to_string()][0][1], free);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1580,13 +1615,13 @@ fn a_preset_never_picks_what_needs_a_decision() {
     ids.push("sumiu".into());
     s.memory.confirmed(ids);
     s.choose(Preset::Last);
-    // Fora: lixeira e claude perdem dados, npm só à mão, docker bloqueado, avd é um guia, biome está oculto.
+    // Fora: lixeira e claude perdem dados, npm só à mão, docker bloqueado, avd e o editor antigo são só aviso, biome está oculto.
     assert_eq!(
         s.checked.iter().collect::<Vec<_>>(),
         ["edge", "p1", "p2", "pnpm", "temp", "uv"]
     );
     let r = s.returned();
-    assert_eq!((r.on, r.by_hand, r.barred, r.gone), (6, 3, 3, 1));
+    assert_eq!((r.on, r.by_hand, r.barred, r.gone), (6, 3, 4, 1));
     s.choose(Preset::Quick);
     assert_eq!(s.checked.iter().collect::<Vec<_>>(), ["pnpm", "temp", "uv"]);
 }
@@ -2151,7 +2186,7 @@ fn keys_stay_inside_the_action_search_and_the_confirmation() {
     assert!(s.palette.is_none() && s.screen == crate::state::Screen::Clean && s.confirm);
 
     let mut rt = show(scenes::results, (860.0, 480.0), true);
-    press(&mut rt, Key::Command('4'), false);
+    press(&mut rt, Key::Command('5'), false);
     assert_eq!(rt.state.screen, crate::state::Screen::Settings);
 }
 
@@ -2170,4 +2205,105 @@ fn what_cannot_be_done_now_is_not_offered() {
     assert!(has(&s, "simular") && has(&s, "analisar"));
     s.checked.clear();
     assert!(!has(&s, "simular"));
+}
+
+fn found(rt: &mut Runtime<State>, stuck: Option<usize>) {
+    let c = faxina_core::checkup::Checkup {
+        stuck,
+        ..Default::default()
+    };
+    rt.update(|s, tx| s.checked_up(c, tx));
+    rt.frame(1.0);
+    rt.settle_all();
+}
+
+/// O resultado só diz o que o teste provou, e só ensina a resolver quando há o que resolver.
+#[test]
+fn the_checkup_says_only_what_it_found() {
+    let mut rt = show(scene("checkup"), (1080.0, 740.0), true);
+    let has = |rt: &Runtime<State>, key: &str| {
+        let mut all = rt.elements().into_iter();
+        all.any(|e| e.key.as_deref() == Some(key))
+    };
+    assert!(!has(&rt, "result"));
+    for (stuck, title, todo) in [
+        (Some(0), "Os programas que fecham saem da memória", false),
+        (
+            Some(3),
+            "Ainda não dá para dizer se os programas saem",
+            false,
+        ),
+        (
+            Some(18),
+            "Programas que já fecharam continuam na memória",
+            true,
+        ),
+        (None, "Não deu para testar agora", false),
+    ] {
+        rt.state.checking = true;
+        found(&mut rt, stuck);
+        assert!(!rt.state.checking && has(&rt, "result"), "{stuck:?}");
+        assert!(format!("{:?}", rt.elements()).contains(title), "{title}");
+        assert_eq!(has(&rt, "todo"), todo, "{stuck:?}");
+    }
+}
+
+/// O nome interno não diz nada a ninguém, e `wsl --shutdown` fecha mais do que parece: a tela avisa.
+#[test]
+fn the_checkup_names_what_uses_memory() {
+    let rt = show(scene("checkup-certo"), (1080.0, 1500.0), true);
+    let all = format!("{:?}", rt.elements());
+    for there in [
+        "WSL, o Linux",
+        "Docker Desktop",
+        "Microsoft Defender",
+        "usava 380 MB",
+    ] {
+        assert!(all.contains(there), "{there}");
+    }
+    assert!(!all.contains("vmmemWSL") && !all.contains("MsMpEng"));
+    // Só os primeiros: o sétimo aparece uma vez, no que abre com o Windows.
+    assert!(!all.contains("4 processos"));
+}
+
+#[test]
+fn a_disk_about_to_fill_is_told_on_both_screens() {
+    for (name, there) in [
+        ("enchendo", "cheio em cerca de"),
+        ("historico-enchendo", "enche em cerca de"),
+    ] {
+        let rt = show(scene(name), (1080.0, 900.0), true);
+        assert!(format!("{:?}", rt.elements()).contains(there), "{name}");
+    }
+}
+
+/// Durante a limpeza ou outro check-up não começa um novo, nem pelo botão, nem pela busca de ações.
+#[test]
+fn a_checkup_waits_for_the_cleanup() {
+    let offered = |s: &State| acts(s, "fazer check-up").len();
+    let mut s = state();
+    scenes::results(&mut s);
+    assert!(s.can_check_up() && offered(&s) == 1);
+    s.checking = true;
+    assert!(!s.can_check_up() && offered(&s) == 0);
+    s.checking = false;
+    scenes::cleaning(&mut s);
+    assert!(!s.can_check_up() && offered(&s) == 0);
+}
+
+#[test]
+fn time_since_the_last_restart() {
+    use crate::ui::checkup::lasting;
+    let minutes = |n: u64| std::time::Duration::from_secs(n * 60);
+    for (n, pt, en) in [
+        (0, "0 minutos", "0 minutes"),
+        (1, "1 minuto", "1 minute"),
+        (60, "1 hora", "1 hour"),
+        (125, "2 horas e 5 minutos", "2 hours and 5 minutes"),
+        (1440 + 8 * 60 + 9, "1 dia e 8 horas", "1 day and 8 hours"),
+        (3 * 1440, "3 dias", "3 days"),
+    ] {
+        assert_eq!(lasting(Lang::Pt, minutes(n)), pt);
+        assert_eq!(lasting(Lang::En, minutes(n)), en);
+    }
 }
