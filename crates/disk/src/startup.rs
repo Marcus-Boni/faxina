@@ -87,7 +87,10 @@ fn is_on(root: HKEY, switch: &str, name: &str) -> bool {
         RRF_RT_REG_BINARY,
         &mut b,
     );
-    read.is_none_or(|n| n == 0 || b[0] & 1 == 0)
+    read.is_none_or(|n| on(&b[..n]))
+}
+fn on(switch: &[u8]) -> bool {
+    switch.first().is_none_or(|b| b & 1 == 0)
 }
 
 fn opens(entry: &str, line: &str) -> Opens {
@@ -212,6 +215,12 @@ mod tests {
         assert_eq!(cut(r"C:\Meus Programas\Um App.exe --quieto"), want);
         assert_eq!(cut(r"C:\sumiu.exe -x").0, r"C:\sumiu.exe");
         assert_eq!(cut("").0, "");
+    }
+
+    #[test]
+    fn a_program_turned_off_in_windows_is_left_out() {
+        assert!(on(&[]) && on(&[2, 0, 0]) && on(&[6]));
+        assert!(!on(&[3, 0, 0]) && !on(&[7]));
     }
 
     #[test]

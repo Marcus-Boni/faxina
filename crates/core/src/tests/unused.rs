@@ -23,6 +23,11 @@ fn only_big_folders_nobody_touches_are_pointed_out() {
     let lab = Lab::new();
     big(&lab, "roaming/Editor Antigo", 200);
     big(&lab, "roaming/JetBrains/Idea2020", 200);
+    // Instalado hoje, com arquivos de data antiga.
+    big(&lab, "local/Novo", 0);
+    for p in ["local/Novo/dados/a.bin", "local/Novo/dados", "local/Novo"] {
+        set_age(&lab.at(p), 200, false);
+    }
     // O mesmo nome fora da pasta do fabricante é outra pasta.
     big(&lab, "roaming/Idea2020", 200);
     big(&lab, "local/Recente", 80);

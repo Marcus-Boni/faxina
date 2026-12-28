@@ -1263,7 +1263,11 @@ fn an_analysis_without_the_settings_does_not_touch_the_history() {
     assert!(!kept.exists());
     s.unread_settings = false;
     s.measured();
-    assert!(kept.exists());
+    // O espaço livre de cada disco vai junto: é dele que sai a previsão.
+    let all = std::fs::read_to_string(&kept).unwrap();
+    let all: serde_json::Value = serde_json::from_str(&all).unwrap();
+    let free = s.volumes[0].free;
+    assert_eq!(all["livre"][s.volumes[0].letter.to_string()][0][1], free);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -2260,6 +2264,17 @@ fn the_checkup_names_what_uses_memory() {
     assert!(!all.contains("vmmemWSL") && !all.contains("MsMpEng"));
     // Só os primeiros: o sétimo aparece uma vez, no que abre com o Windows.
     assert!(!all.contains("4 processos"));
+}
+
+#[test]
+fn a_disk_about_to_fill_is_told_on_both_screens() {
+    for (name, there) in [
+        ("enchendo", "cheio em cerca de"),
+        ("historico-enchendo", "enche em cerca de"),
+    ] {
+        let rt = show(scene(name), (1080.0, 900.0), true);
+        assert!(format!("{:?}", rt.elements()).contains(there), "{name}");
+    }
 }
 
 /// Durante a limpeza ou outro check-up não começa um novo, nem pelo botão, nem pela busca de ações.

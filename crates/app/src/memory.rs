@@ -214,9 +214,12 @@ impl Memory {
         self.save();
     }
 
-    /// O tamanho da última análise completa, para a lista já dizer algo enquanto mede de novo.
+    /// O tamanho da última análise completa, para a lista já dizer algo enquanto mede de novo. Quem só teve um teto nela
+    /// guarda um número mais velho, que não serve.
     pub fn before(&self, id: &str) -> Option<u64> {
-        self.sizes.get(id)?.last().map(|(_, bytes)| *bytes)
+        let newest = self.sizes.values().filter_map(|l| l.last()).map(|(d, _)| d);
+        let (day, bytes) = self.sizes.get(id)?.last()?;
+        (Some(day) == newest.max()).then_some(*bytes)
     }
 
     pub fn change(&self, i: &Item) -> Option<Change<'_>> {
@@ -527,6 +530,16 @@ mod tests {
         m.on("2026-12-12");
         assert_eq!(m.change(&item("a", Size::UpTo(900 * MB))), None);
         assert!(m.said(900).is_some());
+    }
+
+    #[test]
+    fn the_size_shown_while_measuring_is_from_the_last_analysis() {
+        let mut m = memory();
+        m.on("2026-12-01").saw(&exact(100));
+        assert_eq!(m.on("2026-12-20").before("a"), Some(100 * MB));
+        // Na última, "a" só teve um teto: 100 MB é de antes dela.
+        m.saw(&[item("a", Size::UpTo(900 * MB)), item("b", Size::Exact(MB))]);
+        assert_eq!((m.before("a"), m.before("b")), (None, Some(MB)));
     }
 
     #[test]
