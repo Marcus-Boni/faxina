@@ -9,15 +9,25 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Check again, in the preview: after closing a program, repeat the same preview without going back to the list. Also Ctrl+R.
 - When a space goal falls short, Clean up says how much depends on closing open programs.
 - The details of the Docker virtual disk show how much its file takes.
+- Settings says whether you have the latest version, whether the check failed or is off, and how to update when there is a new one. Ctrl+K finds it by "update".
+- Explore offers Scan with permission next to the folders it could not read and, when at least 1 GB is missing, says about how much.
+- See in Clean up, in Explore: opens Clean up with only what is in that folder. When a single item explains the blue, its name shows next to the size. The search in Clean up also takes a folder path.
+- History has a button on each item that opens it in Clean up, with its details.
+- Back to the list, in the report: returns to what was not cleaned, with nothing selected and without analyzing everything again. It needs a finished analysis and no settings changed since.
+- When there are no project folders to search, Clean up says that idle projects were left out and leads to where you choose a folder.
+- In Settings, each rule of yours shows what it found, as in "2 projects, 1.2 GB".
 
 ### Changed
 
 - Clean up names the program to close in the item's own line, as in "Close first: Microsoft Edge", instead of only in the details and by file name. `close_first` in `faxina list --json` carries the same names.
 - The delete button is off when no step in the preview can run.
+- Giving up on Retry what is left goes back to the whole list, when it is still valid, instead of only to what was left.
+- Same as last time counts two cleanups made from the same analysis as one.
 - Scanning a drive again in Explore opens the folder you were in, instead of the root.
 
 ### Fixed
 
+- After a scan with permission, Explore no longer blames missing permission for damaged disk records.
 - Stopping a scan in Explore, refusing the permission or hitting an error no longer throws away the scan that was on screen.
 - Cleaning only Docker no longer offers to "Delete 0 B" or reports 0 B without a word. The preview, the report and the record say that the space stays in Docker's virtual disk, and how much Docker released.
 
