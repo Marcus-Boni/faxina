@@ -101,7 +101,7 @@ fn grouped(all: &[Used], own: impl Fn(&Proc) -> bool) -> Vec<(Using, u32)> {
         .into_values()
         .map(|(exe, pid, all)| {
             let mut with: HashMap<String, u64> = HashMap::new();
-            for u in &all {
+            for u in all.iter().filter(|u| !own.contains(&u.at.pid)) {
                 *with.entry(short(&u.at.exe)).or_default() += u.bytes;
             }
             let mut with: Vec<_> = with.into_iter().filter(|(n, _)| *n != exe).collect();
@@ -293,6 +293,7 @@ mod tests {
             used(30, 10, "editor.EXE", 5, 50),
             // O número do pai foi reaproveitado por um processo mais novo: não é filho dele.
             used(40, 30, "orfao.exe", 2, 7),
+            used(17, 30, "dwm.exe", 2, 4),
         ];
         let got = grouped(&all, |p| p.pid < 20);
         let got: Vec<_> = got
@@ -304,13 +305,14 @@ mod tests {
             [
                 ("Editor", 783, 7, 20),
                 ("jogo", 90, 1, 61),
-                ("", 16, 3, 0),
+                ("", 20, 4, 0),
                 ("orfao", 7, 1, 40),
                 ("terminal", 6, 1, 60)
             ]
         );
         let editor = grouped(&all, |p| p.pid < 20).remove(0).0;
-        assert_eq!(editor.with[..2], ["node", "editor"]);
+        // O terminal entra na soma, mas é peça do Windows: o nome dele não ajuda ninguém.
+        assert_eq!(editor.with, ["node", "editor", "git"]);
     }
 
     /// O pedaço "reservado" da estrutura continua sendo o que dizemos: contra as funções documentadas.
