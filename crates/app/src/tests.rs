@@ -191,6 +191,37 @@ fn rows_stay_put_while_measuring() {
     }
 }
 
+/// O que o Docker solta não volta para o Windows: "Apagar 0 B" e um visto com 0 B pareciam defeito.
+#[test]
+fn docker_says_where_the_space_goes() {
+    let has = |rt: &Runtime<State>, t: &str| format!("{:?}", rt.elements()).contains(t);
+    let size = (1080.0, 900.0);
+    let list = show(scenes::docker, size, true);
+    assert!(has(&list, "1 item · até 14,1 GB ficam no Docker"));
+    let mut rt = show(scenes::docker_review, size, true);
+    assert!(has(&rt, "Limpar o Docker") && !has(&rt, "Apagar 0 B"));
+    rt.state.confirm = true;
+    rt.update(|_, _| {});
+    rt.frame(1.0 / 60.0);
+    assert!(has(&rt, "Limpar o Docker?"));
+    let done = show(scenes::docker_done, size, true);
+    assert!(has(&done, "O Docker soltou 9,2 GB"));
+
+    // Com outro item junto, o botão diz quanto volta ao Windows, sem somar o Docker.
+    let both = |s: &mut State| {
+        scenes::docker(s);
+        s.toggle("npm");
+    };
+    let rt = show(both, size, true);
+    assert!(has(
+        &rt,
+        "2 itens · até 1,6 GB · até 14,1 GB ficam no Docker"
+    ));
+    let mut s = state();
+    both(&mut s);
+    assert_eq!(s.chosen_bytes() - s.docker_bytes(), s.gain_on('C'));
+}
+
 #[test]
 fn a_rough_time_has_no_exact_days() {
     let said = |d| Lang::Pt.about(d);

@@ -163,13 +163,20 @@ fn docker_does_not_claim_windows_space() {
     let lab = Lab::new();
     let noise = lab.put("home/noise.bin", &"x".repeat(30_000_000));
     let script = format!(
-        "@if \"%1\"==\"context\" (echo npipe:////./pipe/x) else if \"%2\"==\"prune\" (del \"{}\") else (echo {{}})\r\n",
+        "@if \"%1\"==\"context\" (echo npipe:////./pipe/x) else if \"%2\"==\"prune\" (del \"{}\"& echo Total reclaimed space: 9.264GB) else (echo {{}})\r\n",
         noise.display()
     );
     lab.put("bin/docker.cmd", &script);
-    let r = lab.clean(lab.plan("docker-prune", Group::Containers));
+    let plan = lab.plan("docker-prune", Group::Containers);
+    // Zero sem explicação parece defeito: a simulação diz para onde o espaço vai.
+    let said = plan.steps[0].warning.as_ref().unwrap();
+    assert!(said.pt.contains("volta para o Docker"), "{said:?}");
+    let r = lab.clean(plan);
     assert!(!noise.exists() && r.steps[0].error.is_none());
-    assert_eq!(r.steps[0].freed, 0);
+    assert_eq!(
+        (r.steps[0].freed, r.steps[0].inside),
+        (0, Some(9_264_000_000))
+    );
 }
 
 /// Um contêiner parado depois da simulação não foi mostrado: o comando o levaria junto.

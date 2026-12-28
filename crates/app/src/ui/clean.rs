@@ -904,6 +904,10 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
         .children((it.logical > it.size.bytes() && it.size != Size::Measuring && it.size != Size::Unknown).then(|| line(if l == crate::lang::Lang::Pt {
             format!("O Explorer mostra {}, mas parte é compartilhada com outras pastas e não volta.", l.size(it.logical))
         } else { format!("Explorer shows {}, but part of it is shared with other folders and stays.", l.size(it.logical)) })))
+        // O tamanho do arquivo não é o que volta, mas diz se vale o trabalho.
+        .children((matches!(it.action, Action::Guide(_)) && it.size == Size::Unknown && it.logical > 0).then(|| line(if l == crate::lang::Lang::Pt {
+            format!("O arquivo ocupa {}. Só volta a parte livre dentro dele.", l.size(it.logical))
+        } else { format!("The file takes {}. Only the free part inside it comes back.", l.size(it.logical)) })))
         .children((!it.close_first.is_empty()).then(|| line(format!("{} {}", l.t("Feche antes:", "Close first:"), it.close_first.join(", ")))))
         .children(lines.into_iter().enumerate().map(|(i, p)| text(p).key(format!("p-{i}")).font(theme::mono()).color(k.c.text_muted).truncate_middle().w_full().align(Align::Start)))
         .children((more > 0).then(|| line(format!("+ {}", l.items(more)))))
@@ -947,12 +951,16 @@ fn bar(s: &State, k: &Kit) -> El {
         l.t("Marque o que quer limpar", "Select what to clean")
             .to_owned()
     } else {
-        let mut t = format!(
-            "{} · {} {}",
-            l.items(n),
-            l.t("até", "up to"),
-            l.size(s.chosen_bytes())
-        );
+        let docker = s.docker_bytes();
+        let windows = s.chosen_bytes() - docker;
+        let mut t = l.items(n);
+        if windows > 0 || docker == 0 {
+            t += &format!(" · {} {}", l.t("até", "up to"), l.size(windows));
+        }
+        if docker > 0 {
+            let stay = l.t("ficam no Docker", "stay in Docker");
+            t += &format!(" · {} {} {stay}", l.t("até", "up to"), l.size(docker));
+        }
         if measuring > 0 {
             t += &format!(" · {} {measuring}", l.t("falta medir", "still measuring"));
         }

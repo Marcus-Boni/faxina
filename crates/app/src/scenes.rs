@@ -165,6 +165,22 @@ pub const ALL: &[Scene] = &[
         let lost = lost.unwrap().clone();
         plan.steps.extend(vec![lost; 12]);
     }),
+    ("docker", docker),
+    ("docker-disco", |s| {
+        docker(s);
+        s.items.retain(|i| i.group == Group::Containers);
+        s.open = Some("docker-disk".into());
+    }),
+    ("docker-simulacao", docker_review),
+    ("docker-confirmar", |s| {
+        docker_review(s);
+        s.confirm = true;
+    }),
+    ("docker-relatorio", docker_done),
+    ("docker-relatorio-en", |s| {
+        docker_done(s);
+        s.lang = Lang::En;
+    }),
     ("limpando", cleaning),
     ("relatorio", done),
     ("relatorio-sem-registro", |s| {
@@ -852,7 +868,10 @@ fn plan(s: &State) -> Plan {
     let steps: Vec<_> = s
         .chosen()
         .map(|i| PlanStep {
-            gain: i.size.bytes(),
+            gain: match i.group {
+                Group::Containers => 0,
+                _ => i.size.bytes(),
+            },
             lines: match &i.action {
                 Action::Delete { paths } => paths
                     .iter()
@@ -867,17 +886,19 @@ fn plan(s: &State) -> Plan {
                 }],
                 _ => vec![],
             },
-            warning: (i.id == "biome").then(|| {
-                Text::new(
+            warning: match &*i.id {
+                "biome" => Some(Text::new(
                     "O VS Code está aberto. Arquivos em uso serão pulados.",
                     "VS Code is open. Files in use will be skipped.",
-                )
-            }),
+                )),
+                "docker-prune" => i.note.clone(),
+                _ => None,
+            },
             item: i.clone(),
         })
         .collect();
     Plan {
-        estimate: steps.iter().map(|p| p.item.size.bytes()).sum(),
+        estimate: steps.iter().map(|p| p.gain).sum(),
         steps,
     }
 }
@@ -913,6 +934,61 @@ fn result(p: &PlanStep) -> StepResult {
         removed: 1200,
         ..Default::default()
     }
+}
+/// O Docker aberto, com espaço para soltar, e só ele marcado.
+pub fn docker(s: &mut State) {
+    results(s);
+    let i = s.items.iter_mut().find(|i| i.id == "docker").unwrap();
+    i.id = "docker-prune".into();
+    i.name = Text::new(
+        "Docker: contêineres parados e sobras de compilação",
+        "Docker: stopped containers and build leftovers",
+    );
+    (i.blocked, i.risk) = (None, Risk::Loss);
+    (i.size, i.logical) = (Size::UpTo(gb(14.1)), gb(14.1));
+    i.note = Some(Text::new(
+        "O espaço volta para o Docker, não direto para o Windows.",
+        "Space returns to Docker, not directly to Windows.",
+    ));
+    let mut disk = i.clone();
+    disk.id = "docker-disk".into();
+    disk.name = Text::new("Disco virtual do Docker", "Docker virtual disk");
+    disk.consequence = Text::new(
+        "Nada se perde: compactar só devolve ao Windows o espaço já livre dentro do Docker.",
+        "Nothing is lost: compacting only returns to Windows the space already free inside Docker.",
+    );
+    disk.action = Action::Guide(Text::new(
+        "Limpe o Docker, feche o Docker Desktop e rode no Terminal como administrador:\nwsl --shutdown\ndiskpart",
+        "Clean Docker, quit Docker Desktop and run in Terminal as administrator:\nwsl --shutdown\ndiskpart",
+    ));
+    (disk.size, disk.logical, disk.note) = (Size::Unknown, gb(26.7), None);
+    s.on_analyze(faxina_core::AnalyzeEvent::Item(Box::new(disk)));
+    s.on_analyzed(true);
+    s.checked.clear();
+    s.toggle("docker-prune");
+}
+pub fn docker_review(s: &mut State) {
+    docker(s);
+    s.flow = Flow::Review(plan(s));
+}
+pub fn docker_done(s: &mut State) {
+    docker_review(s);
+    let plan = plan(s);
+    let mut step = result(&plan.steps[0]);
+    (step.freed, step.removed, step.inside) = (0, 0, Some(gb(9.2)));
+    s.asked = plan.steps.into_iter().map(|p| p.item).collect();
+    s.record = crate::record::Status::Complete(r"C:\registros\limpeza.txt".into());
+    let free = s.volumes[0].free;
+    let report = Report {
+        disks: vec![DiskChange {
+            letter: 'C',
+            before: free,
+            after: free,
+        }],
+        steps: vec![step],
+        cancelled: false,
+    };
+    s.flow = Flow::Done(report, s.volumes.clone());
 }
 /// O projeto mora em D:, o resto em C:.
 fn on_two_disks(s: &mut State) {

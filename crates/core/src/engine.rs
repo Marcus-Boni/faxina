@@ -410,8 +410,8 @@ fn step(e: Entry, prunes_pnpm: bool) -> PlanStep {
             "A maior parte só volta se você limpar também os pacotes sem uso do pnpm.",
             "Most of it only returns if you also clean unused pnpm packages.",
         ))
-    } else if !e.watch.is_empty() {
-        // O comando mexe em mais do que conta.
+    } else if !e.watch.is_empty() || e.item.group == Group::Containers {
+        // O comando mexe em mais do que conta, ou o espaço não volta para o Windows.
         e.item.note.clone()
     } else {
         None

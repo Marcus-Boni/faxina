@@ -461,6 +461,11 @@ impl State {
     pub fn chosen_bytes(&self) -> u64 {
         self.chosen().map(|i| i.size.bytes()).sum()
     }
+    /// A parte da escolha que fica dentro do Docker, sem voltar para o Windows.
+    pub fn docker_bytes(&self) -> u64 {
+        let docker = self.chosen().filter(|i| i.group == Group::Containers);
+        docker.map(|i| i.size.bytes()).sum()
+    }
     /// Quanto do ganho cai no disco mostrado na barra.
     pub fn gain_on(&self, letter: char) -> u64 {
         self.chosen()

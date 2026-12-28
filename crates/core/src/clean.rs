@@ -1,5 +1,6 @@
 //! A limpeza: um passo por vez, conferindo tudo de novo no instante de apagar.
 use crate::catalog;
+use crate::docker;
 use crate::entry::{Entry, Meter, in_use, letter};
 use crate::env::Env;
 use crate::guard::{Guard, is_leftover};
@@ -183,6 +184,9 @@ fn step(
             };
             let before = used(cancel);
             match tools::run(env, exe, args, fresh.set.as_ref(), tools::CLEAN, cancel) {
+                Ok(said) if fresh.item.group == Group::Containers => {
+                    r.inside = docker::reclaimed(&said);
+                }
                 Ok(_) => {}
                 Err(e @ (Fail::Timeout | Fail::Cancelled)) => {
                     let Text { pt, en } = e.text();

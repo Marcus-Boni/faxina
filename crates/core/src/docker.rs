@@ -92,21 +92,30 @@ fn local(host: &str) -> bool {
     host.starts_with("npipe:////./pipe/")
 }
 
+/// `11.63MB (70%)`, do jeito que o Docker escreve.
+fn bytes(s: &str) -> Option<u64> {
+    let s = s.split_whitespace().next()?;
+    let unit = s.find(|c: char| c.is_ascii_alphabetic())?;
+    let times = match &s[unit..] {
+        "B" => 1.0,
+        "kB" => 1e3,
+        "MB" => 1e6,
+        "GB" => 1e9,
+        "TB" => 1e12,
+        _ => return None,
+    };
+    Some((s[..unit].parse::<f64>().ok()? * times) as u64)
+}
+
+/// A última linha do `prune`: `Total reclaimed space: 9.264GB`.
+pub(crate) fn reclaimed(out: &[u8]) -> Option<u64> {
+    let out = String::from_utf8_lossy(out);
+    let mut lines = out.lines().rev();
+    lines.find_map(|l| bytes(l.trim().strip_prefix("Total reclaimed space:")?))
+}
+
 /// Uma linha JSON por tipo: `"Reclaimable":"11.63MB (70%)"`. Volumes ficam de fora: o comando não toca neles.
 fn reclaimable(out: &[u8]) -> u64 {
-    let bytes = |s: &str| -> Option<u64> {
-        let s = s.split_whitespace().next()?;
-        let unit = s.find(|c: char| c.is_ascii_alphabetic())?;
-        let times = match &s[unit..] {
-            "B" => 1.0,
-            "kB" => 1e3,
-            "MB" => 1e6,
-            "GB" => 1e9,
-            "TB" => 1e12,
-            _ => return None,
-        };
-        Some((s[..unit].parse::<f64>().ok()? * times) as u64)
-    };
     out.split(|&b| b == b'\n')
         .filter_map(|l| serde_json::from_slice::<serde_json::Value>(l).ok())
         .filter(|v| v["Type"] != "Local Volumes")
@@ -158,5 +167,14 @@ mod tests {
 {"Type":"Build Cache","Reclaimable":"20kB"}
 "#;
         assert_eq!(super::reclaimable(out), 1_500_020_000);
+    }
+    #[test]
+    fn docker_total_is_read_only_when_it_is_there() {
+        let read = |s: &str| super::reclaimed(s.as_bytes());
+        let said = "Deleted Containers:\n1214028ee87f\n\nTotal reclaimed space: 11.6MB\r\n";
+        assert_eq!(read(said), Some(11_600_000));
+        assert_eq!(read("Total reclaimed space: 0B"), Some(0));
+        assert_eq!(read("Total reclaimed space: muito"), None);
+        assert_eq!(read(""), None);
     }
 }
