@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 const QUIET: Duration = Duration::from_secs(90 * DAY.as_secs());
 /// Abaixo disto, o trabalho de conferir não compensa.
-const WORTH: u64 = 100_000_000;
+const WORTH: u64 = 100 << 20;
 /// Guardam um programa em cada pasta.
 const VENDORS: [&str; 2] = ["google", "jetbrains"];
 /// Lugares do Windows, de programas instalados e do que outro item do catálogo já trata.
@@ -62,7 +62,10 @@ pub(crate) fn all(env: &Env, taken: &[PathBuf], cancel: &AtomicBool) -> Vec<Entr
                 continue;
             }
             if let Some(days) = quiet(&p, cancel) {
-                out.push(entry(format!("unused:{base}:{n}"), name(&p), p, days));
+                // Com a pasta do fabricante: `Google\X` e `X` são duas.
+                let inside = low(p.strip_prefix(&dir).unwrap_or(&p));
+                let id = format!("unused:{base}:{}", inside.display());
+                out.push(entry(id, name(&p), p, days));
             }
         }
     }

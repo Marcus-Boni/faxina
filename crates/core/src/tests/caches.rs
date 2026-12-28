@@ -2,7 +2,7 @@
 use super::*;
 
 /// Nomes comuns em pasta de trabalho que também são nomes de peças de cache.
-const WORK: [&str; 8] = [
+const WORK: [&str; 10] = [
     "client/src/main.rs",
     "fe/index.js",
     "be/app.py",
@@ -11,6 +11,9 @@ const WORK: [&str; 8] = [
     "v1/api.json",
     "8.5/notes.md",
     "site-v2/index.html",
+    // Um projeto com o Cypress descompactado dentro.
+    "loja/Cypress/Cypress.exe",
+    "loja/src/main.js",
 ];
 
 const ELECTRON: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/electron-v30.0.0-win32-x64.zip";
@@ -36,6 +39,17 @@ fn test_browsers_and_electron_packages_leave_alone_what_is_beside_them() {
     }
     assert!(gone.iter().all(|p| !p.exists()));
     assert!(kept.iter().all(|p| p.exists()));
+}
+
+/// As duas ferramentas na mesma pasta: o tamanho não conta duas vezes.
+#[test]
+fn electron_packages_inside_the_builder_folder_count_once() {
+    let mut lab = Lab::new();
+    lab.put(&format!("local/electron-builder/Cache/{ELECTRON}"), "x");
+    lab.var("ELECTRON_CONFIG_CACHE", "local/Electron-Builder/cache");
+    let all = lab.group(Group::Packages);
+    let one = all.iter().find(|e| e.item.id == "electron").unwrap();
+    assert_eq!(one.what, [lab.at("local/electron-builder/Cache")]);
 }
 
 /// Modelos do Ollama dividem arquivos entre si: a tela mostra quanto ocupam e ensina o comando dele.

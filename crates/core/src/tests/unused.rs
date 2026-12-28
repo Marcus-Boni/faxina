@@ -2,9 +2,12 @@ use super::*;
 
 /// Um arquivo grande o bastante para valer o aviso, sem escrever nada nele.
 fn big(lab: &Lab, dir: &str, days: u64) {
+    sized(lab, dir, days, 100 << 20);
+}
+fn sized(lab: &Lab, dir: &str, days: u64, size: u64) {
     let file = lab.put(&format!("{dir}/dados/a.bin"), "");
     let f = OpenOptions::new().write(true).open(file).unwrap();
-    f.set_len(100_000_000).unwrap();
+    f.set_len(size).unwrap();
     drop(f);
     age(&lab.at(dir), days);
 }
@@ -20,7 +23,11 @@ fn only_big_folders_nobody_touches_are_pointed_out() {
     let lab = Lab::new();
     big(&lab, "roaming/Editor Antigo", 200);
     big(&lab, "roaming/JetBrains/Idea2020", 200);
+    // O mesmo nome fora da pasta do fabricante é outra pasta.
+    big(&lab, "roaming/Idea2020", 200);
     big(&lab, "local/Recente", 80);
+    // A tela diria "99 MB".
+    sized(&lab, "local/Quase", 200, 99 << 20);
     // Um arquivo novo basta: o programa está em uso.
     big(&lab, "local/Vivo", 200);
     lab.put("local/Vivo/logs/hoje.log", "x");
@@ -36,12 +43,17 @@ fn only_big_folders_nobody_touches_are_pointed_out() {
     ] {
         big(&lab, &format!("local/{d}"), 200);
     }
-    let found = ["unused:roaming:editor antigo", "unused:roaming:idea2020"];
+    let found = [
+        "unused:roaming:editor antigo",
+        "unused:roaming:idea2020",
+        r"unused:roaming:jetbrains\idea2020",
+    ];
     assert_eq!(ids(&lab, &[]), found);
     // Protegida, ou com algo dentro que já está na lista.
     let taken = [
         lab.at("ROAMING/editor antigo"),
         lab.at("roaming/JetBrains/Idea2020/dados"),
+        lab.at("roaming/Idea2020"),
     ];
     assert!(ids(&lab, &taken).is_empty());
 }

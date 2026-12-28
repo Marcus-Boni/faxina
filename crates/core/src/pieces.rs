@@ -155,9 +155,10 @@ pub(crate) fn poetry(p: &Path) -> bool {
 pub(crate) fn puppeteer(p: &Path) -> bool {
     ["win64-", "win32-"].iter().any(|k| name(p).starts_with(k))
 }
-/// `13.6.0/Cypress/Cypress.exe`
+/// `13.6.0/Cypress/Cypress.exe`, e mais nada ao lado: um projeto pode ter o Cypress descompactado dentro.
 pub(crate) fn cypress(p: &Path) -> bool {
-    p.join(r"Cypress\Cypress.exe").is_file()
+    let own = |c: &Path| matches!(&*name(c), "cypress" | "binary_state.json");
+    p.join(r"Cypress\Cypress.exe").is_file() && all(p, own)
 }
 /// O sha256 do endereço, com o zip dentro.
 pub(crate) fn electron(p: &Path) -> bool {
