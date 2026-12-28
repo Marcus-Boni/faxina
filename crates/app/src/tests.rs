@@ -738,6 +738,23 @@ fn the_file_filter_answers_to_the_same_keys_as_the_list_search() {
     rt.frame(1.0);
     rt.click("clear");
     assert_eq!(typed(&rt), "");
+    // Com uma simulação aberta na Limpeza, o Esc daqui não a descarta.
+    scenes::review(&mut rt.state);
+    (rt.state.screen, rt.state.show) = (Screen::Explore, Show::Files);
+    rt.state.explore.find = rune::TextEdit::new("hiber");
+    rt.frame(1.0);
+    // No campo, o primeiro limpa e o segundo sai dele. Fora do campo, quem responde é a tela.
+    for _ in 0..2 {
+        press(&mut rt, Key::Escape, false);
+        assert!(typed(&rt).is_empty() && matches!(rt.state.flow, Flow::Review(_)));
+    }
+    assert_ne!(focus(&rt), "input");
+    rt.state.explore.find = rune::TextEdit::new("hiber");
+    rt.frame(1.0);
+    for _ in 0..2 {
+        press(&mut rt, Key::Escape, false);
+        assert!(typed(&rt).is_empty() && matches!(rt.state.flow, Flow::Review(_)));
+    }
 }
 
 /// Quem vai tirar um emulador vê primeiro o que mais pesa. Com um caminho só, o tamanho já está na linha.
@@ -754,6 +771,18 @@ fn guides_show_the_size_of_each_place() {
     };
     assert_eq!(sizes("avd"), ["4,1 GB", "2,4 GB"]);
     assert!(sizes("unused:roaming:editor-antigo").is_empty());
+    // Só seis cabem: a última linha diz quanto somam as outras, para a conta fechar com o total.
+    let avd = rt.state.items.iter_mut().find(|i| i.id == "avd").unwrap();
+    let small = faxina_core::Place {
+        bytes: 1 << 30,
+        ..avd.places[0].clone()
+    };
+    avd.places.extend(vec![small; 6]);
+    rt.update(|s, tx| s.open_item("avd", tx));
+    rt.frame(1.0);
+    rt.settle_all();
+    let mut all = rt.elements().into_iter().filter_map(|e| e.text);
+    assert!(all.any(|t| t == "+ 2 itens · 2,0 GB"));
 }
 
 #[test]

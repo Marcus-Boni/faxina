@@ -944,8 +944,7 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
             all.into_iter().map(line).collect()
         }
     };
-    let more = lines.len().saturating_sub(6);
-    lines.truncate(6);
+    let more = lines.split_off(lines.len().min(6));
     col().w_full().pl(42.0).pr(48.0).pb(14.0).gap(6.0)
         .children(it.blocked.as_ref().filter(|_| s.compact).map(|b| line(l.text(b).to_owned())))
         .children((s.compact || it.blocked.is_some()).then(|| line(l.text(&it.consequence).to_owned())))
@@ -965,7 +964,12 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
                 .child(text(p).font(theme::mono()).color(k.c.text_muted).truncate_middle().align(Align::Start).grow(1.0).min_w(0.0))
                 .children(bytes.map(|b| text(l.size(b)).key("bytes").font(theme::num(theme::small())).color(k.c.text_muted)))
         }))
-        .children((more > 0).then(|| line(format!("+ {}", l.items(more)))))
+        .children((!more.is_empty()).then(|| {
+            // Com o que ficou de fora, os tamanhos somam o total da linha.
+            let bytes: Option<u64> = more.iter().map(|m| m.1).sum();
+            let bytes = bytes.map_or(String::new(), |b| format!(" · {}", l.size(b)));
+            line(format!("+ {}{bytes}", l.items(more.len())))
+        }))
         .children(it.places.first().filter(|_| it.group == Group::Unused).map(|p| {
             let path = p.path.clone();
             row().w_full().pt(4.0).child(
