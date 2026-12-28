@@ -635,6 +635,98 @@ fn the_end_of_a_scan_keeps_the_focus_on_the_page() {
     assert_eq!(focus(&rt), "input");
 }
 
+/// A varredura leva minutos: parar outra no meio, recusar a permissão ou dar erro não pode apagar a que já veio.
+#[test]
+fn an_unfinished_scan_gives_back_the_one_on_screen() {
+    let scan = |rt: &mut Runtime<State>, end: fn(&mut State, &mut rune::Tx)| {
+        rt.update(|s, tx| {
+            s.start_scan('C', true, Default::default());
+            tx.focus("stop", true);
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.explore.tree.is_none());
+        rt.update(end);
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+    };
+    let failed: fn(&mut State, &mut rune::Tx) = |s, tx| {
+        s.explore.error = Some(Text::same("sem permissão"));
+        s.scanned(tx);
+    };
+    let warned = |rt: &Runtime<State>| {
+        let all = rt.elements();
+        all.iter().any(|e| e.key.as_deref() == Some("scan-error"))
+    };
+    for end in [|s: &mut State, tx: &mut rune::Tx| s.stop_scan(tx), failed] {
+        let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+        rt.state.explore.at = 7;
+        scan(&mut rt, end);
+        let e = &rt.state.explore;
+        assert!(e.tree.is_some() && e.scanning.is_none() && e.at == 7 && !e.turbo);
+        assert_eq!(warned(&rt), rt.state.explore.error.is_some());
+        assert_eq!(focus(&rt), "0");
+    }
+    // O aviso já lido não acompanha a pessoa de pasta em pasta.
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    scan(&mut rt, failed);
+    assert!(warned(&rt));
+    rt.update(|s, tx| s.open_folder(5, tx));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert!(!warned(&rt));
+
+    // Uma limpeza que termina no meio envelhece também a varredura guardada.
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    scan(&mut rt, |s, tx| {
+        let step = StepResult {
+            removed: 1,
+            ..Default::default()
+        };
+        let report = faxina_core::Report {
+            steps: vec![step],
+            ..Default::default()
+        };
+        s.finish(report, tx);
+        s.stop_scan(tx);
+    });
+    assert!(rt.state.explore.tree.is_some() && rt.state.explore.old);
+}
+
+/// Varrer de novo é para ver o que mudou ali, não para começar da raiz outra vez.
+#[test]
+fn a_new_scan_opens_the_same_folder() {
+    let ended = |change: fn(&mut faxina_core::disk::tree::Tree)| {
+        let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+        rt.state.explore.at = 9; // Users\ana\AppData\Local
+        rt.state.explore.find = rune::TextEdit::new("hiber");
+        let mut new = (**rt.state.explore.tree.as_ref().unwrap()).clone();
+        change(&mut new);
+        rt.update(|s, tx| {
+            s.start_scan('C', false, Default::default());
+            s.explore.tree = Some(std::sync::Arc::new(new));
+            s.scanned(tx);
+        });
+        let e = &rt.state.explore;
+        assert!(e.last.is_none() && e.find.text == "hiber");
+        (e.at, e.tree.as_ref().unwrap().path(e.at))
+    };
+    // As pastas mudam de número de uma varredura para outra; o caminho não.
+    let (at, path) = ended(|t| {
+        let mut moved = t.folders[9].clone();
+        moved.children.clear();
+        t.folders.push(moved);
+        let last = t.folders.len() as u32 - 1;
+        t.folders[7].children = vec![10, 11, last];
+    });
+    assert!(
+        at == 17 && path.ends_with(r"Users\ana\AppData\Local"),
+        "{path:?}"
+    );
+    // Sumiu: vale a de cima.
+    let (at, _) = ended(|t| t.folders[7].children = vec![10, 11]);
+    assert_eq!(at, 7);
+}
+
 /// Outro disco e outro filtro são outras listas: começam do maior.
 #[test]
 fn a_new_list_starts_at_the_top() {

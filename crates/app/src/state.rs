@@ -112,6 +112,8 @@ pub struct Explore {
     /// Filtro de "Maiores arquivos".
     pub find: TextEdit,
     pub error: Option<Text>,
+    /// A varredura que estava na tela, enquanto a nova não termina: ela volta se a pessoa parar ou se der erro.
+    pub last: Option<Box<Explore>>,
 }
 
 pub struct State {
@@ -963,6 +965,9 @@ impl State {
             e.marks = None;
             // Uma varredura em andamento viu parte do disco antes da limpeza.
             e.old |= touched && (e.tree.is_some() || e.scanning.is_some());
+            if let Some(last) = &mut e.last {
+                last.old |= touched;
+            }
         }
         let rest = self.shortfall(&report).unwrap_or_default();
         let warning = self.record.warning(self.lang).unwrap_or_default();
@@ -1213,6 +1218,7 @@ impl State {
     /// Abre uma pasta. O foco vai para o começo ou, na volta, para a pasta de onde se saiu.
     pub fn open_folder(&mut self, id: u32, tx: &mut Tx) {
         let from = std::mem::replace(&mut self.explore.at, id);
+        self.explore.error = None; // já foi lido
         let Some(t) = &self.explore.tree else { return };
         let mut up = Some(from);
         while let Some(c) = up
@@ -1284,12 +1290,7 @@ impl State {
         }
         let letter = v.letter;
         let cancel = Cancel::default();
-        self.explore = Explore {
-            letter,
-            scanning: Some(cancel.clone()),
-            turbo,
-            ..Explore::default()
-        };
+        self.start_scan(letter, turbo, cancel.clone());
         tx.focus("stop", tx.focus_visible());
         let stats = Arc::new(Stats::default());
         let (ticker, tick_stats, tick_cancel) = (h.clone(), stats.clone(), cancel.clone());
@@ -1347,9 +1348,31 @@ impl State {
             self.stop_scan(tx);
         }
     }
-    /// Fim de uma varredura, com pastas ou com erro. O disco pode ter saído no meio dela.
-    fn scanned(&mut self, tx: &mut Tx) {
+    pub fn start_scan(&mut self, letter: char, turbo: bool, cancel: Cancel) {
+        let new = Explore {
+            letter,
+            scanning: Some(cancel),
+            turbo,
+            ..Explore::default()
+        };
+        let last = std::mem::replace(&mut self.explore, new);
+        self.explore.last = last.tree.is_some().then(|| Box::new(last));
+    }
+    /// Fim de uma varredura: com pastas, com erro ou parada. O disco pode ter saído no meio dela.
+    pub fn scanned(&mut self, tx: &mut Tx) {
         self.explore.scanning = None;
+        if let Some(last) = self.explore.last.take() {
+            match &self.explore.tree {
+                Some(t) => {
+                    self.explore.at = last.tree.map_or(0, |was| same_folder(&was, last.at, t));
+                    self.explore.find = last.find;
+                }
+                None => {
+                    let error = self.explore.error.take();
+                    self.explore = Explore { error, ..*last };
+                }
+            }
+        }
         self.paint();
         self.refresh_drives();
         self.focus_explore(tx);
@@ -1369,7 +1392,7 @@ impl State {
     pub fn stop_scan(&mut self, tx: &mut Tx) {
         if let Some(c) = self.explore.scanning.take() {
             c.store(true, Relaxed);
-            self.focus_explore(tx);
+            self.scanned(tx);
         }
     }
 
@@ -1516,6 +1539,25 @@ pub fn loose(t: &Tree, at: u32) -> (usize, u64) {
         .physical
         .saturating_sub(here.children.iter().map(size).sum());
     (here.children.partition_point(|c| size(c) >= bytes), bytes)
+}
+
+/// A mesma pasta em outra varredura do mesmo disco, ou a mais próxima acima dela que ainda existe.
+fn same_folder(was: &Tree, at: u32, now: &Tree) -> u32 {
+    let up = |&id: &u32| was.folders[id as usize].parent;
+    let path: Vec<u32> = std::iter::successors(Some(at), up).collect();
+    let mut here = 0;
+    for id in path.into_iter().rev().skip(1) {
+        let name = &was.folders[id as usize].name;
+        let kids = &now.folders[here as usize].children;
+        match kids
+            .iter()
+            .find(|&&k| now.folders[k as usize].name == *name)
+        {
+            Some(&k) => here = k,
+            None => break,
+        }
+    }
+    here
 }
 
 /// Pastas de Ajustes que não existem agora, e as que têm prazo mas estão fora das pastas de projetos.

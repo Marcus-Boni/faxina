@@ -99,7 +99,7 @@ fn start(s: &State, k: &Kit, ntfs: bool) -> El {
             .child(act)
     };
     col().key("start").w_full().max_w(720.0)
-        .children(s.explore.error.as_ref().map(|e| Callout::warning().title(l.text(e).to_owned()).build(k)))
+        .children(trouble(s, k))
         .children(ntfs.then(|| option("turbo", &icons::BOLT, l.t("Varredura turbo", "Turbo scan"),
             l.t("Lê o índice do disco de uma vez. O Windows pede permissão de administrador, usada só para ler.", "Reads the disk index at once. Windows asks for administrator permission, used only to read."),
             Button::new(l.t("Varrer com permissão", "Scan with permission")).skin(theme::primary(k)).control_size(ControlSize::ExtraLarge).icon(&icons::SHIELD)
@@ -108,6 +108,13 @@ fn start(s: &State, k: &Kit, ntfs: bool) -> El {
         .child(option("walk", &glyphs::FOLDER, l.t("Varredura comum", "Regular scan"),
             l.t("Abre pasta por pasta, sem permissão especial. Pode levar alguns minutos em um disco cheio.", "Opens folder by folder, with no special permission. May take a few minutes on a full disk."),
             Button::new(l.t("Varrer", "Scan")).variant(ButtonVariant::Outline).control_size(ControlSize::ExtraLarge).on_press(|s: &mut State, tx: &mut Tx| s.scan(false, tx)).build(k).key("go-walk")))
+}
+
+/// Por que a última varredura não veio.
+fn trouble(s: &State, k: &Kit) -> Option<El> {
+    let e = s.explore.error.as_ref()?;
+    let said = s.lang.text(e).to_owned();
+    Some(Callout::warning().title(said).build(k).key("scan-error"))
 }
 
 fn scanning(s: &State, k: &Kit) -> El {
@@ -311,6 +318,7 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
         .min_h(0.0)
         .w_full()
         .gap(12.0)
+        .children(trouble(s, k))
         .child(
             row()
                 .w_full()
