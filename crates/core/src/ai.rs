@@ -1,4 +1,5 @@
 //! Conversas de agentes e modelos baixados.
+use crate::catalog::guide;
 use crate::entry::{Entry, Meter};
 use crate::env::Env;
 use crate::guard::is_leftover;
@@ -81,6 +82,21 @@ pub(crate) fn all(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
         e.watch = repos;
         out.push(e);
     }
+    // Dois modelos dividem arquivos: só o Ollama sabe o que pode sair com cada um.
+    out.extend(guide(
+        "ollama",
+        Text::new("Modelos do Ollama", "Ollama models"),
+        Group::Ai,
+        Text::new(
+            "Um modelo removido precisa ser baixado de novo, e pode ter vários GB.",
+            "A removed model must be downloaded again, and may be several GB.",
+        ),
+        Text::new(
+            "Veja os modelos com ollama ls e remova o que não usa com ollama rm e o nome dele.",
+            "See the models with ollama ls and remove one you don't use with ollama rm and its name.",
+        ),
+        &[env.dir("OLLAMA_MODELS", env.home.join(r".ollama\models"))],
+    ));
     out
 }
 
