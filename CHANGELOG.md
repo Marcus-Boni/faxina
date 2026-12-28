@@ -4,6 +4,26 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-28
+
+To update, close Faxina and extract the new ZIP. Your settings and cleanup history stay in your Windows profile.
+
+### Added
+
+- An empty Clean up list has a button that opens Explore.
+
+### Changed
+
+- New icon: the same broom, now solid, with its own drawing for small sizes, so it stays readable in the taskbar and in the Start menu. In the sidebar, Clean up has an icon of its own instead of repeating the broom.
+- After a cleanup, the space you got back stays blue on the drive bar, apart from what was already free.
+- The delete button and its confirmation say "up to", since the size is an estimate.
+- When something is left over, Retry what is left is the main button of the report.
+- Quick, Same as last and the space goal share one line in Clean up, and stay in sight while you scroll.
+
+### Fixed
+
+- With nothing to clean, the footer no longer asks you to select items.
+
 ## [0.9.0] - 2026-12-28
 
 To update, close Faxina and extract the new ZIP. Your settings and cleanup history stay in your Windows profile.
@@ -194,7 +214,8 @@ First release.
 - The program is not code-signed, so SmartScreen may warn on first run.
 - Compacting the Docker virtual disk is explained step by step, not automated.
 
-[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Marcus-Boni/faxina/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Marcus-Boni/faxina/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Marcus-Boni/faxina/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Marcus-Boni/faxina/compare/v0.6.0...v0.7.0

@@ -46,9 +46,8 @@ fn main() {
         std::process::exit(cli::run(&args, &cli::saved(APP_ID), system));
     }
     rune::set_app_id(APP_ID);
-    if let Err(e) = rune::set_app_icon(include_bytes!("../assets/icon.png")) {
-        eprintln!("ícone: {e}");
-    }
+    // O icon.ico do executável, que tem um desenho próprio para cada tamanho.
+    rune::set_app_icon_resource(1);
     let headless = rune::is_headless();
     if !headless && !rune::single_instance(APP_ID) {
         return;
