@@ -3,10 +3,16 @@ use rune::Icon;
 macro_rules! icon { ($n:ident, $id:literal, $body:literal) => {
     pub static $n: Icon = Icon { name: $id, view: 24.0, body: concat!(r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">"#, $body, "</g>") };
 } }
+/// A marca, na grade de 32 do quadrado azul: é o desenho de `assets/icon-small.svg`.
+pub static BRAND: Icon = Icon {
+    name: "fx-brand",
+    view: 32.0,
+    body: r#"<g fill="currentColor" transform="translate(17.800 14.200) rotate(45) scale(.95) translate(-16 -14.500)"><rect x="14" y="1.500" width="4" height="13" rx="1.500"/><path d="M11 11.500h10V15H11z"/><path d="M11 17h10l3.600 9.500H7.400z"/></g>"#,
+};
 icon!(
-    BROOM,
-    "fx-broom",
-    r#"<path d="M19.5 4.5 12 12M9 10l5 5M8.6 9.8C6 11 4.200 13.500 3.500 17L10.500 20.500C13 19 14.600 17 14.200 15.400ZM7 18.700l1.800-3M5 15.500l1.800.8"/>"#
+    CHECKS,
+    "fx-checks",
+    r#"<path d="M3.500 6.500 5 8l3-3.500M3.500 16.500 5 18l3-3.500M12 6.500h8.500M12 16.500h8.500"/>"#
 );
 icon!(
     PIE,

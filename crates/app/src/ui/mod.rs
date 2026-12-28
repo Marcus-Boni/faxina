@@ -121,7 +121,7 @@ fn sidebar(s: &State, k: &Kit) -> El {
                         .center()
                         .radius(6.0)
                         .fill(k.c.bg_icon_button_contrast)
-                        .child(icon(&icons::BROOM, 16.0).color(k.c.submit_icon)),
+                        .child(icon(&icons::BRAND, 24.0).color(k.c.submit_icon)),
                 )
                 .child(text("Faxina").font(theme::strong()).color(k.c.text_base)),
         )
@@ -130,7 +130,7 @@ fn sidebar(s: &State, k: &Kit) -> El {
                 .w_full()
                 .px(10.0)
                 .gap(2.0)
-                .child(nav(s, k, 0, &icons::BROOM))
+                .child(nav(s, k, 0, &icons::CHECKS))
                 .child(nav(s, k, 1, &icons::PIE))
                 .child(nav(s, k, 2, &glyphs::CLOCK))
                 .child(nav(s, k, 3, &icons::PULSE)),
