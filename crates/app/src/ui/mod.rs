@@ -526,6 +526,10 @@ pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
             s.analyze(tx);
             true
         }
+        rune::Key::Command('r') if s.screen == Screen::Clean && s.can_recheck() => {
+            s.recheck();
+            true
+        }
         rune::Key::Command('f') if s.screen == Screen::Clean && matches!(s.flow, Flow::Pick) => {
             tx.focus("search", true);
             true

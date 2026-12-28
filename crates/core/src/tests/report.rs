@@ -76,6 +76,7 @@ fn command_that_was_never_simulated_is_refused() {
             item,
             lines: vec![],
             warning: None,
+            waits: false,
         }],
         estimate: 0,
     };
@@ -211,8 +212,13 @@ fn open_program_is_not_in_the_estimate() {
     lab.put("local/Google/Chrome/User Data/Default/Preferences", "{}");
     lab.env.running = || vec!["chrome.exe".into()];
     let plan = lab.plan("browser-cache:chrome", Group::Browsers);
-    assert!(plan.steps[0].warning.is_some());
+    // Quem lê conhece o programa pelo nome, não por "chrome.exe".
+    assert_eq!(plan.steps[0].item.close_first, ["Google Chrome"]);
+    let said = &plan.steps[0].warning.as_ref().unwrap().pt;
+    assert!(said.contains("Feche antes: Google Chrome.") && plan.steps[0].waits);
     assert_eq!(plan.estimate, 0);
+    lab.env.running = Vec::new;
+    assert!(!lab.plan("browser-cache:chrome", Group::Browsers).steps[0].waits);
 }
 
 /// Medir de novo o que a análise acabou de medir dobraria a espera.

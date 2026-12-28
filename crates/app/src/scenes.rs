@@ -165,6 +165,16 @@ pub const ALL: &[Scene] = &[
         let lost = lost.unwrap().clone();
         plan.steps.extend(vec![lost; 12]);
     }),
+    ("fechar-antes", open_program),
+    ("fechar-antes-de-novo", |s| {
+        open_program(s);
+        s.rechecked = true;
+    }),
+    ("fechar-antes-en", |s| {
+        open_program(s);
+        s.rechecked = true;
+        s.lang = Lang::En;
+    }),
     ("docker", docker),
     ("docker-disco", |s| {
         docker(s);
@@ -655,7 +665,7 @@ pub fn results(s: &mut State) {
         "A maior parte só volta depois do pnpm store prune, que roda em seguida.",
         "Most of it returns only after pnpm store prune, which runs next.",
     ));
-    items[8].close_first = vec!["msedge.exe".into()];
+    items[8].close_first = vec!["Microsoft Edge".into()];
     items[8].preselect = false;
     items[9].blocked = Some(Text::new(
         "O Docker está fechado. Abra o Docker Desktop e analise de novo.",
@@ -870,6 +880,7 @@ fn plan(s: &State) -> Plan {
         .map(|i| PlanStep {
             gain: match i.group {
                 Group::Containers => 0,
+                _ if !i.close_first.is_empty() => 0,
                 _ => i.size.bytes(),
             },
             lines: match &i.action {
@@ -886,7 +897,12 @@ fn plan(s: &State) -> Plan {
                 }],
                 _ => vec![],
             },
+            waits: i.id == "biome" || !i.close_first.is_empty(),
             warning: match &*i.id {
+                "edge" => Some(Text::new(
+                    "Feche antes: Microsoft Edge. Com isso aberto, este passo não será feito.",
+                    "Close first: Microsoft Edge. While it is open, this step is skipped.",
+                )),
                 "biome" => Some(Text::new(
                     "O VS Code está aberto. Arquivos em uso serão pulados.",
                     "VS Code is open. Files in use will be skipped.",
@@ -906,6 +922,14 @@ pub fn review(s: &mut State) {
     results(s);
     s.toggle("p1");
     s.toggle("claude");
+    s.flow = Flow::Review(plan(s));
+}
+/// Só o cache de um navegador aberto: nada roda até fechar.
+pub fn open_program(s: &mut State) {
+    results(s);
+    s.checked.clear();
+    s.toggle("edge");
+    s.simulate();
     s.flow = Flow::Review(plan(s));
 }
 /// Dois itens com mais caminhos do que cabem de uma vez.

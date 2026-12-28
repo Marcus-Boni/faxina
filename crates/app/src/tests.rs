@@ -191,6 +191,58 @@ fn rows_stay_put_while_measuring() {
     }
 }
 
+/// Quem fecha o programa não pode ter de voltar à lista e simular tudo outra vez.
+#[test]
+fn a_closed_program_can_be_checked_again() {
+    let has = |rt: &Runtime<State>, t: &str| format!("{:?}", rt.elements()).contains(t);
+    let size = (1080.0, 1400.0);
+    // A linha diz o que fechar sem esconder o que se perde, nas duas listas.
+    for compact in [false, true] {
+        let mut s = state();
+        scenes::results(&mut s);
+        s.compact = compact;
+        let mut rt = Runtime::new(s, view, size, Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.settle_all();
+        assert!(has(
+            &rt,
+            "Feche antes: Microsoft Edge. Sites abrem mais devagar"
+        ));
+    }
+
+    let rt = show(scenes::docker_review, size, true);
+    assert!(!has(&rt, "Conferir de novo") && !rt.state.can_recheck());
+    let mut rt = show(scenes::open_program, size, true);
+    assert!(has(&rt, "Conferir de novo") && !has(&rt, "Ainda há programa aberto"));
+    // Confere o que foi simulado, mesmo que a escolha tenha mudado depois.
+    rt.state.checked.clear();
+    press(&mut rt, Key::Command('r'), false);
+    let sent: Vec<_> = rt.state.sent.iter().map(|i| &*i.id).collect();
+    assert_eq!(sent, ["edge"]);
+    assert!(rt.state.rechecked && has(&rt, "Ainda há programa aberto"));
+
+    // Fechado: a simulação e a lista param de pedir.
+    let Flow::Review(plan) = &rt.state.flow else {
+        panic!()
+    };
+    let mut plan = plan.clone();
+    plan.steps[0].item.close_first.clear();
+    plan.steps[0].waits = false;
+    rt.update(|s, _| s.reviewed(plan));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert!(!has(&rt, "Conferir de novo") && !has(&rt, "Ainda há programa aberto"));
+    let edge = rt.state.items.iter().find(|i| i.id == "edge").unwrap();
+    assert!(edge.close_first.is_empty());
+
+    // Com a confirmação aberta, nada troca o plano por baixo dela.
+    let mut s = state();
+    scenes::open_program(&mut s);
+    s.confirm = true;
+    s.recheck();
+    assert!(!s.rechecked);
+}
+
 /// O que o Docker solta não volta para o Windows: "Apagar 0 B" e um visto com 0 B pareciam defeito.
 #[test]
 fn docker_says_where_the_space_goes() {
@@ -1005,6 +1057,8 @@ fn a_goal_goes_from_the_safest_and_never_picks_what_it_should_not() {
     let short = missing(&s).unwrap();
     let sum: u64 = s.chosen().map(|i| i.size.bytes()).sum();
     assert!(short.bytes == 30 * GB - sum && !short.more);
+    // Só o que a meta marcaria com o programa fechado.
+    assert_eq!(short.closing, of(&s, "edge").size.bytes());
     for id in [
         "claude",
         "lixeira",

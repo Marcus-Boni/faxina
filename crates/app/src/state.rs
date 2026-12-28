@@ -181,6 +181,10 @@ pub struct State {
     pub partial: bool,
     /// Um ajuste mudou ou uma análise falhou: a lista ficou velha.
     pub stale: bool,
+    /// O que foi mandado para a simulação aberta. Conferir de novo manda o mesmo, e não o que ela devolveu.
+    pub sent: Vec<Item>,
+    /// A simulação aberta já foi refeita por "Conferir de novo".
+    pub rechecked: bool,
     /// Com que ajustes a simulação foi feita. A limpeza usa os mesmos.
     previewed: Option<Config>,
     /// Zoom em vigor, que a tela precisa desfazer para saber o tamanho real da janela.
@@ -377,6 +381,8 @@ impl State {
             again: false,
             partial: false,
             stale: false,
+            sent: vec![],
+            rechecked: false,
             previewed: None,
             zoom: std::cell::Cell::new(1.0),
             trouble: false,
@@ -719,9 +725,31 @@ impl State {
             .cloned()
             .collect();
         self.left_out = self.measuring();
+        self.rechecked = false;
         self.preview(items);
     }
+    /// Há passo parado por causa de um programa, e a pessoa pode ter resolvido isso agora.
+    pub fn can_recheck(&self) -> bool {
+        !self.confirm && matches!(&self.flow, Flow::Review(p) if p.steps.iter().any(|x| x.waits))
+    }
+    pub fn recheck(&mut self) {
+        if self.can_recheck() {
+            self.rechecked = true;
+            self.preview(self.sent.clone());
+        }
+    }
+    /// A simulação terminou. A lista aprende com ela o que já foi fechado ou aberto.
+    pub fn reviewed(&mut self, plan: Plan) {
+        for p in &plan.steps {
+            if let Some(i) = self.items.iter_mut().find(|i| i.id == p.item.id) {
+                i.close_first.clone_from(&p.item.close_first);
+            }
+        }
+        self.unfolded.clear();
+        self.flow = Flow::Review(plan);
+    }
     fn preview(&mut self, items: Vec<Item>) {
+        self.sent.clone_from(&items);
         let Some(h) = self.handle.clone() else { return };
         self.trouble = false;
         let detect = self.roots.is_none();
@@ -738,10 +766,9 @@ impl State {
                 let plan = faxina_core::simulate(&cfg, &items, &cancel);
                 h.update(move |s, tx| {
                     if matches!(s.flow, Flow::Simulating) && !cancel.load(Relaxed) {
-                        s.flow = Flow::Review(plan);
+                        s.reviewed(plan);
                         s.previewed = Some(cfg);
                         tx.focus("back", tx.focus_visible());
-                        s.unfolded.clear();
                         tx.announce(
                             s.lang.t(
                                 "Simulação pronta. Nada foi apagado.",
@@ -842,6 +869,7 @@ impl State {
         self.partial = true;
         self.again = true;
         self.left_out = 0;
+        self.rechecked = false;
         self.preview(items);
     }
 

@@ -39,6 +39,8 @@ pub struct Goal {
 pub struct Missing {
     pub bytes: u64,
     pub more: bool,
+    /// O que ela marcaria se os programas abertos fossem fechados.
+    pub closing: u64,
 }
 
 /// Uma escolha pronta, que troca a seleção inteira.
@@ -158,13 +160,16 @@ impl State {
         let sure = self.chosen().filter(|i| self.counts(i));
         sure.map(|i| i.size.bytes()).sum()
     }
+    /// O que serve para a meta e ainda não está marcado, até o que depende de fechar um programa.
+    fn useful(&self) -> impl Iterator<Item = &Item> {
+        self.visible()
+            .filter(|i| self.counts(i) && Self::in_bulk(i))
+            .filter(|i| !self.checked.contains(&i.id) && !self.refused.contains(&i.id))
+    }
     /// O que a meta pode marcar, do mais seguro ao que dá mais trabalho refazer.
     fn candidates(&self) -> Vec<&Item> {
-        let mut v: Vec<&Item> = self
-            .visible()
-            .filter(|i| self.counts(i) && Self::in_bulk(i) && i.close_first.is_empty())
-            .filter(|i| !self.checked.contains(&i.id) && !self.refused.contains(&i.id))
-            .collect();
+        let free = self.useful().filter(|i| i.close_first.is_empty());
+        let mut v: Vec<&Item> = free.collect();
         v.sort_by_key(|i| {
             let idle = i.idle_days.filter(|_| i.risk != Risk::Safe);
             (i.risk, Reverse(idle), Reverse(i.size.bytes()), &i.id)
@@ -210,6 +215,10 @@ impl State {
         (bytes > 0).then(|| Missing {
             bytes,
             more: !self.candidates().is_empty(),
+            closing: {
+                let open = self.useful().filter(|i| !i.close_first.is_empty());
+                open.map(|i| i.size.bytes()).sum()
+            },
         })
     }
     /// A pessoa mexeu nesta linha: daqui em diante a escolha é dela, não da meta.

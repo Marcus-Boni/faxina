@@ -69,6 +69,14 @@ pub fn actions(s: &State) -> Vec<Action> {
         };
         add(name.into(), "Esc", Box::new(run));
     }
+    if s.can_recheck() {
+        let name = l.t("Conferir a simulação de novo", "Check the preview again");
+        let run = |s: &mut State, _: &mut Tx| {
+            s.enter(Screen::Clean);
+            s.recheck();
+        };
+        add(name.into(), "Ctrl+R", Box::new(run));
+    }
     if pick || matches!(s.flow, Flow::Done(..)) {
         let run = |s: &mut State, tx: &mut Tx| {
             s.enter(Screen::Clean);

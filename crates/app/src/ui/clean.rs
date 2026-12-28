@@ -475,7 +475,13 @@ fn goal(s: &State, k: &Kit, letter: char) -> Option<El> {
                 l.t(" O resto só entra se você marcar, porque perde dados ou depende da sua decisão.",
                     " The rest is up to you: it loses data or needs your decision.")
             };
-            short + rest
+            let closing = l.size(m.closing);
+            let closing = match m.closing {
+                0 => String::new(),
+                _ if pt => format!(" Outros {closing} dependem de fechar programas abertos."),
+                _ => format!(" Another {closing} needs open programs to be closed."),
+            };
+            short + &closing + rest
         }
     };
     Some(
@@ -716,7 +722,12 @@ fn item(s: &State, k: &Kit, it: &Item) -> El {
             .py(4.0)
             .key("check")
     };
-    let under = it.blocked.as_ref().unwrap_or(&it.consequence);
+    let under = l.text(it.blocked.as_ref().unwrap_or(&it.consequence));
+    let under = if it.blocked.is_some() || it.close_first.is_empty() {
+        under.to_owned()
+    } else {
+        format!("{} {under}", close_first(s, it))
+    };
     let toggle_open = move |s: &mut State| {
         s.open = if s.open.as_deref() == Some(id3.as_str()) {
             None
@@ -726,14 +737,14 @@ fn item(s: &State, k: &Kit, it: &Item) -> El {
     };
     let ink = if can { k.c.text_base } else { k.c.text_muted };
     let title = text(name.clone()).font(theme::body()).color(ink).truncate();
-    let what = text(l.text(under).to_owned())
+    let what = text(under.clone())
         .font(theme::small())
         .color(k.c.text_muted);
     let (height, words) = if s.compact {
         // O que se perde continua na mesma linha; cortado, aparece inteiro ao parar o mouse e nos detalhes.
         let words = row().gap(10.0).center_y().child(title.max_w(260.0)).child(
             what.truncate()
-                .help_when_truncated(l.text(under).to_owned())
+                .help_when_truncated(under)
                 .grow(1.0)
                 .min_w(0.0),
         );
@@ -877,6 +888,11 @@ pub fn change(s: &State, c: &Change) -> String {
     format!("{what} {} {} {since}.", l.size(c.by), l.t("desde", "since"))
 }
 
+fn close_first(s: &State, it: &Item) -> String {
+    let before = s.lang.t("Feche antes:", "Close first:");
+    format!("{before} {}.", it.close_first.join(", "))
+}
+
 /// O que exatamente vai acontecer com este item.
 fn details(s: &State, k: &Kit, it: &Item) -> El {
     let l = s.lang;
@@ -908,7 +924,7 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
         .children((matches!(it.action, Action::Guide(_)) && it.size == Size::Unknown && it.logical > 0).then(|| line(if l == crate::lang::Lang::Pt {
             format!("O arquivo ocupa {}. Só volta a parte livre dentro dele.", l.size(it.logical))
         } else { format!("The file takes {}. Only the free part inside it comes back.", l.size(it.logical)) })))
-        .children((!it.close_first.is_empty()).then(|| line(format!("{} {}", l.t("Feche antes:", "Close first:"), it.close_first.join(", ")))))
+        .children((s.compact && !it.close_first.is_empty()).then(|| line(close_first(s, it))))
         .children(lines.into_iter().enumerate().map(|(i, p)| text(p).key(format!("p-{i}")).font(theme::mono()).color(k.c.text_muted).truncate_middle().w_full().align(Align::Start)))
         .children((more > 0).then(|| line(format!("+ {}", l.items(more)))))
         .children(it.places.first().filter(|_| it.group == Group::Unused).map(|p| {

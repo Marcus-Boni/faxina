@@ -126,7 +126,7 @@ pub struct Item {
     pub logical: u64,
     /// Alguma pasta não abriu: o tamanho real pode ser maior.
     pub unread: bool,
-    /// Programas abertos que precisam fechar antes (nome do executável).
+    /// Programas abertos que precisam fechar antes, pelo nome que a pessoa conhece.
     pub close_first: Vec<String>,
     /// Impede marcar (ex.: Docker desligado), com o que fazer.
     pub blocked: Option<Text>,
@@ -247,6 +247,8 @@ pub struct PlanStep {
     pub item: Item,
     pub lines: Vec<PlanLine>,
     pub warning: Option<Text>,
+    /// Fechar ou abrir um programa mudaria este passo: vale conferir de novo antes de limpar.
+    pub waits: bool,
 }
 impl PlanStep {
     /// Do jeito que está agora, a limpeza vai fazer este passo.

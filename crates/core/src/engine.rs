@@ -391,6 +391,7 @@ fn step(e: Entry, prunes_pnpm: bool) -> PlanStep {
         }],
         Action::Guide(_) => vec![],
     };
+    let waits = e.item.blocked.is_some() || !e.item.close_first.is_empty() || !e.busy.is_empty();
     let open = e.item.close_first.join(", ");
     let warning = if e.item.blocked.is_some() {
         e.item.blocked.clone()
@@ -421,5 +422,6 @@ fn step(e: Entry, prunes_pnpm: bool) -> PlanStep {
         item: e.item,
         lines,
         warning,
+        waits,
     }
 }

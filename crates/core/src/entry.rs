@@ -40,8 +40,8 @@ pub(crate) struct Entry {
     pub reach: Vec<PathBuf>,
     /// O que o comando apaga e não está em pasta nenhuma: os contêineres parados do Docker.
     pub gone: Vec<String>,
-    /// Programas que precisam estar fechados.
-    pub closed: Vec<String>,
+    /// Programas que precisam estar fechados: o executável e o nome dele para a pessoa.
+    pub closed: Vec<(String, String)>,
     /// Arquivo que o programa mantém trancado enquanto está aberto, e o nome dele para a pessoa.
     pub locks: Vec<(PathBuf, String)>,
     /// Quem está rodando de dentro do item agora.
@@ -145,8 +145,9 @@ impl Entry {
         self.item.note = Some(Text::new(pt, en));
         self
     }
-    pub fn close(mut self, exes: &[&str]) -> Self {
-        self.closed = exes.iter().map(|e| e.to_string()).collect();
+    pub fn close(mut self, programs: &[(&str, &str)]) -> Self {
+        let owned = |&(exe, name): &(&str, &str)| (exe.to_owned(), name.to_owned());
+        self.closed = programs.iter().map(owned).collect();
         self
     }
     pub fn by_hand(mut self) -> Self {

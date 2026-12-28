@@ -132,7 +132,7 @@ fn system(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
                 .map(|p| p.join(r"LocalCache\Spotify\Data"))
                 .chain([env.local.join(r"Spotify\Data")]),
         )
-        .close(&["Spotify.exe"]),
+        .close(&[("Spotify.exe", "Spotify")]),
     );
     let drive = env.vars.get("SYSTEMDRIVE").map_or("C:", |s| s.as_str());
     for v in volumes() {

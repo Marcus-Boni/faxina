@@ -68,6 +68,15 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
                             }
                         },
                     )
+                }))
+                .children((s.rechecked && plan.steps.iter().any(|p| !p.item.close_first.is_empty())).then(|| {
+                    para(
+                        k,
+                        l.t(
+                            "Ainda há programa aberto. Fechar a janela pode não bastar: veja também os ícones perto do relógio.",
+                            "A program is still open. Closing its window may not be enough: check the icons near the clock too.",
+                        ),
+                    )
                 })),
         )
         .child(disks(
@@ -157,6 +166,16 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
             )
     }));
     let foot = footer(k)
+        .children(plan.steps.iter().any(|p| p.waits).then(|| {
+            Button::new(l.t("Conferir de novo", "Check again"))
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::ExtraLarge)
+                .icon(&icons::REFRESH)
+                .shortcut("ctrl+r")
+                .on_press(|s: &mut State| s.recheck())
+                .build(k)
+                .key("recheck")
+        }))
         .child(spacer())
         .child(
             Button::new(l.t("Voltar", "Back"))
@@ -175,7 +194,8 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
             .skin(theme::primary(k))
             .control_size(ControlSize::ExtraLarge)
             .icon(&icons::TRASH)
-            .disabled(plan.steps.is_empty())
+            // Fechado o programa agora, o número mostrado já não valeria: primeiro, conferir de novo.
+            .disabled(!plan.steps.iter().any(|p| p.runs()))
             .on_press(|s: &mut State| s.confirm = true)
             .build(k)
             .key("delete"),

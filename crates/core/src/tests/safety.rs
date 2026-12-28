@@ -260,6 +260,7 @@ fn claude_memory_survives() {
             item,
             lines: vec![],
             warning: None,
+            waits: false,
         }],
         estimate: 0,
     });
