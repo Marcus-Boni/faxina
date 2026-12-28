@@ -148,6 +148,7 @@ impl Memory {
 
     /// Precisa de cinco medidas em duas semanas ou mais. Um jogo instalado enche de uma vez e não é ritmo: o espaço tem de
     /// ter caído nas duas metades do período. Sem a medida de hoje não há o que dizer de "agora".
+    // shortcut: duas quedas grandes, uma em cada metade, passam por ritmo; olhar a queda por dia se isso incomodar.
     pub fn filling(&self) -> Vec<Filling<'_>> {
         let all = self.room.iter();
         all.filter_map(|(letter, line)| {
@@ -253,9 +254,12 @@ impl Memory {
         let Some(month) = self.today.get(..7).map(str::to_owned) else {
             return;
         };
-        // O espaço que voltou não é o ritmo do disco: a conta recomeça.
-        self.room
-            .retain(|c, _| !r.disks.iter().any(|d| c.starts_with(d.letter)));
+        // O espaço que voltou não é o ritmo do disco: a conta recomeça. O livre oscila sozinho alguns MB.
+        self.room.retain(|c, _| {
+            !r.disks
+                .iter()
+                .any(|d| c.starts_with(d.letter) && d.after >= d.before + NOTABLE)
+        });
         // O que foi mexido recomeça na próxima análise. Conta também o que saiu sem devolver espaço: com hard links, um
         // node_modules inteiro pode sair assim.
         let mut touched = r.steps.iter().filter(|x| x.removed > 0 || x.freed > 0);
@@ -461,6 +465,14 @@ mod tests {
     #[test]
     fn a_cleanup_restarts_the_pace_of_that_disk() {
         let mut m = free(&[(1, 60), (5, 55), (9, 51), (15, 45), (21, 40)]);
+        // Uma limpeza que não devolveu nada não muda o ritmo.
+        let mut nothing = report(&[]);
+        nothing.disks.push(faxina_core::DiskChange {
+            letter: 'C',
+            before: 40 << 30,
+            after: (40 << 30) + 4096,
+        });
+        m.cleaned(&exact(5), &nothing);
         // Sem a medida de hoje, "agora" seria mentira.
         assert_eq!(m.filling().len(), 1);
         assert_eq!(m.on("2026-12-22").filling().len(), 0);

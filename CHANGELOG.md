@@ -7,10 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 ### Added
 
 - Checkup screen: tests whether programs that close are really leaving memory. A defect, often in a driver, can make Windows keep them until the computer gets slow, and Task Manager does not show it. Faxina opens 20 small processes of its own, checks whether Windows let them go and, if not, says what to do. It runs only when you ask, needs no administrator permission and closes none of your programs.
-- Checkup also shows what is using memory now. Each program is added to everything it opened, so one that started 50 processes shows up as one line with its total. WSL comes with how to give its memory back.
-- Checkup also lists the programs turned on to open with Windows, with how much memory each one is using now, and opens the Windows page where you turn them off.
+- Checkup also shows what uses the most memory. Each program is added to everything it opened, so one that started 50 processes shows up as one line with its total. WSL comes with how to give its memory back.
+- Checkup also lists the programs turned on to open with Windows, with how much memory each one was using, and opens the Windows page where you turn them off.
 - Clean up finds Cypress versions and the packages Electron and electron-builder download. For Ollama, it shows how much the models take and the command that removes one.
-- Faxina notes the free space of each drive at every full analysis. When a drive keeps losing space, Clean up and History say about when it will be full at that pace. It needs at least five days of analysis over two weeks, ignores a sudden drop such as an installed game, and starts over after a cleanup.
+- Faxina notes the free space of each drive at every full analysis. When a drive keeps losing space, History says about when it will be full at that pace, and so does Clean up for the Windows drive. It needs at least five days of analysis over two weeks, a single sudden drop, such as an installed game, is not enough to trigger it, and it starts over after a cleanup gives space back.
 - Worth a look, at the end of Clean up: program folders over 100 MB where nothing has changed for 90 days, even from programs Faxina doesn't know. Faxina never deletes them, because they may hold saved games or projects; it shows the folder and what to check.
 
 ### Changed

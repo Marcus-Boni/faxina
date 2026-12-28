@@ -61,11 +61,11 @@ pub fn view(s: &State, k: &Kit) -> El {
             let (name, under) = match l {
                 Lang::Pt => (
                     format!("O disco {}: enche em {}", f.letter, l.about(f.days)),
-                    format!("Tinha {was} livres em {since} e agora tem {now}."),
+                    format!("Tinha {was} livres em {since} e {now} na última análise."),
                 ),
                 Lang::En => (
                     format!("Drive {}: will be full in {}", f.letter, l.about(f.days)),
-                    format!("It had {was} free on {since} and now has {now}."),
+                    format!("It had {was} free on {since} and {now} in the last analysis."),
                 ),
             };
             line(k, &name, under, None)
