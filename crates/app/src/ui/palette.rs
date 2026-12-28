@@ -272,7 +272,10 @@ pub fn actions(s: &State) -> Vec<Action> {
     }
     let name = l.t("Abrir a pasta de registros", "Open the records folder");
     add(name.into(), "", Box::new(open_records));
-    let name = l.t("Ver versões no navegador", "See versions in the browser");
+    let name = l.t(
+        "Atualizar o Faxina: ver versões no navegador",
+        "Update Faxina: see versions in the browser",
+    );
     add(name.into(), "", Box::new(open_versions));
     all
 }

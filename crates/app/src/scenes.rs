@@ -2,6 +2,7 @@
 use crate::lang::Lang;
 use crate::memory::Trouble;
 use crate::state::{Flow, Preset, Run, RunStep, Screen, Show, State};
+use crate::update::Latest;
 use faxina_core::disk::tree::{BigFile, Folder, Mode, Tree};
 use faxina_core::{
     Action, Cancel, DiskChange, Group, Item, Place, Plan, PlanLine, PlanStep, Report, Risk, Rule,
@@ -232,6 +233,16 @@ pub const ALL: &[Scene] = &[
     ("explorar", explore_start),
     ("varrendo", scanning),
     ("pastas", tree),
+    ("pastas-sem-permissao", missing),
+    ("pastas-sem-permissao-en", |s| {
+        missing(s);
+        s.lang = Lang::En;
+    }),
+    ("pastas-com-permissao", |s| {
+        missing(s);
+        let t = Arc::make_mut(s.explore.tree.as_mut().unwrap());
+        (t.mode, t.unread) = (Mode::Mft, 3);
+    }),
     ("pastas-limpaveis", |s| painted(s, 7, Show::Folders)),
     ("mapa", |s| painted(s, 7, Show::Map)),
     ("mapa-en", |s| {
@@ -318,6 +329,19 @@ pub const ALL: &[Scene] = &[
         s.open = Some("npm".into());
     }),
     ("ajustes", settings),
+    ("ajustes-atualizacao", |s| {
+        update(s);
+        settings(s);
+    }),
+    ("ajustes-atualizacao-en", |s| {
+        update(s);
+        settings(s);
+        s.lang = Lang::En;
+    }),
+    ("ajustes-sem-resposta", |s| {
+        settings(s);
+        s.latest = Latest::Failed;
+    }),
     ("ajustes-protegidas", |s| {
         settings(s);
         s.protected = vec![
@@ -470,9 +494,9 @@ fn gb(x: f64) -> u64 {
 
 pub fn update(s: &mut State) {
     results(s);
-    s.update = crate::update::newer(
-        "0.5.0",
-        br#"{"tag_name":"v0.6.0","draft":false,"prerelease":false}"#,
+    s.latest = crate::update::compare(
+        env!("CARGO_PKG_VERSION"),
+        br#"{"tag_name":"v99.0.0","draft":false,"prerelease":false}"#,
     );
 }
 
@@ -1183,6 +1207,11 @@ pub fn tree(s: &mut State) {
     }));
     s.explore.at = 1;
 }
+/// A varredura comum deixou 20 GB de fora.
+pub fn missing(s: &mut State) {
+    tree(s);
+    s.explore.used = gb(467.5);
+}
 /// Uma pasta aberta com a lista da Limpeza já pronta.
 fn painted(s: &mut State, at: u32, show: Show) {
     results(s);
@@ -1212,6 +1241,9 @@ pub fn many_folders(s: &mut State, n: u32) {
 }
 pub fn settings(s: &mut State) {
     disks(s);
+    if s.latest == Latest::Unasked {
+        s.latest = Latest::Installed;
+    }
     s.screen = Screen::Settings;
     s.detected = vec![
         r"C:\Users\ana\projetos".into(),

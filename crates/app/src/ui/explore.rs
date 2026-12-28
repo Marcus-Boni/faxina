@@ -5,7 +5,7 @@ use crate::lang::Lang;
 use crate::map::{self, Block, Map, Mark, Tile};
 use crate::state::{ROW, Show, State, loose};
 use crate::theme;
-use faxina_core::disk::tree::Tree;
+use faxina_core::disk::tree::{Mode, Tree};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Progress,
@@ -385,28 +385,76 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                 .color(k.c.text_muted)
                 .wrap()
         }))
-        .children((t.unread > 0).then(|| {
-            text(match t.unread {
-                1 => l
-                    .t(
-                        "1 pasta não pôde ser lida sem permissão e ficou fora da conta.",
-                        "1 folder could not be read without permission and is not counted.",
-                    )
-                    .into(),
-                n => format!(
-                    "{} {}",
-                    l.count(n),
-                    l.t(
-                        "pastas não puderam ser lidas sem permissão e ficaram fora da conta.",
-                        "folders could not be read without permission and are not counted."
-                    )
-                ),
-            })
-            .font(theme::small())
-            .color(k.c.text_muted)
-            .wrap()
-        }))
+        .children((t.unread > 0).then(|| unread(s, k, t)))
         .pb(12.0)
+}
+
+/// O que ficou fora da conta e, se for por falta de permissão, o botão que resolve.
+fn unread(s: &State, k: &Kit, t: &Tree) -> El {
+    let l = s.lang;
+    let walked = t.mode == Mode::Walk;
+    let mut said = match (t.unread, walked) {
+        (1, true) => l
+            .t(
+                "1 pasta não pôde ser lida sem permissão e ficou fora da conta.",
+                "1 folder could not be read without permission and is not counted.",
+            )
+            .to_owned(),
+        (n, true) => format!(
+            "{} {}",
+            l.count(n),
+            l.t(
+                "pastas não puderam ser lidas sem permissão e ficaram fora da conta.",
+                "folders could not be read without permission and are not counted."
+            )
+        ),
+        // A varredura com permissão lê o índice do disco: o que falta é registro estragado, não pasta fechada.
+        (1, false) => l
+            .t(
+                "1 registro do disco não pôde ser lido e ficou fora da conta.",
+                "1 disk record could not be read and is not counted.",
+            )
+            .to_owned(),
+        (n, false) => format!(
+            "{} {}",
+            l.count(n),
+            l.t(
+                "registros do disco não puderam ser lidos e ficaram fora da conta.",
+                "disk records could not be read and are not counted."
+            )
+        ),
+    };
+    let missing = s.explore.used.saturating_sub(t.folders[0].physical);
+    if walked && !s.explore.old && missing >= 1 << 30 {
+        let size = l.size(missing);
+        said += &match l {
+            Lang::Pt => format!(" Cerca de {size} em uso no disco não aparecem nesta varredura."),
+            Lang::En => format!(" About {size} in use on the drive is missing from this scan."),
+        };
+    }
+    let ntfs = s.drive().is_some_and(|v| v.ntfs);
+    row()
+        .key("unread")
+        .w_full()
+        .gap(16.0)
+        .center_y()
+        .child(
+            text(said)
+                .font(theme::small())
+                .color(k.c.text_muted)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .children((walked && ntfs).then(|| {
+            Button::new(l.t("Varrer com permissão", "Scan with permission"))
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Large)
+                .icon(&icons::SHIELD)
+                .on_press(|s: &mut State, tx: &mut Tx| s.scan(true, tx))
+                .build(k)
+                .key("rescan-turbo")
+        }))
 }
 
 /// Uma linha que diz o que o azul quer dizer nesta pasta, ou por que ainda não há azul.

@@ -142,7 +142,7 @@ fn sidebar(s: &State, k: &Kit) -> El {
                 .px(10.0)
                 .pb(12.0)
                 .gap(2.0)
-                .children(s.update.as_ref().map(|release| {
+                .children(s.newer().map(|release| {
                     Link::new(release.label(s.lang))
                         .variant(LinkVariant::Muted)
                         .underline(LinkUnderline::Always)

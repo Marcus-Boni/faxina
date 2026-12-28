@@ -2,6 +2,7 @@ use super::{heading, scroller};
 use crate::lang::Lang;
 use crate::state::{Draft, Flow, State};
 use crate::theme;
+use crate::update::Latest;
 use rune::{ColorScheme, El, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Divider, Field, IconButton, IconButtonVariant, Kit,
@@ -13,31 +14,33 @@ pub const DAYS: [u32; 4] = [15, 30, 60, 90];
 
 pub fn view(s: &State, k: &Kit) -> El {
     let l = s.lang;
-    let setting =
-        |key: &'static str, name: &'static str, what: Option<&'static str>, control: El| {
-            col()
-                .key(key)
-                .w_full()
-                .child(
-                    row()
-                        .w_full()
-                        .py(16.0)
-                        .gap(24.0)
-                        .center_y()
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .gap(2.0)
-                                .child(text(name).font(theme::strong()).color(k.c.text_base))
-                                .children(what.map(|w| {
-                                    text(w).font(theme::small()).color(k.c.text_muted).wrap()
-                                })),
-                        )
-                        .child(control),
-                )
-                .child(Divider::horizontal().build(k))
-        };
+    let setting = |key: &'static str, name: &'static str, what: Option<&str>, control: El| {
+        col()
+            .key(key)
+            .w_full()
+            .child(
+                row()
+                    .w_full()
+                    .py(16.0)
+                    .gap(24.0)
+                    .center_y()
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(text(name).font(theme::strong()).color(k.c.text_base))
+                            .children(what.map(|w| {
+                                text(w.to_owned())
+                                    .font(theme::small())
+                                    .color(k.c.text_muted)
+                                    .wrap()
+                            })),
+                    )
+                    .child(control),
+            )
+            .child(Divider::horizontal().build(k))
+    };
     let scheme = SegmentedControl::new(
         &[
             l.t("Sistema", "System"),
@@ -194,7 +197,6 @@ pub fn view(s: &State, k: &Kit) -> El {
             let enabled = !s.check_updates;
             if s.save("atualizacoes", &enabled) {
                 s.check_updates = enabled;
-                s.update = None;
             }
         })
         .build(k)
@@ -254,10 +256,43 @@ pub fn view(s: &State, k: &Kit) -> El {
             .child(setting(
                 "version",
                 concat!("Faxina ", env!("CARGO_PKG_VERSION")),
-                None,
+                Some(&version(s)),
                 versions,
             )),
     ))
+}
+
+/// Se esta é a versão mais nova e, se não for, como atualizar.
+fn version(s: &State) -> String {
+    let l = s.lang;
+    let said = match &s.latest {
+        _ if !s.check_updates => l.t(
+            "A verificação está desligada.",
+            "Update checks are turned off.",
+        ),
+        Latest::Unasked => l.t(
+            "O Faxina vai verificar na próxima vez que abrir.",
+            "Faxina will check the next time it opens.",
+        ),
+        Latest::Asking => l.t("Verificando…", "Checking…"),
+        Latest::Installed => l.t(
+            "Você tem a versão mais nova.",
+            "You have the latest version.",
+        ),
+        Latest::Failed => l.t(
+            "Não deu para verificar ao abrir. Confira a internet ou clique em Ver versões.",
+            "Could not check at startup. Check your internet connection or click See versions.",
+        ),
+        Latest::Newer(release) => {
+            // O ZIP cria uma pasta com o número da versão: o atalho antigo continua abrindo a velha.
+            let how = l.t(
+                "Para atualizar, baixe o ZIP, feche o Faxina e abra o faxina.exe da pasta nova. Seus ajustes ficam.",
+                "To update, download the ZIP, close Faxina and open faxina.exe from the new folder. Your settings stay.",
+            );
+            return format!("{}. {how}", release.label(l));
+        }
+    };
+    said.to_owned()
 }
 
 pub fn open_records(s: &mut State, tx: &mut Tx) {

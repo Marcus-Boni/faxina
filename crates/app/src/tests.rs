@@ -869,8 +869,8 @@ fn update_does_not_take_focus_and_opens_only_its_release() {
         assert_eq!(focus(&rt), "simulate");
         assert!(spoken(&rt, "update").is_empty());
         let body = br#"{"tag_name":"v0.6.0","draft":false,"prerelease":false,"html_url":"https://example.org"}"#;
-        let release = crate::update::newer("0.5.0", body).unwrap();
-        rt.update(move |s, tx| s.offer_update(release, tx));
+        let latest = crate::update::compare("0.5.0", body);
+        rt.update(move |s, tx| s.checked_for_update(latest, tx));
         rt.frame(0.0);
         rt.settle_all();
         assert_eq!(spoken(&rt, "update"), "Versão 0.6.0 disponível");
@@ -891,20 +891,52 @@ fn update_does_not_take_focus_and_opens_only_its_release() {
 }
 
 #[test]
-fn disabling_update_checks_persists_and_ignores_a_late_response() {
+fn disabling_update_checks_persists_and_hides_a_late_response() {
+    use crate::update::Latest;
     let mut rt = show(scenes::settings, (1080.0, 1600.0), true);
+    rt.update(|s, _| s.latest = Latest::Asking);
     assert!(rt.state.check_updates);
     rt.click("check-updates");
     rt.frame(0.0);
     assert!(!rt.state.check_updates);
     let mut sample = state();
     scenes::update(&mut sample);
-    let release = sample.update.unwrap();
-    rt.update(move |s, tx| s.offer_update(release, tx));
+    rt.update(move |s, tx| s.checked_for_update(sample.latest, tx));
+    let seen = |rt: &mut Runtime<State>| {
+        rt.frame(1.0);
+        rt.settle_all();
+        format!("{:?}", rt.elements())
+    };
+    let off = seen(&mut rt);
+    assert!(off.contains("A verificação está desligada.") && !off.contains("99.0.0"));
+    // Religar traz o que já se sabia, na lateral e em Ajustes.
+    rt.click("check-updates");
+    let on = seen(&mut rt);
+    assert_eq!(spoken(&rt, "update"), "Versão 99.0.0 disponível");
+    assert!(on.contains("Versão 99.0.0 disponível. Para atualizar, baixe o ZIP"));
+    rt.click("check-updates");
     rt.frame(0.0);
-    assert!(rt.state.update.is_none());
     let prefs = std::mem::replace(&mut rt.state.prefs, Prefs::memory());
     assert!(!State::new(prefs, Lang::Pt).check_updates);
+}
+
+#[test]
+fn settings_tell_a_failed_check_from_the_latest_version() {
+    use crate::update::Latest;
+    let mut rt = show(scenes::settings, (1080.0, 1600.0), true);
+    for (latest, said) in [
+        (Latest::Unasked, "na próxima vez que abrir"),
+        (Latest::Asking, "Verificando…"),
+        (Latest::Installed, "Você tem a versão mais nova."),
+        (Latest::Failed, "Não deu para verificar ao abrir."),
+    ] {
+        rt.update(move |s, _| s.latest = latest);
+        rt.frame(1.0);
+        assert!(format!("{:?}", rt.elements()).contains(said), "{said}");
+    }
+    // Quem procura "atualizar" no Ctrl+K acha o caminho mesmo sem versão nova.
+    let found = crate::ui::matching(&rt.state, "atualizar");
+    assert_eq!(found.len(), 1);
 }
 
 #[test]
@@ -912,9 +944,9 @@ fn disabling_update_checks_persists_and_ignores_a_late_response() {
 fn update_from_github_opens_the_published_page() {
     let body = crate::update::latest().expect("GitHub indisponível");
     let data: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let release = crate::update::newer("0.5.0", &body).unwrap();
+    let latest = crate::update::compare("0.5.0", &body);
     let mut rt = show(scenes::results, crate::ui::SMALLEST, true);
-    rt.update(move |s, tx| s.offer_update(release, tx));
+    rt.update(move |s, tx| s.checked_for_update(latest, tx));
     rt.frame(0.0);
     rt.settle_all();
     let label = spoken(&rt, "update");
@@ -2060,6 +2092,36 @@ fn the_rest_opens_the_list_where_the_map_stopped() {
     press(&mut rt, Key::Enter, false);
     assert_eq!(rt.state.show, Show::Folders);
     assert_eq!(focus(&rt), m.shown.to_string());
+}
+
+#[test]
+fn folders_left_out_offer_the_scan_that_reads_them() {
+    let seen = |of: fn(&mut State)| {
+        let rt = show(of, (1080.0, 740.0), true);
+        let button = rt
+            .elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("rescan-turbo"));
+        (format!("{:?}", rt.elements()), button)
+    };
+    let (said, button) = seen(scenes::missing);
+    assert!(said.contains("214 pastas") && said.contains("Cerca de 20,0 GB") && button);
+    // Sem diferença que valha dizer, ou com tamanhos de antes de uma limpeza, só a contagem.
+    assert!(!seen(scenes::tree).0.contains("Cerca de"));
+    let old = |s: &mut State| {
+        scenes::missing(s);
+        s.explore.old = true;
+    };
+    assert!(!seen(old).0.contains("Cerca de"));
+    // Com permissão, o que falta não é permissão.
+    let (said, button) = seen(scene("pastas-com-permissao"));
+    assert!(said.contains("3 registros do disco") && !said.contains("permissão") && !button);
+    // Só o índice de um disco NTFS pode ser lido assim.
+    let fat = |s: &mut State| {
+        scenes::missing(s);
+        s.volumes[0].ntfs = false;
+    };
+    assert!(!seen(fat).1);
 }
 
 /// O nome da pasta de cada marca, com quanto dela pode sair.

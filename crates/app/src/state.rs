@@ -7,7 +7,7 @@ use crate::lang::Lang;
 use crate::map::{self, Marks, Tile};
 use crate::memory::Memory;
 use crate::record::{self, Record};
-use crate::update::{self, Release};
+use crate::update::{self, Latest, Release};
 use faxina_core::checkup::Checkup;
 use faxina_core::disk::{
     tree::{self, Tree},
@@ -109,6 +109,8 @@ pub struct Explore {
     pub scanning: Option<Cancel>,
     pub turbo: bool,
     pub seen: (u64, u64),
+    /// O que o disco tinha em uso no fim da varredura.
+    pub used: u64,
     /// Filtro de "Maiores arquivos".
     pub find: TextEdit,
     pub error: Option<Text>,
@@ -126,7 +128,7 @@ pub struct State {
     pub handle: Option<AppHandle<State>>,
     pub screen: Screen,
     pub check_updates: bool,
-    pub update: Option<Release>,
+    pub latest: Latest,
 
     pub volumes: Vec<Volume>,
     /// No máximo uma leitura em curso e uma atualização pendente para a janela.
@@ -337,7 +339,7 @@ impl State {
         let check_updates = prefs.get("atualizacoes").unwrap_or(!lost_settings);
         Self {
             check_updates,
-            update: None,
+            latest: Latest::default(),
             kits: [crate::theme::kit(false), crate::theme::kit(true)],
             lang,
             scheme,
@@ -519,30 +521,41 @@ impl State {
         }
     }
 
-    pub fn check_for_update(&self) {
+    pub fn check_for_update(&mut self) {
         let Some(h) = self.handle.clone() else { return };
         if !self.check_updates {
             return;
         }
-        work(
+        let started = work(
             "faxina-versao",
             h.clone(),
             move || {
-                if let Some(body) = update::latest()
-                    && let Some(release) = update::newer(env!("CARGO_PKG_VERSION"), &body)
-                {
-                    h.update(move |s, tx| s.offer_update(release, tx));
-                }
+                let body = update::latest();
+                let latest = body.map_or(Latest::Failed, |body| {
+                    update::compare(env!("CARGO_PKG_VERSION"), &body)
+                });
+                h.update(move |s, tx| s.checked_for_update(latest, tx));
             },
-            |_, _| {},
+            |s, _| s.latest = Latest::Failed,
         );
+        self.latest = if started {
+            Latest::Asking
+        } else {
+            Latest::Failed
+        };
     }
 
-    pub fn offer_update(&mut self, release: Release, tx: &mut Tx) {
-        // Pode ter sido desligado enquanto a consulta estava em andamento.
-        if self.check_updates {
+    pub fn checked_for_update(&mut self, latest: Latest, tx: &mut Tx) {
+        self.latest = latest;
+        if let Some(release) = self.newer() {
             tx.announce(release.label(self.lang), LiveRegion::Polite);
-            self.update = Some(release);
+        }
+    }
+    /// A versão nova a oferecer. A verificação pode ter sido desligada no meio da consulta, e religada depois.
+    pub fn newer(&self) -> Option<&Release> {
+        match &self.latest {
+            Latest::Newer(release) if self.check_updates => Some(release),
+            _ => None,
         }
     }
 
@@ -1348,18 +1361,19 @@ impl State {
             "faxina-varredura",
             after,
             move || {
+                let root = PathBuf::from(format!("{letter}:\\"));
                 let r = if turbo {
                     tree::turbo_tree(letter, 0, &cancel, &stats)
                 } else {
-                    tree::walk_tree(&PathBuf::from(format!("{letter}:\\")), &cancel, &stats)
-                        .map(Some)
+                    tree::walk_tree(&root, &cancel, &stats).map(Some)
                 };
+                let (free, total) = faxina_core::space(&root);
                 finished.store(true, Relaxed);
                 let stopped = cancel.load(Relaxed);
                 h.update(move |s, tx| {
                 if stopped { return; } // quem parou já pode ter começado outra
                 match r {
-                    Ok(Some(t)) => { s.explore.tree = Some(Arc::new(t)); tx.announce(s.lang.t("Varredura pronta", "Scan finished"), LiveRegion::Polite); }
+                    Ok(Some(t)) => { s.explore.tree = Some(Arc::new(t)); s.explore.used = total.saturating_sub(free); tx.announce(s.lang.t("Varredura pronta", "Scan finished"), LiveRegion::Polite); }
                     Ok(None) => s.explore.error = Some(Text::new("Você não deu a permissão de administrador. A varredura comum funciona sem ela.", "Administrator permission was not granted. The regular scan works without it.")),
                     Err(e) => s.explore.error = Some(Text { pt: format!("Não consegui ler o disco: {e}. Tente a varredura comum.").into(), en: format!("Could not read the disk: {e}. Try the regular scan.").into() }),
                 }

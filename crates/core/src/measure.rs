@@ -153,7 +153,7 @@ pub(crate) fn wide(s: &Path) -> Vec<u16> {
 }
 
 /// (livre, total) do disco onde a pasta está.
-pub(crate) fn space(dir: &Path) -> (u64, u64) {
+pub fn space(dir: &Path) -> (u64, u64) {
     let (mut free, mut total, name) = (0, 0, wide(dir));
     // SAFETY: nome terminado em zero; os destinos vivem durante a chamada.
     unsafe {
