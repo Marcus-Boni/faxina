@@ -241,7 +241,7 @@ fn result(s: &State, k: &Kit, c: &Checkup) -> El {
         .child(details(s, k, c))
 }
 
-/// Quem usa a memória agora, com o que dá para fazer em cada caso.
+/// Quem usava a memória na hora do check-up, com o que dá para fazer em cada caso.
 fn memory(l: Lang, k: &Kit, c: &Checkup) -> El {
     let free = c.ram.map_or(String::new(), |(total, free)| {
         let (free, total) = (l.size(free), l.size(total));
@@ -251,8 +251,8 @@ fn memory(l: Lang, k: &Kit, c: &Checkup) -> El {
         }
     });
     let note = l.t(
-        "É o que cada programa usa neste momento, somado com o que ele abriu. A soma não chega ao total, porque uma parte é dividida entre eles. Para devolver memória, feche o que você não está usando.",
-        "What each program is using right now, added to what it opened. It does not add up to the total, because some of it is shared between them. To give memory back, close what you are not using.",
+        "Os que mais usavam na hora do check-up, cada um somado com o que abriu. A soma não chega ao total: faltam os programas menores e a parte dividida entre eles. Para devolver memória, feche o que você não está usando.",
+        "The ones using the most when the checkup ran, each added to what it opened. They do not add up to the total: smaller programs and shared memory are left out. To give memory back, close what you are not using.",
     );
     let rows = c.using.iter().take(TOP).map(|u| {
         let (name, under) = who(l, u);
@@ -261,7 +261,7 @@ fn memory(l: Lang, k: &Kit, c: &Checkup) -> El {
     section(
         k,
         "using",
-        l.t("Quem usa a memória agora", "What is using memory now"),
+        l.t("Quem mais usa a memória", "What uses the most memory"),
         free + note,
         rows.collect(),
     )
@@ -318,7 +318,7 @@ fn startup(l: Lang, k: &Kit, c: &Checkup) -> El {
         .map(|o| {
             let now = c
                 .uses(o)
-                .map(|b| format!("{} {}", l.size(b), l.t("agora", "now")));
+                .map(|b| format!("{} {}", l.t("usava", "was using"), l.size(b)));
             line(k, &o.name, String::new(), now)
         })
         .collect();

@@ -3,7 +3,6 @@ use crate::lock::{Proc, chain, image, wide};
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::windows::io::{AsHandle, FromRawHandle, OwnedHandle};
-use std::path::Path;
 use std::ptr::null_mut;
 use windows_sys::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SystemProcessInformation,
@@ -42,7 +41,6 @@ pub fn ram() -> Option<(u64, u64)> {
 pub fn using(named: usize) -> Vec<Using> {
     let all = snapshot().unwrap_or_default();
     let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let system = Path::new(&windows).join("System32");
     let windows = format!(r"{}\", windows.to_lowercase());
     let paths: HashMap<u32, String> = all
         .iter()
@@ -50,9 +48,7 @@ pub fn using(named: usize) -> Vec<Using> {
         .collect();
     let mut out = grouped(&all, |p| match paths.get(&p.pid) {
         Some(at) => at.to_lowercase().starts_with(&windows),
-        // O Windows não disse onde está. Sem arquivo é um pedaço dele, menos as máquinas virtuais, como a do WSL.
-        None if !p.exe.ends_with(".exe") => !p.exe.starts_with("vmmem"),
-        None => system.join(&p.exe).exists(),
+        None => is_windows(&p.exe, &place(p.pid).unwrap_or_default(), &windows),
     });
     for (u, pid) in out.iter_mut().take(named) {
         if let Some(name) = paths.get(pid).and_then(|p| description(p)) {
@@ -62,23 +58,40 @@ pub fn using(named: usize) -> Vec<Using> {
     out.into_iter().map(|(u, _)| u).collect()
 }
 
+/// De um processo que não se deixa abrir. `place` vem como `\Device\HarddiskVolume3\Windows\...`, e `windows` como
+/// `c:\windows\`.
+fn is_windows(exe: &str, place: &str, windows: &str) -> bool {
+    let place = place.to_lowercase();
+    let inside = place
+        .strip_prefix(r"\device\")
+        .and_then(|p| p.split_once('\\'));
+    match inside {
+        Some((_, rest)) => windows
+            .split_once('\\')
+            .is_some_and(|(_, dir)| rest.starts_with(dir)),
+        // Sem arquivo é um pedaço do Windows, menos as máquinas virtuais, como a do WSL.
+        None => short(exe) == exe && !exe.starts_with("vmmem"),
+    }
+}
+
 struct Used {
     at: Proc,
     start: u64,
     bytes: u64,
 }
 
-/// Junta cada processo a quem o abriu, até chegar no Windows (`own`). Com cada grupo vai o número de quem o abriu.
+/// Junta cada processo ao programa mais alto que levou a ele, fora os do Windows (`own`). Com cada grupo vai o número de quem o abriu.
 fn grouped(all: &[Used], own: impl Fn(&Proc) -> bool) -> Vec<(Using, u32)> {
     let procs: Vec<Proc> = all.iter().map(|u| u.at.clone()).collect();
     let starts: HashMap<u32, u64> = all.iter().map(|u| (u.at.pid, u.start)).collect();
     let own: HashSet<u32> = procs.iter().filter(|p| own(p)).map(|p| p.pid).collect();
     let mut groups: HashMap<String, (String, u32, Vec<&Used>)> = HashMap::new();
     for u in all {
-        // O Windows abre quase tudo: quem responde pelo resto é o primeiro abaixo dele.
+        // Um terminal do Windows no meio não separa ninguém. A área de trabalho sim: ela abre quase tudo.
         let top = chain(&procs, u.at.pid, |pid| starts.get(&pid).copied())
             .into_iter()
-            .take_while(|p| !own.contains(&p.pid))
+            .take_while(|p| !(own.contains(&p.pid) && p.exe.eq_ignore_ascii_case("explorer.exe")))
+            .filter(|p| !own.contains(&p.pid))
             .last();
         let (exe, pid) = top.map_or((String::new(), 0), |p| (short(&p.exe), p.pid));
         let g = groups.entry(exe.to_lowercase());
@@ -178,6 +191,37 @@ fn path(pid: u32) -> Option<String> {
     image(h.as_handle()).ok()
 }
 
+/// Onde está o arquivo de um processo, sem abri-lo. Vale também para os que pedem administrador.
+fn place(pid: u32) -> Option<String> {
+    /// `SystemProcessIdInformation`, que a Microsoft não documenta.
+    const CLASS: i32 = 88;
+    #[repr(C)]
+    struct Ask {
+        pid: HANDLE,
+        name: UNICODE_STRING,
+    }
+    let mut b = [0u16; 1024];
+    let mut ask = Ask {
+        pid: pid as usize as HANDLE,
+        name: UNICODE_STRING {
+            Length: 0,
+            MaximumLength: size_of_val(&b) as u16,
+            Buffer: b.as_mut_ptr(),
+        },
+    };
+    // SAFETY: a estrutura tem o tamanho dito, e o nome é escrito em `b`, que vive até o fim.
+    let st = unsafe {
+        NtQuerySystemInformation(
+            CLASS,
+            (&raw mut ask).cast(),
+            size_of::<Ask>() as u32,
+            null_mut(),
+        )
+    };
+    let n = ask.name.Length as usize / 2;
+    (st >= 0).then(|| b.get(..n).map(wide))?
+}
+
 /// O nome que o programa dá a si mesmo, o mesmo que o Gerenciador de Tarefas mostra.
 pub(crate) fn description(path: &str) -> Option<String> {
     let file = w(path);
@@ -238,6 +282,13 @@ mod tests {
             used(21, 20, "node.exe", 3, 300),
             used(22, 21, "node.exe", 4, 300),
             used(23, 20, "git.exe", 4, 1),
+            // O terminal do Windows no meio não separa o editor do que ele abriu.
+            used(15, 20, "cmd.exe", 3, 2),
+            used(50, 15, "node.exe", 4, 30),
+            // Quem reabriu a área de trabalho não responde por tudo o que ela abre depois.
+            used(60, 10, "terminal.exe", 2, 6),
+            used(16, 60, "Explorer.EXE", 3, 1),
+            used(61, 16, "jogo.exe", 4, 90),
             // Aberto de novo por outro caminho: é o mesmo programa.
             used(30, 10, "editor.EXE", 5, 50),
             // O número do pai foi reaproveitado por um processo mais novo: não é filho dele.
@@ -250,7 +301,13 @@ mod tests {
             .collect();
         assert_eq!(
             got,
-            [("Editor", 751, 5, 20), ("", 15, 2, 0), ("orfao", 7, 1, 40)]
+            [
+                ("Editor", 783, 7, 20),
+                ("jogo", 90, 1, 61),
+                ("", 16, 3, 0),
+                ("orfao", 7, 1, 40),
+                ("terminal", 6, 1, 60)
+            ]
         );
         let editor = grouped(&all, |p| p.pid < 20).remove(0).0;
         assert_eq!(editor.with[..2], ["node", "editor"]);
@@ -268,6 +325,24 @@ mod tests {
         drop(big);
         let (total, free) = ram().unwrap();
         assert!(free > 0 && free < total && mine.bytes < total);
+    }
+
+    #[test]
+    fn what_cannot_be_opened_is_told_apart_by_its_place() {
+        let is = |exe: &str, place: &str| is_windows(exe, place, r"c:\windows\");
+        let at = |dir: &str| format!(r"\Device\HarddiskVolume3\{dir}");
+        assert!(is("TiWorker.exe", &at(r"Windows\WinSxS\x\TiWorker.exe")));
+        assert!(is("Registry", "Registry") && is("System", ""));
+        assert!(!is("SQLAGENT.EXE", &at(r"Program Files\SQL\SQLAGENT.EXE")));
+        assert!(!is("vmmemWSL", "vmmemWSL") && !is("SQLAGENT.EXE", ""));
+        // Contra o Windows de verdade.
+        let me = place(std::process::id()).unwrap().to_lowercase();
+        let exe = std::env::current_exe().unwrap();
+        let exe = exe.to_string_lossy().to_lowercase();
+        assert!(
+            me.starts_with(r"\device\") && me.ends_with(&exe[2..]),
+            "{me}"
+        );
     }
 
     /// Um executável qualquer pode dizer que o nome dele é maior do que é.

@@ -94,11 +94,9 @@ fn opens(entry: &str, line: &str) -> Opens {
     let (exe, args) = split(line, |p| p.is_file());
     let stem = |p: &Path| short(&p.file_name().unwrap_or_default().to_string_lossy());
     // Muitos programas abrem por um atualizador, que diz qual é o de verdade.
-    let mut words = args.split_whitespace();
-    if words.any(|a| a.eq_ignore_ascii_case("--processStart"))
-        && let Some(real) = words.next()
-    {
-        let real = stem(Path::new(real.trim_matches('"')));
+    const START: &str = "--processstart ";
+    if let Some(i) = args.to_ascii_lowercase().find(START) {
+        let real = stem(&split(&args[i + START.len()..], |_| false).0);
         return Opens {
             name: real.clone(),
             exe: real,
@@ -225,6 +223,14 @@ mod tests {
         assert_eq!(
             (got.name.as_str(), got.exe.as_str()),
             ("Conversa", "Conversa")
+        );
+        let got = opens(
+            "App",
+            r#""C:\nada\Update.exe" --processStart "Meu App.exe" --process-start-args "-x""#,
+        );
+        assert_eq!(
+            (got.name.as_str(), got.exe.as_str()),
+            ("Meu App", "Meu App")
         );
         let got = opens("Relógio", r"C:\nada\relogio.exe -m");
         assert_eq!(

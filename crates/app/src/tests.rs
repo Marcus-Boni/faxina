@@ -2253,7 +2253,7 @@ fn the_checkup_names_what_uses_memory() {
         "WSL, o Linux",
         "Docker Desktop",
         "Microsoft Defender",
-        "380 MB agora",
+        "usava 380 MB",
     ] {
         assert!(all.contains(there), "{there}");
     }
