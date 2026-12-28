@@ -274,7 +274,7 @@ struct Disk {
     gain: u64,
 }
 
-/// Uma barra para cada disco em que o plano mexe; `of` diz (livre, a liberar).
+/// Uma barra para cada disco em que o plano mexe; `of` diz (livre, em azul): a liberar ou, no relatório, de volta.
 pub fn disks(
     s: &State,
     k: &Kit,
@@ -320,8 +320,27 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
     let l = s.lang;
     let gain = d.gain.min(d.total - d.free.min(d.total));
     let used = d.total.saturating_sub(d.free).saturating_sub(gain);
+    // No relatório, o azul é o que voltou, e o resto do espaço livre é o que já havia.
+    let done = matches!(s.flow, Flow::Done(..));
+    let (gain_name, free_name) = match (done, gain > 0) {
+        (true, true) => (l.t("De volta", "Back"), l.t("Livre antes", "Free before")),
+        (true, false) => (l.t("De volta", "Back"), l.t("Livre", "Free")),
+        _ => (l.t("A liberar", "To free"), l.t("Livre", "Free")),
+    };
     let share = |b: u64| (b as f64 / d.total.max(1) as f64) as f32;
-    let spoken = if l == crate::lang::Lang::Pt {
+    let spoken = if done && gain > 0 {
+        format!(
+            "{} {}: {} {}, {} {}, {} {}",
+            l.t("Disco", "Drive"),
+            d.letter,
+            l.size(used),
+            l.t("em uso", "in use"),
+            l.size(gain),
+            l.t("de volta", "back"),
+            l.size(d.free),
+            l.t("livres antes", "free before")
+        )
+    } else if l == crate::lang::Lang::Pt {
         format!(
             "Disco {}: {} em uso, {} a liberar, {} livres",
             d.letter,
@@ -398,23 +417,19 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
             .child(letter.w(16.0))
             .child(bar.grow(1.0).min_w(0.0))
             // O zero fica à vista: se a coluna surgisse ao marcar, a barra mudaria de escala.
-            .children((!matches!(s.flow, Flow::Done(..))).then(|| {
-                let name = l.t("A liberar", "To free");
-                row().w(124.0).justify_end().child(legend(
-                    "lg-gain",
-                    k.c.bg_accent,
-                    name,
-                    gain,
-                    gain > 0,
-                ))
-            }))
-            .child(row().w(108.0).justify_end().child(legend(
-                "lg-free",
-                theme::track(k),
-                l.t("Livre", "Free"),
-                d.free,
-                false,
-            )));
+            .child(row().w(124.0).justify_end().child(legend(
+                "lg-gain",
+                k.c.bg_accent,
+                gain_name,
+                gain,
+                gain > 0,
+            )))
+            .child(
+                row()
+                    .w(if done { 144.0 } else { 108.0 })
+                    .justify_end()
+                    .child(legend("lg-free", theme::track(k), free_name, d.free, false)),
+            );
     }
     // Só ao escolher: depois de simular, a conta seria a de um disco que vai mudar.
     let mut filling = s.memory.filling().into_iter();
@@ -436,22 +451,10 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
                     used,
                     false,
                 ))
-                .children((gain > 0).then(|| {
-                    legend(
-                        "lg-gain",
-                        k.c.bg_accent,
-                        l.t("A liberar", "To free"),
-                        gain,
-                        true,
-                    )
-                }))
-                .child(legend(
-                    "lg-free",
-                    theme::track(k),
-                    l.t("Livre", "Free"),
-                    d.free,
-                    false,
-                ))
+                .children(
+                    (gain > 0).then(|| legend("lg-gain", k.c.bg_accent, gain_name, gain, true)),
+                )
+                .child(legend("lg-free", theme::track(k), free_name, d.free, false))
                 .children(filling.map(|f| {
                     let when = l.about(f.days);
                     text(format!("{} {when}", l.t("cheio em", "full in")))

@@ -48,6 +48,14 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             loading(k)
         } else {
             blank(k, "empty", l.t("Nada para limpar por aqui", "Nothing to clean here").into(), Some(l.t("Se o disco continua cheio, veja em Explorar quais pastas ocupam mais espaço.", "If the disk is still full, open Explore to see which folders take the most space.")))
+                .child(row().pt(6.0).child(
+                    Button::new(l.t("Abrir Explorar", "Open Explore"))
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Large)
+                        .on_press(|s: &mut State| s.enter(Screen::Explore))
+                        .build(k)
+                        .key("open-explore"),
+                ))
         }
     });
     // Uma barra para cada disco com algo na lista, marcado ou não: se ela só surgisse ao marcar, a lista pularia.
@@ -60,7 +68,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             col()
                 .w_full()
                 .px(28.0)
-                .pb(20.0)
+                .pb(8.0)
                 .gap(18.0)
                 .child(
                     row()
@@ -100,7 +108,6 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             "list",
             col()
                 .w_full()
-                .children((busy || s.visible().next().is_some()).then(|| presets(s, k)))
                 .children(empty)
                 .child(list)
                 .children(hidden(s, k))
@@ -235,17 +242,10 @@ fn clear_search(s: &mut State, tx: &mut rune::Tx) {
     tx.focus("search", tx.focus_visible());
 }
 
-/// Busca, meta de espaço e o que a lista mostra.
+/// Primeiro o que a lista mostra; embaixo, os dois jeitos de marcar de uma vez.
 fn tools(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let l = s.lang;
     let find = l.t("Buscar na lista", "Search the list");
-    let letter = s.volumes.first().map_or('C', |v| v.letter);
-    let free = match l {
-        crate::lang::Lang::Pt => format!("Liberar no {letter}:"),
-        crate::lang::Lang::En => format!("Free up on {letter}:"),
-    };
-    let goals = GOALS.map(|b| format!("{} GB", b >> 30));
-    let picked = s.goal.as_ref().map(|g| g.target);
     let search = TextInput::new(&s.search)
         .placeholder(find)
         .label(find)
@@ -306,36 +306,33 @@ fn tools(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                         .min_w(0.0)
                         .child(search.build(k).key("search").max_w(260.0)),
                 )
-                .child(
-                    text(free.clone())
-                        .font(theme::small())
-                        .color(k.c.text_muted)
-                        .a11y_hidden(),
-                )
-                .child(
-                    SegmentedControl::new(&goals, GOALS.iter().position(|&b| Some(b) == picked))
-                        .label(free)
-                        .fit()
-                        .aria_disabled(!s.can_aim())
-                        .on_pick(|s: &mut State, i, _tx| s.aim(GOALS[i]))
-                        .build(k)
-                        .key("goal"),
-                )
                 .child(view),
         )
-        .children(goal(s, k, letter))
+        .children((s.analyzing.is_some() || s.visible().next().is_some()).then(|| presets(s, k)))
 }
 
-/// Escolhas prontas: trocam a seleção inteira de uma vez, dentro da mesma trava de "marcar tudo".
+/// Escolhas prontas e meta de espaço: marcam de uma vez, dentro da mesma trava de "marcar tudo".
 fn presets(s: &State, k: &Kit) -> El {
     let l = s.lang;
     let busy = s.analyzing.is_some();
     let now = s.chosen_preset();
-    let title = l.t("Marcar:", "Select:");
+    let letter = s.volumes.first().map_or('C', |v| v.letter);
+    let free = match l {
+        crate::lang::Lang::Pt => format!("Liberar no {letter}:"),
+        crate::lang::Lang::En => format!("Free up on {letter}:"),
+    };
+    let goals = GOALS.map(|b| format!("{} GB", b >> 30));
+    let picked = s.goal.as_ref().map(|g| g.target);
+    let title = |t: String| {
+        text(t)
+            .font(theme::small())
+            .color(k.c.text_muted)
+            .a11y_hidden()
+    };
     let mut pick = SegmentedControl::new(
         &[
             l.t("Rápida", "Quick"),
-            l.t("Igual à última", "Same as last time"),
+            l.t("Igual à última", "Same as last"),
         ],
         now.and_then(|p| Preset::ALL.iter().position(|&x| x == p)),
     )
@@ -382,47 +379,67 @@ fn presets(s: &State, k: &Kit) -> El {
             )
             .to_owned(),
         Some(Preset::Last) => same_as_last(s),
-        None if s.goal.is_none() && s.chosen().next().is_some() => {
+        None if s.chosen().next().is_some() => {
             l.t("Escolhida por você.", "Picked by you.").to_owned()
         }
         None => String::new(),
     };
-    row()
+    // A meta e a escolha pronta nunca valem ao mesmo tempo: uma linha só diz como está a que vale.
+    let status = goal(s, k, letter).unwrap_or_else(|| {
+        row()
+            .key("preset-status")
+            .w_full()
+            .min_h(28.0)
+            .gap(12.0)
+            .center_y()
+            .child(
+                text(said)
+                    .role("status")
+                    .font(theme::num(theme::small()))
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .children(s.can_undo_choice().then(|| {
+                Button::new(l.t("Desfazer", "Undo"))
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                        s.undo_choice();
+                        tx.focus("preset-0", tx.focus_visible());
+                    })
+                    .build(k)
+                    .label(l.t(
+                        "Desfazer a troca da seleção",
+                        "Undo the change of selection",
+                    ))
+                    .key("undo-preset")
+            }))
+    });
+    col()
         .key("presets")
         .w_full()
-        .min_h(36.0)
-        .gap(12.0)
-        .center_y()
+        .gap(6.0)
         .child(
-            text(title)
-                .font(theme::small())
-                .color(k.c.text_muted)
-                .a11y_hidden(),
+            row()
+                .w_full()
+                .gap(12.0)
+                .center_y()
+                .child(title(l.t("Marcar:", "Select:").into()))
+                .child(pick.build(k).key("preset"))
+                .child(spacer())
+                .child(title(free.clone()))
+                .child(
+                    SegmentedControl::new(&goals, GOALS.iter().position(|&b| Some(b) == picked))
+                        .label(free)
+                        .fit()
+                        .aria_disabled(!s.can_aim())
+                        .on_pick(|s: &mut State, i, _tx| s.aim(GOALS[i]))
+                        .build(k)
+                        .key("goal"),
+                ),
         )
-        .child(pick.build(k).key("preset"))
-        .child(
-            text(said)
-                .role("status")
-                .font(theme::num(theme::small()))
-                .color(k.c.text_muted)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .children(s.can_undo_choice().then(|| {
-            Button::new(l.t("Desfazer", "Undo"))
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State, tx: &mut rune::Tx| {
-                    s.undo_choice();
-                    tx.focus("preset-0", tx.focus_visible());
-                })
-                .build(k)
-                .label(l.t(
-                    "Desfazer a troca da seleção",
-                    "Undo the change of selection",
-                ))
-                .key("undo-preset")
-        }))
+        .child(status)
 }
 
 /// Quantos itens da última limpeza voltaram marcados, e por que os outros não.
@@ -516,6 +533,7 @@ fn goal(s: &State, k: &Kit, letter: char) -> Option<El> {
         row()
             .key("goal-status")
             .w_full()
+            .min_h(28.0)
             .gap(12.0)
             .center_y()
             .child(
@@ -1006,7 +1024,9 @@ fn bar(s: &State, k: &Kit) -> El {
     let n = s.chosen().count();
     let measuring = s.measuring();
     let simulating = matches!(s.flow, Flow::Simulating);
-    let summary = if n == 0 {
+    let summary = if n == 0 && !s.visible().any(State::selectable) {
+        l.t("Nada marcado", "Nothing selected").to_owned()
+    } else if n == 0 {
         l.t("Marque o que quer limpar", "Select what to clean")
             .to_owned()
     } else {

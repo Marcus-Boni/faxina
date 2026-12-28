@@ -450,7 +450,7 @@ fn the_report_keeps_the_measured_drives_when_explore_finds_different_ones() {
     };
     let before = bars(&rt);
     assert_eq!(before.len(), 2);
-    assert!(before[0].contains("28,5 GB livres"));
+    assert!(before[0].contains("1,0 GB de volta, 27,5 GB livres antes"));
     press(&mut rt, Key::Command('2'), false);
     rt.update(|s, _| {
         let mut replaced = s.volumes[0].clone();
@@ -3035,4 +3035,50 @@ fn time_since_the_last_restart() {
         assert_eq!(lasting(Lang::Pt, minutes(n)), pt);
         assert_eq!(lasting(Lang::En, minutes(n)), en);
     }
+}
+
+/// O que a tela diz, em todas as linhas de texto e rótulos.
+fn says(rt: &Runtime<State>, what: &str) -> bool {
+    format!("{:?}", rt.elements()).contains(what)
+}
+
+/// O relatório mostra em azul só o que voltou, e as três partes somam o disco.
+#[test]
+fn the_report_shows_what_came_back_apart_from_what_was_free() {
+    let size = (1080.0, 900.0);
+    let rt = show(scenes::done, size, true);
+    assert!(says(
+        &rt,
+        "Disco C: 423,9 GB em uso, 23,6 GB de volta, 27,5 GB livres antes"
+    ));
+    // Nada voltou, ou o disco até encheu: sem azul, e todo o espaço livre numa parte só.
+    let none = |s: &mut State| {
+        scenes::done(s);
+        let Flow::Done(r, _) = &mut s.flow else {
+            panic!()
+        };
+        r.disks[0].before = r.disks[0].after + GB;
+    };
+    let rt = show(none, size, true);
+    assert!(says(&rt, "51,1 GB livres") && !says(&rt, "Livre antes"));
+}
+
+/// A estimativa é um teto: o botão e a confirmação não podem prometer o número cheio.
+#[test]
+fn deleting_never_promises_the_whole_estimate() {
+    let mut rt = show(scenes::review, (1080.0, 900.0), true);
+    assert!(says(&rt, "Apagar até 28,1 GB") && !says(&rt, "Apagar 28,1 GB"));
+    rt.click("delete");
+    rt.frame(1.0 / 60.0);
+    assert!(says(&rt, "Apagar até 28,1 GB?") && !says(&rt, "Apagar 28,1 GB?"));
+}
+
+#[test]
+fn an_empty_list_leads_to_explore() {
+    let empty = scenes::ALL.iter().find(|x| x.0 == "vazio").unwrap().1;
+    let mut rt = show(empty, (1080.0, 740.0), true);
+    assert!(says(&rt, "Nada marcado") && !says(&rt, "Marque o que quer limpar"));
+    rt.click("open-explore");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.screen == Screen::Explore);
 }

@@ -4,7 +4,7 @@ use crate::icons;
 use crate::lang::Lang;
 use crate::state::{Run, State};
 use crate::theme;
-use faxina_core::{Group, Item, Plan, Report, Risk, StepResult};
+use faxina_core::{Group, Item, Plan, Report, Risk, Size, StepResult};
 use rune::tok::motion;
 use rune::{El, Transition, Tx, col, icon, row, spacer, text};
 use rune_kit::{
@@ -113,6 +113,11 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
                             )
                             .children((p.item.risk != Risk::Safe).then(|| risk(s, k, p.item.risk)))
                             .child(spacer())
+                            .children(matches!(p.item.size, Size::UpTo(_)).then(|| {
+                                text(l.t("até", "up to"))
+                                    .font(theme::small())
+                                    .color(k.c.text_muted)
+                            }))
                             .child(
                                 text(l.size(p.item.size.bytes()))
                                     .font(theme::num(theme::strong()))
@@ -189,7 +194,7 @@ pub fn review(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) -> El {
             Button::new(if docker {
                 l.t("Limpar o Docker", "Clean Docker").to_owned()
             } else {
-                format!("{} {total}", l.t("Apagar", "Delete"))
+                format!("{} {total}", l.t("Apagar até", "Delete up to"))
             })
             .skin(theme::primary(k))
             .control_size(ControlSize::ExtraLarge)
@@ -238,9 +243,9 @@ fn confirm(s: &State, plan: &Plan, k: &Kit, layer: &mut Vec<El>) {
         if only_docker(plan) {
             l.t("Limpar o Docker?", "Clean Docker?").to_owned()
         } else if l == Lang::Pt {
-            format!("Apagar {total}?")
+            format!("Apagar até {total}?")
         } else {
-            format!("Delete {total}?")
+            format!("Delete up to {total}?")
         },
     )
     .description(l.t(
@@ -481,7 +486,11 @@ pub fn done(s: &State, r: &Report, k: &Kit) -> El {
                 })),
         )
         .child(disks(s, k, r.disks.iter().map(|d| d.letter), |v| {
-            (v.free, 0)
+            // O que voltou continua em azul, separado do que já estava livre.
+            let mut here = r.disks.iter().filter(|d| d.letter == v.letter);
+            let back = here.next().map_or(0, |d| d.after.saturating_sub(d.before));
+            let back = back.min(v.free);
+            (v.free - back, back)
         }));
     let never = s.asked.iter().skip(r.steps.len()).enumerate();
     let body = col()
@@ -494,6 +503,17 @@ pub fn done(s: &State, r: &Report, k: &Kit) -> El {
         }))
         .children(r.steps.iter().enumerate().map(|(i, x)| result(s, k, i, x)))
         .children(never.map(|(i, x)| not_run(s, k, i, x)));
+    // Com algo por terminar, o azul fica em tentar de novo.
+    let left = !s.unfinished(r).is_empty();
+    let again = Button::new(l.t("Analisar de novo", "Analyze again"))
+        .control_size(ControlSize::ExtraLarge)
+        .icon(&icons::REFRESH)
+        .on_press(|s: &mut State, tx: &mut Tx| s.analyze(tx));
+    let again = if left {
+        again.variant(ButtonVariant::Outline)
+    } else {
+        again.skin(theme::primary(k))
+    };
     let foot = footer(k)
         .children(s.record.path().map(|_| {
             Button::new(l.t("Abrir registro", "Open record"))
@@ -510,14 +530,6 @@ pub fn done(s: &State, r: &Report, k: &Kit) -> El {
                 .key("record")
         }))
         .child(spacer())
-        .children((!s.unfinished(r).is_empty()).then(|| {
-            Button::new(l.t("Tentar o que faltou", "Retry what is left"))
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::ExtraLarge)
-                .on_press(|s: &mut State| s.retry())
-                .build(k)
-                .key("retry")
-        }))
         .children(s.can_return().then(|| {
             Button::new(l.t("Voltar à lista", "Back to the list"))
                 .variant(ButtonVariant::Outline)
@@ -526,15 +538,15 @@ pub fn done(s: &State, r: &Report, k: &Kit) -> El {
                 .build(k)
                 .key("return")
         }))
-        .child(
-            Button::new(l.t("Analisar de novo", "Analyze again"))
+        .child(again.build(k).key("again"))
+        .children(left.then(|| {
+            Button::new(l.t("Tentar o que faltou", "Retry what is left"))
                 .skin(theme::primary(k))
                 .control_size(ControlSize::ExtraLarge)
-                .icon(&icons::REFRESH)
-                .on_press(|s: &mut State, tx: &mut Tx| s.analyze(tx))
+                .on_press(|s: &mut State| s.retry())
                 .build(k)
-                .key("again"),
-        );
+                .key("retry")
+        }));
     page(k, "done", head, body, foot)
 }
 
