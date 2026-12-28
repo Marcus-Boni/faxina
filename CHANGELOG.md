@@ -12,7 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Settings says whether you have the latest version, whether the check failed or is off, and how to update when there is a new one. Ctrl+K finds it by "update".
 - Explore offers Scan with permission next to the folders it could not read and, when at least 1 GB is missing, says about how much.
 - See in Clean up, in Explore: opens Clean up with only what is in that folder. When a single item explains the blue, its name shows next to the size. The search in Clean up also takes a folder path.
-- History has a button on each item that opens it in Clean up, with its details.
+- In History, each item that is on the current Clean up list has a button that opens it there, with its details.
 - Back to the list, in the report: returns to what was not cleaned, with nothing selected and without analyzing everything again. It needs a finished analysis and no settings changed since.
 - When there are no project folders to search, Clean up says that idle projects were left out and leads to where you choose a folder.
 - In Settings, each rule of yours shows what it found, as in "2 projects, 1.2 GB".

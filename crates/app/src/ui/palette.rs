@@ -107,7 +107,7 @@ pub fn actions(s: &State) -> Vec<Action> {
             s.enter(Screen::Clean);
             s.retry();
         };
-        let name = l.t("Tentar de novo o que faltou", "Retry what is left");
+        let name = l.t("Tentar o que faltou", "Retry what is left");
         add(name.into(), "", Box::new(run));
     }
     if s.can_return() {

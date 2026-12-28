@@ -1368,6 +1368,7 @@ impl State {
         self.open = Some(id.to_owned());
         self.enter(Screen::Clean);
         tx.focus_when_shown_in(format!("i-{id}"), "more", tx.focus_visible());
+        tx.scroll_into_view(format!("i-{id}"));
     }
     /// Abre uma pasta. O foco vai para o começo ou, na volta, para a pasta de onde se saiu.
     pub fn open_folder(&mut self, id: u32, tx: &mut Tx) {

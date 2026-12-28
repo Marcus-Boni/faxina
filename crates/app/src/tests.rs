@@ -2473,6 +2473,20 @@ fn history_opens_the_item_in_the_list() {
     let open = s.open.clone().unwrap();
     assert!(s.screen == Screen::Clean && s.checked == before);
     assert!(s.rows().any(|i| i.id == open));
+    // Na menor janela o item fica bem abaixo do começo da lista.
+    let mut rt = show(scenes::history, crate::ui::SMALLEST, true);
+    rt.click("go");
+    rt.frame(1.0);
+    rt.settle_all();
+    let rect = |key: &str| {
+        let mut all = rt.elements().into_iter();
+        all.find(|e| e.key.as_deref() == Some(key)).unwrap().rect
+    };
+    let ([_, y, _, h], [_, top, _, tall]) = (rect(&format!("i-{open}")), rect("list"));
+    assert!(
+        y >= top - 1.0 && y + h <= top + tall + 1.0,
+        "{y} {h} em {top} {tall}"
+    );
     // O que não está na lista de agora não leva a lugar nenhum.
     let mut rt = show(scenes::history, (1080.0, 1600.0), true);
     rt.update(|s, _| s.items.clear());
