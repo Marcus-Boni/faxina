@@ -2124,6 +2124,89 @@ fn folders_left_out_offer_the_scan_that_reads_them() {
     assert!(!seen(fat).1);
 }
 
+#[test]
+fn missing_project_folders_are_told_and_lead_to_settings() {
+    let row = |rt: &Runtime<State>| {
+        let mut all = rt.elements().into_iter();
+        all.any(|e| e.key.as_deref() == Some("pick-roots"))
+    };
+    let mut rt = show(scenes::without_projects, (1080.0, 1700.0), true);
+    assert!(row(&rt));
+    // Só depois de procurar, e só para quem quer ver os projetos.
+    let hide: [(fn(&mut State), fn(&mut State)); 4] = [
+        (
+            |s| s.analyzing = Some(Default::default()),
+            |s| s.analyzing = None,
+        ),
+        (|s| s.stale = true, |s| s.stale = false),
+        (
+            |s| s.show_group(Group::Projects, false),
+            |s| s.show_all_groups(),
+        ),
+        (
+            |s| s.detected = vec!["C:/projetos".into()],
+            |s| s.detected.clear(),
+        ),
+    ];
+    for (on, off) in hide {
+        rt.update(move |s, _| on(s));
+        rt.frame(1.0);
+        rt.settle_all();
+        assert!(!row(&rt));
+        rt.update(move |s, _| off(s));
+        rt.frame(1.0);
+        rt.settle_all();
+        assert!(row(&rt));
+    }
+    rt.click("pick-roots");
+    rt.frame(0.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "roots-add");
+    let said = |rt: &Runtime<State>| {
+        format!("{:?}", rt.elements()).contains("Nenhuma pasta encontrada automaticamente.")
+    };
+    assert!(said(&rt));
+    // Tirar todas as pastas é escolha da pessoa: ali a frase é outra.
+    rt.update(|s, _| s.roots = Some(vec![]));
+    rt.frame(1.0);
+    assert!(!said(&rt));
+}
+
+#[test]
+fn a_rule_says_what_it_found() {
+    let mut rt = show(scenes::rules, (1080.0, 1700.0), true);
+    let seen = |rt: &mut Runtime<State>, change: fn(&mut State)| {
+        rt.update(move |s, _| change(s));
+        rt.frame(1.0);
+        format!("{:?}", rt.elements())
+    };
+    let said = seen(&mut rt, |_| {});
+    assert!(said.contains("2 projetos, 1,2 GB") && said.contains("Nada para limpar agora"));
+    let said = seen(&mut rt, |s| {
+        let it = s.items.iter_mut().find(|i| i.id.starts_with("rule/"));
+        it.unwrap().size = Size::UpTo(GB);
+    });
+    assert!(said.contains("2 projetos, até 1,3 GB"));
+    let said = seen(&mut rt, |s| s.analyzing = Some(Default::default()));
+    assert!(said.contains("Procurando…") && !said.contains("projetos, até"));
+    // Com a lista incompleta, "nada" seria mentira.
+    let quiet: [fn(&mut State); 3] = [
+        |s| (s.analyzing, s.stale) = (None, true),
+        |s| {
+            s.stale = false;
+            s.hidden.insert(Group::Projects);
+        },
+        |s| {
+            s.hidden.clear();
+            s.flow = Flow::Done(Default::default(), vec![]);
+        },
+    ];
+    for change in quiet {
+        let said = seen(&mut rt, change);
+        assert!(!said.contains("projetos, até") && !said.contains("Nada para limpar agora"));
+    }
+}
+
 /// O nome da pasta de cada marca, com quanto dela pode sair.
 fn painted(s: &State) -> Vec<(String, u64)> {
     let t = s.explore.tree.as_ref().unwrap();

@@ -3,6 +3,7 @@ use crate::lang::Lang;
 use crate::state::{Draft, Flow, State};
 use crate::theme;
 use crate::update::Latest;
+use faxina_core::Size;
 use rune::{ColorScheme, El, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Divider, Field, IconButton, IconButtonVariant, Kit,
@@ -107,6 +108,18 @@ pub fn view(s: &State, k: &Kit) -> El {
                     .build(k)
                     .key("detect"),
             )
+    });
+    let none = s.roots().is_empty() && s.searched();
+    let auto = auto.or_else(|| {
+        none.then(|| {
+            note(
+                l.t(
+                    "Nenhuma pasta encontrada automaticamente. Adicione a pasta onde ficam seus projetos. As que ficam no OneDrive ou em outra nuvem não entram.",
+                    "No folder was found automatically. Add the folder where your projects are. Folders in OneDrive or another cloud are not included.",
+                ),
+                k.c.text_muted,
+            )
+        })
     });
     let roots = folders(
         s,
@@ -389,6 +402,24 @@ fn rule_days(
     .key("rule-days")
 }
 
+/// "2 projetos, 1,2 GB": o que uma regra achou na lista de agora.
+fn found(s: &State, r: &faxina_core::Rule) -> Option<String> {
+    let l = s.lang;
+    if s.analyzing.is_some() && !s.lost_settings {
+        return Some(l.t("Procurando…", "Searching…").into());
+    }
+    let all = s.found_by(r)?;
+    let n = match all.len() {
+        0 => return Some(l.t("Nada para limpar agora", "Nothing to clean now").into()),
+        1 => l.t("1 projeto", "1 project").to_owned(),
+        n => format!("{n} {}", l.t("projetos", "projects")),
+    };
+    let exact = all.iter().all(|i| matches!(i.size, Size::Exact(_)));
+    let most = if exact { "" } else { l.t("até ", "up to ") };
+    let bytes = all.iter().map(|i| i.size.bytes()).sum();
+    Some(format!("{n}, {most}{}", l.size(bytes)))
+}
+
 /// Regras da pessoa: a lista e a regra que está sendo escrita.
 fn rules(s: &State, k: &Kit) -> El {
     let l = s.lang;
@@ -502,6 +533,12 @@ fn rules(s: &State, k: &Kit) -> El {
                     .grow(1.0)
                     .min_w(0.0),
             )
+            .children(found(s, r).map(|t| {
+                text(t)
+                    .key("found")
+                    .font(theme::num(theme::small()))
+                    .color(k.c.text_muted)
+            }))
             .child(rule_days(
                 s,
                 k,

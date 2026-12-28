@@ -2,7 +2,7 @@
 use super::{disks, footer, risk, scroller};
 use crate::icons;
 use crate::memory::Change;
-use crate::state::{Flow, GOALS, Order, Preset, State};
+use crate::state::{Flow, GOALS, Order, Preset, Screen, State};
 use crate::theme;
 use faxina_core::{Action, Group, Item, Size};
 use rune::tok::motion;
@@ -103,7 +103,8 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .children((busy || s.visible().next().is_some()).then(|| presets(s, k)))
                 .children(empty)
                 .child(list)
-                .children(hidden(s, k)),
+                .children(hidden(s, k))
+                .children(no_projects(s, k)),
         ))
         .child(bar(s, k))
 }
@@ -168,38 +169,65 @@ fn hidden(s: &State, k: &Kit) -> Option<El> {
     let away: BTreeSet<Group> = s.items.iter().map(|i| i.group).collect();
     let away: Vec<_> = away.intersection(&s.hidden).map(|&g| l.group(g)).collect();
     (!away.is_empty()).then(|| {
-        row()
-            .key("hidden")
-            .w_full()
-            .px(8.0)
-            .pt(12.0)
-            .pb(24.0)
-            .gap(10.0)
-            .center_y()
-            .child(
-                text(format!(
-                    "{} {}",
-                    l.t(
-                        "Ocultos e fora da limpeza:",
-                        "Hidden and left out of the cleanup:"
-                    ),
-                    away.join(", ")
-                ))
+        let what = format!(
+            "{} {}",
+            l.t(
+                "Ocultos e fora da limpeza:",
+                "Hidden and left out of the cleanup:"
+            ),
+            away.join(", ")
+        );
+        let all = Button::new(l.t("Mostrar todos", "Show all"))
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Large)
+            .on_press(|s: &mut State| s.show_all_groups())
+            .build(k)
+            .key("show-all");
+        left_out(k, "hidden", what, all)
+    })
+}
+
+/// Sem uma pasta onde procurar, o grupo dos projetos não aparece, e parece que não há nada neles.
+fn no_projects(s: &State, k: &Kit) -> Option<El> {
+    let l = s.lang;
+    let none = s.searched() && s.roots().is_empty() && !s.hidden.contains(&Group::Projects);
+    none.then(|| {
+        let what = l.t(
+            "Sem pastas de projetos: os projetos parados ficaram de fora.",
+            "No project folders: idle projects were left out.",
+        );
+        let pick = Button::new(l.t("Escolher pasta", "Choose folder"))
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Large)
+            .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                s.enter(Screen::Settings);
+                tx.focus_when_shown_in("settings-list", "roots-add", tx.focus_visible());
+            })
+            .build(k)
+            .key("pick-roots");
+        left_out(k, "no-projects", what.into(), pick)
+    })
+}
+
+/// Uma linha no fim da lista, com o que ficou fora dela e o botão que resolve.
+fn left_out(k: &Kit, key: &'static str, what: String, act: El) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .px(8.0)
+        .pt(12.0)
+        .pb(24.0)
+        .gap(10.0)
+        .center_y()
+        .child(
+            text(what)
                 .font(theme::small())
                 .color(k.c.text_muted)
                 .wrap()
                 .grow(1.0)
                 .min_w(0.0),
-            )
-            .child(
-                Button::new(l.t("Mostrar todos", "Show all"))
-                    .variant(ButtonVariant::Ghost)
-                    .control_size(ControlSize::Large)
-                    .on_press(|s: &mut State| s.show_all_groups())
-                    .build(k)
-                    .key("show-all"),
-            )
-    })
+        )
+        .child(act)
 }
 
 fn clear_search(s: &mut State, tx: &mut rune::Tx) {

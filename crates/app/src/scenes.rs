@@ -372,19 +372,18 @@ pub const ALL: &[Scene] = &[
     ("regra-na-lista", |s| {
         results(s);
         s.items.retain(|i| i.group == Group::Projects);
-        let mut it = s.items[0].clone();
-        it.id = r"rule/obj/*.csproj:C:\Users\ana\projetos\loja".into();
-        it.name = Text::new("loja · obj (sua regra)", "loja · obj (your rule)");
-        it.action = Action::Delete {
-            paths: vec![r"C:\Users\ana\projetos\loja\src\obj".into()],
-        };
-        it.consequence = Text::new(
-            "Uma regra sua achou esta pasta. O git não guarda cópia dela e o Faxina não sabe como refazer.",
-            "One of your rules found this folder. Git keeps no copy of it and Faxina does not know how to rebuild it.",
-        );
-        (it.risk, it.by_hand, it.preselect) = (Risk::Loss, true, false);
+        let it = ruled("loja", 4.0);
         s.open = Some(it.id.clone());
         s.items.insert(0, it);
+    }),
+    ("sem-projetos", without_projects),
+    ("sem-projetos-en", |s| {
+        without_projects(s);
+        s.lang = Lang::En;
+    }),
+    ("ajustes-sem-projetos", |s| {
+        without_projects(s);
+        s.screen = Screen::Settings;
     }),
     ("ajustes-perdidos", |s| {
         s.lost_settings = true;
@@ -425,6 +424,10 @@ pub const ALL: &[Scene] = &[
 ];
 
 fn disks(s: &mut State) {
+    s.detected = vec![
+        r"C:\Users\ana\projetos".into(),
+        r"C:\Users\ana\trabalho\clientes".into(),
+    ];
     s.volumes = vec![
         Volume {
             letter: 'C',
@@ -776,7 +779,36 @@ fn moving_back(s: &mut State) {
     s.items.iter_mut().find(|i| i.id == "npm").unwrap().disk = Some('D');
     s.open = Some("npm".into());
 }
-fn rules(s: &mut State) {
+/// Nenhuma pasta de projetos neste computador.
+pub fn without_projects(s: &mut State) {
+    results(s);
+    s.items.retain(|i| i.group != Group::Projects);
+    s.detected.clear();
+}
+/// O que a regra "obj ao lado de *.csproj" achou em um projeto.
+fn ruled(project: &str, size: f64) -> Item {
+    let mut it = item(
+        &format!(r"rule/obj/*.csproj:C:\Users\ana\projetos\{project}"),
+        Group::Projects,
+        Risk::Loss,
+        Text {
+            pt: format!("{project} · obj (sua regra)").into(),
+            en: format!("{project} · obj (your rule)").into(),
+        },
+        Text::new(
+            "Uma regra sua achou esta pasta. O git não guarda cópia dela e o Faxina não sabe como refazer.",
+            "One of your rules found this folder. Git keeps no copy of it and Faxina does not know how to rebuild it.",
+        ),
+        Size::Exact(gb(size)),
+        del(&format!(r"projetos\{project}\src\obj")),
+    );
+    (it.by_hand, it.idle_days) = (true, Some(107));
+    it
+}
+pub fn rules(s: &mut State) {
+    results(s);
+    s.items
+        .extend([ruled("loja", 0.9), ruled("api-pagamentos", 0.3)]);
     settings(s);
     let rule = |folder: &str, beside: &str, days| Rule {
         folder: folder.into(),
@@ -1245,8 +1277,4 @@ pub fn settings(s: &mut State) {
         s.latest = Latest::Installed;
     }
     s.screen = Screen::Settings;
-    s.detected = vec![
-        r"C:\Users\ana\projetos".into(),
-        r"C:\Users\ana\trabalho\clientes".into(),
-    ];
 }

@@ -831,6 +831,25 @@ impl State {
         self.stale || self.partial && self.analyzing.is_none()
     }
 
+    /// A análise terminou inteira e com os ajustes de agora: o que não está na lista não foi achado.
+    pub fn searched(&self) -> bool {
+        self.analyzing.is_none() && !self.outdated() && !self.trouble && !self.unread_settings
+    }
+    /// O que uma regra da pessoa achou. `None` = a lista não está na tela inteira para contar.
+    pub fn found_by(&self, r: &Rule) -> Option<Vec<&Item>> {
+        let listed = matches!(self.flow, Flow::Pick | Flow::Simulating | Flow::Review(_));
+        if !listed
+            || !self.searched()
+            || self.lost_settings
+            || self.hidden.contains(&Group::Projects)
+        {
+            return None;
+        }
+        let family = format!("rule/{}/{}:", r.folder, r.beside);
+        let all = self.items.iter();
+        Some(all.filter(|i| i.id.starts_with(&family)).collect())
+    }
+
     /// O que a última limpeza não fez por inteiro.
     pub fn unfinished(&self, r: &Report) -> Vec<&Item> {
         let done = |id: &str| {
