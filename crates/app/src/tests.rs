@@ -578,6 +578,184 @@ fn folders_can_be_walked_with_the_keyboard() {
     assert_eq!(rt.state.explore.at, 2);
 }
 
+/// Tirar no X e desfazer deixa a lista e o que está gravado como antes: mesma ordem, mesmos dias, e a detecção ligada.
+#[test]
+fn removing_from_a_settings_list_can_be_undone() {
+    let mut rt = show(scenes::settings, (1080.0, 2400.0), true);
+    let rule = |folder: &str, days| faxina_core::Rule {
+        folder: folder.into(),
+        beside: "*.xyz".into(),
+        days,
+    };
+    let rules = vec![rule("um", 60), rule("dois", 15)];
+    let limits = vec![(r"C:\a".into(), 15), (r"C:\b".into(), 60)];
+    let folders: Vec<std::path::PathBuf> = vec![r"C:\p".into(), r"C:\q".into()];
+    rt.state.detected = folders.clone();
+    let (r, l, f) = (rules.clone(), limits.clone(), folders.clone());
+    rt.update(move |s, tx| {
+        s.set_rules(r, tx);
+        s.set_limits(l, tx);
+        s.set_protected(f, tx);
+    });
+    let saved = |s: &State| {
+        (
+            s.prefs.get::<Vec<(String, String, u32)>>("regras"),
+            s.prefs.get::<Vec<(String, u32)>>("prazos"),
+            s.prefs.get::<Vec<String>>("protegidas"),
+            s.prefs.get::<Vec<String>>("pastas"),
+        )
+    };
+    let before = saved(&rt.state);
+    assert!(before.0.is_some() && before.3.is_none());
+    rt.update(|s, tx| {
+        s.remove_rule(0, tx);
+        s.remove_limit(0, tx);
+        s.remove_protected(0, tx);
+        s.remove_root(0, tx);
+    });
+    rt.settle_all();
+    let s = &rt.state;
+    assert_eq!(
+        (s.rules.len(), s.limits.len(), s.protected.len()),
+        (1, 1, 1)
+    );
+    assert!(s.roots.as_ref().is_some_and(|v| v.len() == 1));
+    assert_ne!(saved(s), before);
+    for list in ["rules", "limits", "protected", "roots"] {
+        rt.click(&format!("{list}-undo"));
+        rt.settle_all();
+        assert_eq!(focus(&rt), format!("{list}-add"));
+    }
+    let s = &rt.state;
+    assert!(s.rules == rules && s.limits == limits && s.protected == folders);
+    // No automático de novo, e não numa lista escolhida igual à de antes.
+    assert!(s.roots.is_none() && s.removed.is_empty());
+    assert_eq!(saved(s), before);
+}
+
+/// O desfazer devolve a lista inteira: não pode sobrar depois de outra mudança nela, nem ao sair de Ajustes.
+#[test]
+fn an_undo_in_settings_does_not_outlive_its_list() {
+    let mut rt = show(scenes::settings, (1080.0, 2400.0), true);
+    let folders = |all: &[&str]| all.iter().map(|&p| p.into()).collect::<Vec<_>>();
+    let three = folders(&[r"C:\a", r"C:\b", r"C:\c"]);
+    rt.update(move |s, tx| s.set_protected(three, tx));
+    // A última linha some e leva o foco junto: ele vai para o desfazer.
+    rt.update(|s, tx| s.remove_protected(2, tx));
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert_eq!(focus(&rt), "protected-undo");
+    let add = folders(&[r"C:\a", r"C:\d"]);
+    rt.update(move |s, tx| s.set_protected(add, tx));
+    assert!(rt.state.removed.is_empty());
+    rt.update(|s, tx| s.remove_protected(0, tx));
+    // Durante uma limpeza a lista não muda, e o desfazer continua lá para depois.
+    let flow = std::mem::replace(&mut rt.state.flow, Flow::Pick);
+    scenes::cleaning(&mut rt.state);
+    rt.update(|s, tx| {
+        s.undo_removal("protected", tx);
+        s.remove_protected(0, tx);
+    });
+    assert_eq!(rt.state.protected, folders(&[r"C:\d"]));
+    rt.state.flow = flow;
+    rt.state.enter(Screen::Settings);
+    assert!(rt.state.removed.contains_key("protected"));
+    rt.state.enter(Screen::Clean);
+    assert!(rt.state.removed.is_empty());
+}
+
+#[test]
+fn loose_files_open_the_list_of_what_is_directly_in_the_folder() {
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    rt.update(|s, tx| s.open_folder(0, tx));
+    rt.frame(1.0);
+    rt.settle_all();
+    // Users, Program Files e os arquivos soltos.
+    rt.click("2");
+    rt.frame(1.0);
+    rt.settle_all();
+    let total = |rt: &Runtime<State>| {
+        let mut all = rt.elements().into_iter();
+        let total = all.find(|e| e.key.as_deref() == Some("total")).unwrap();
+        total.text.unwrap()
+    };
+    assert_eq!(rt.state.show, Show::Files);
+    assert_eq!(rt.state.explore.find.text, r"C:\");
+    assert_eq!(focus(&rt), "input");
+    assert!(total(&rt).starts_with("1 arquivo · "), "{}", total(&rt));
+    // Varrer o mesmo disco mantém o filtro. Em outro, este caminho não existe e a lista viria vazia.
+    rt.state.explore.letter = 'C';
+    for (letter, find) in [('C', r"C:\"), ('D', "")] {
+        let tree = rt.state.explore.tree.clone();
+        rt.update(move |s, tx| {
+            s.start_scan(letter, false, Default::default());
+            s.explore.tree = tree;
+            s.scanned(tx);
+        });
+        assert_eq!(rt.state.explore.find.text, find);
+    }
+    rt.state.explore.find = rune::TextEdit::new(r"C:\");
+    // O mesmo texto escrito pela pessoa filtra como sempre, com as subpastas.
+    rt.state.explore.loose = None;
+    rt.frame(1.0);
+    assert!(total(&rt).starts_with("2 arquivos · "), "{}", total(&rt));
+    // Uma pasta sem nenhum dos maiores arquivos não leva a uma lista vazia.
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    let t = rt.state.explore.tree.as_ref().unwrap();
+    let at = (0..t.folders.len() as u32)
+        .find(|&i| loose(t, i).1 > 0 && !t.big.iter().any(|f| f.folder == i));
+    let row = loose(t, at.unwrap()).0.to_string();
+    rt.state.explore.at = at.unwrap();
+    rt.frame(1.0);
+    rt.settle_all();
+    rt.click(&row);
+    assert_eq!(rt.state.show, Show::Folders);
+}
+
+#[test]
+fn the_file_filter_answers_to_the_same_keys_as_the_list_search() {
+    let mut rt = show(scenes::tree, (1080.0, 660.0), true);
+    let typed = |rt: &Runtime<State>| rt.state.explore.find.text.clone();
+    rt.state.explore.find = rune::TextEdit::new("hiber");
+    // Em Pastas o filtro não está na tela: as teclas não mexem nele.
+    press(&mut rt, Key::Escape, false);
+    press(&mut rt, Key::Command('f'), false);
+    assert_eq!(typed(&rt), "hiber");
+    assert_ne!(focus(&rt), "input");
+    rt.state.show = Show::Files;
+    rt.frame(1.0);
+    press(&mut rt, Key::Escape, false);
+    assert_eq!(typed(&rt), "");
+    press(&mut rt, Key::Command('f'), false);
+    assert_eq!(focus(&rt), "input");
+    // A primeira letra faz aparecer o botão de limpar, e o Esc o tira: o campo não perde o foco em nenhum dos dois.
+    press(&mut rt, Key::Text("h".into()), false);
+    press(&mut rt, Key::Text("i".into()), false);
+    assert_eq!((typed(&rt).as_str(), &*focus(&rt)), ("hi", "input"));
+    press(&mut rt, Key::Escape, false);
+    assert_eq!((typed(&rt).as_str(), &*focus(&rt)), ("", "input"));
+    rt.state.explore.find = rune::TextEdit::new("hiber");
+    rt.frame(1.0);
+    rt.click("clear");
+    assert_eq!(typed(&rt), "");
+}
+
+/// Quem vai tirar um emulador vê primeiro o que mais pesa. Com um caminho só, o tamanho já está na linha.
+#[test]
+fn guides_show_the_size_of_each_place() {
+    let mut rt = show(scenes::results, (1080.0, 900.0), true);
+    let mut sizes = |id: &str| {
+        rt.update(|s, tx| s.open_item(id, tx));
+        rt.frame(1.0);
+        rt.settle_all();
+        let all = rt.elements().into_iter();
+        let all = all.filter(|e| e.key.as_deref() == Some("bytes"));
+        all.filter_map(|e| e.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(sizes("avd"), ["4,1 GB", "2,4 GB"]);
+    assert!(sizes("unused:roaming:editor-antigo").is_empty());
+}
+
 #[test]
 fn backspace_edits_the_filter_instead_of_leaving_the_folder() {
     let mut rt = show(scenes::tree, (1080.0, 660.0), true);
@@ -599,10 +777,10 @@ fn loose_files_are_placed_by_size_and_large_files_are_found_by_name_or_folder() 
     scenes::tree(&mut s);
     let t = s.explore.tree.as_ref().unwrap();
     assert_eq!((loose(t, 0).0, loose(t, 1).0), (2, 1));
-    assert_eq!(matching(t, " HIBER "), [1]);
-    assert_eq!(matching(t, "appdata"), [0]);
-    assert_eq!(matching(t, ""), [0, 1]);
-    assert!(matching(t, "xyz").is_empty());
+    assert_eq!(matching(t, " HIBER ", false), [1]);
+    assert_eq!(matching(t, "appdata", false), [0]);
+    assert_eq!(matching(t, "", false), [0, 1]);
+    assert!(matching(t, "xyz", false).is_empty());
 }
 
 #[test]
@@ -1274,6 +1452,8 @@ fn the_search_works_from_the_keyboard() {
     assert_eq!(rt.state.search.text, "npm");
     press(&mut rt, Key::Escape, false);
     assert!(rt.state.search.text.is_empty());
+    // O cursor fica no campo, para digitar outra coisa.
+    assert_eq!(focus(&rt), "input");
     // Também com o cursor fora do campo.
     press(&mut rt, Key::Escape, false);
     rt.state.search = rune::TextEdit::new("npm");

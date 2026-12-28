@@ -16,8 +16,10 @@ mod update;
 
 use lang::Lang;
 use rune::prefs::Prefs;
-use rune::{App, AppSpec, CloseResponse, Titlebar, WindowPlacement};
-use state::State;
+use rune::{
+    App, AppSpec, CloseResponse, Taskbar, TaskbarProgress, Titlebar, WindowHandle, WindowPlacement,
+};
+use state::{Signal, State};
 
 const APP_ID: &str = "dev.faxina.app";
 type SavedPlacement = (
@@ -90,9 +92,12 @@ fn main() {
             s.placement = Some(p);
             false
         })
-        .on_ready(move |_| {
+        .on_ready(move |window| {
+            let window = window.clone();
             ready.update(move |s, tx| {
                 if !headless {
+                    // Antes da análise, que já começa acesa na barra de tarefas.
+                    s.taskbar = Some(Box::new(move |now| show_on_taskbar(&window, now)));
                     s.check_for_update();
                 }
                 s.analyze(tx);
@@ -127,4 +132,14 @@ fn main() {
         None => app.centered(),
     }
     .run();
+}
+
+fn show_on_taskbar(window: &WindowHandle, now: Signal) {
+    let bar = match now {
+        Signal::Busy => TaskbarProgress::Busy,
+        Signal::Idle | Signal::Done => TaskbarProgress::None,
+    };
+    window.set_taskbar(Taskbar::new().progress(bar));
+    // Com o Faxina na frente ou o Não incomodar ligado, o botão não pisca.
+    window.flash(now == Signal::Done);
 }

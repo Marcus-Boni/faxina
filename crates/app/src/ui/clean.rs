@@ -252,10 +252,10 @@ fn tools(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .leading_icon(&glyphs::SEARCH)
         .width(None)
         // O campo usaria o Esc só para sair; primeiro ele limpa a busca, como fora do campo.
-        .on_key_preview(|s: &mut State, e, _tx| {
+        .on_key_preview(|s: &mut State, e, tx| {
             let clear = e.key == rune::Key::Escape && !s.search.text.is_empty();
             if clear {
-                s.search = rune::TextEdit::default();
+                clear_search(s, tx);
             }
             clear
         })
@@ -931,11 +931,18 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
             .wrap()
             .w_full()
     };
-    let mut lines: Vec<String> = match &it.action {
-        Action::Delete { paths } => paths.iter().map(|p| shown(p)).collect(),
-        Action::Command { exe, args } => vec![command(exe, args)],
+    let mut lines: Vec<(String, Option<u64>)> = match &it.action {
+        Action::Delete { paths } => paths.iter().map(|p| (shown(p), None)).collect(),
+        Action::Command { exe, args } => vec![(command(exe, args), None)],
         Action::RecycleBin { .. } => vec![],
-        Action::Guide(_) => it.places.iter().map(|p| shown(&p.path)).collect(),
+        // Quem vai tirar uma versão ou um emulador precisa saber qual pesa mais.
+        Action::Guide(_) => {
+            let mut all: Vec<_> = it.places.iter().collect();
+            all.sort_by_key(|p| std::cmp::Reverse(p.bytes));
+            let several = all.len() > 1;
+            let line = |p: &faxina_core::Place| (shown(&p.path), several.then_some(p.bytes));
+            all.into_iter().map(line).collect()
+        }
     };
     let more = lines.len().saturating_sub(6);
     lines.truncate(6);
@@ -953,7 +960,11 @@ fn details(s: &State, k: &Kit, it: &Item) -> El {
             format!("O arquivo ocupa {}. Só volta a parte livre dentro dele.", l.size(it.logical))
         } else { format!("The file takes {}. Only the free part inside it comes back.", l.size(it.logical)) })))
         .children((s.compact && !it.close_first.is_empty()).then(|| line(close_first(s, it))))
-        .children(lines.into_iter().enumerate().map(|(i, p)| text(p).key(format!("p-{i}")).font(theme::mono()).color(k.c.text_muted).truncate_middle().w_full().align(Align::Start)))
+        .children(lines.into_iter().enumerate().map(|(i, (p, bytes))| {
+            row().key(format!("p-{i}")).w_full().gap(12.0)
+                .child(text(p).font(theme::mono()).color(k.c.text_muted).truncate_middle().align(Align::Start).grow(1.0).min_w(0.0))
+                .children(bytes.map(|b| text(l.size(b)).key("bytes").font(theme::num(theme::small())).color(k.c.text_muted)))
+        }))
         .children((more > 0).then(|| line(format!("+ {}", l.items(more)))))
         .children(it.places.first().filter(|_| it.group == Group::Unused).map(|p| {
             let path = p.path.clone();

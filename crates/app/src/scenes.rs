@@ -23,6 +23,11 @@ pub const ALL: &[Scene] = &[
         });
         s.open = Some("p2".into());
     }),
+    ("detalhes-emuladores", |s| {
+        results(s);
+        s.items.retain(|i| i.group == Group::Mobile);
+        s.open = Some("avd".into());
+    }),
     ("vale-olhar", |s| {
         results(s);
         s.items
@@ -266,6 +271,12 @@ pub const ALL: &[Scene] = &[
         tree(s);
         s.show = Show::Files;
         s.explore.find = rune::TextEdit::new("hiber");
+    }),
+    ("arquivos-soltos", |s| {
+        tree(s);
+        s.show = Show::Files;
+        s.explore.find = rune::TextEdit::new(r"C:\");
+        s.explore.loose = Some(r"C:\".into());
     }),
     ("arquivos-nenhum", |s| {
         tree(s);
@@ -685,6 +696,12 @@ pub fn results(s: &mut State) {
         std::path::Path::new(r"C:\Users\ana\AppData\Roaming\Editor Antigo"),
         gb(1.9),
     )];
+    items[11].places = [("Tablet", 2.4), ("Pixel_9", 4.1)]
+        .map(|(name, size)| {
+            let at = format!(r"C:\Users\ana\.android\avd\{name}.avd");
+            place(std::path::Path::new(&at), gb(size))
+        })
+        .into();
     items[5].idle_days = Some(35);
     items[6].idle_days = Some(107);
     items[6].logical = gb(1.1);

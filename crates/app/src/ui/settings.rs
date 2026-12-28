@@ -1,6 +1,6 @@
 use super::{heading, scroller};
 use crate::lang::Lang;
-use crate::state::{Draft, Flow, State};
+use crate::state::{Draft, Flow, State, rule_name};
 use crate::theme;
 use crate::update::Latest;
 use faxina_core::Size;
@@ -133,6 +133,7 @@ pub fn view(s: &State, k: &Kit) -> El {
             ),
             get: |s| s.roots().to_vec(),
             set: State::set_roots,
+            remove: State::remove_root,
             each: None,
             note: auto,
             locked: false,
@@ -152,6 +153,7 @@ pub fn view(s: &State, k: &Kit) -> El {
             ),
             get: |s| s.limits.iter().map(|x| x.0.clone()).collect(),
             set: State::set_limit_folders,
+            remove: State::remove_limit,
             each: Some(limit),
             note: if s.unsaved_limits {
                 Some(not_saved(s, k))
@@ -184,6 +186,7 @@ pub fn view(s: &State, k: &Kit) -> El {
             ),
             get: |s| s.protected.clone(),
             set: State::set_protected,
+            remove: State::remove_protected,
             each: None,
             note: if s.unsaved {
                 Some(not_saved(s, k))
@@ -511,14 +514,11 @@ fn rules(s: &State, k: &Kit) -> El {
                         .disabled(locked)
                         .on_press(|s: &mut State, tx: &mut Tx| s.add_rule(tx))
                         .build(k)
-                        .key("add"),
+                        .key("rules-add"),
                 ),
         );
     let line = |(i, r): (usize, &faxina_core::Rule)| {
-        let name = match l {
-            Lang::Pt => format!("{} ao lado de {}", r.folder, r.beside),
-            Lang::En => format!("{} next to {}", r.folder, r.beside),
-        };
+        let name = l.text(&rule_name(r)).to_owned();
         row()
             .key(format!("rule-{i}"))
             .w_full()
@@ -560,13 +560,7 @@ fn rules(s: &State, k: &Kit) -> El {
                         "{}: {name}",
                         l.t("Tirar da lista", "Remove from list")
                     ))
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        let mut v = s.rules.clone();
-                        if i < v.len() {
-                            v.remove(i);
-                            s.set_rules(v, tx);
-                        }
-                    })
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.remove_rule(i, tx))
                     .build(k)
                     .key("rm"),
             )
@@ -601,6 +595,7 @@ fn rules(s: &State, k: &Kit) -> El {
             locked.then(|| wait(s, k))
         })
         .children(s.rules.iter().enumerate().map(line))
+        .children(undo(s, k, "rules", locked))
         .child(form)
 }
 
@@ -610,16 +605,53 @@ struct Folders {
     what: &'static str,
     get: fn(&State) -> Vec<PathBuf>,
     set: fn(&mut State, Vec<PathBuf>, &mut Tx),
+    remove: fn(&mut State, usize, &mut Tx),
     /// O que cada linha tem entre a pasta e o botão de tirar.
     each: Option<fn(&State, &Kit, usize) -> El>,
     note: Option<El>,
     locked: bool,
 }
 
+/// O que acabou de sair da lista, com o caminho de volta. Da altura de uma linha: a tela não pula com o clique no X.
+fn undo(s: &State, k: &Kit, list: &'static str, locked: bool) -> Option<El> {
+    let l = s.lang;
+    let was = s.removed.get(list)?;
+    let said = format!(
+        "{}: {}",
+        l.t("Tirada da lista", "Removed from the list"),
+        l.text(&was.what)
+    );
+    Some(
+        row()
+            .key(format!("{list}-removed"))
+            .w_full()
+            .h(32.0)
+            .gap(10.0)
+            .center_y()
+            .child(
+                text(said.clone())
+                    .font(theme::small())
+                    .color(k.c.text_muted)
+                    .truncate_middle()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(
+                Button::new(l.t("Desfazer", "Undo"))
+                    .variant(ButtonVariant::Ghost)
+                    .disabled(locked)
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.undo_removal(list, tx))
+                    .build(k)
+                    .label(format!("{}. {said}", l.t("Desfazer", "Undo")))
+                    .key(format!("{list}-undo")),
+            ),
+    )
+}
+
 /// Uma lista de pastas que a pessoa aumenta e diminui.
 fn folders(s: &State, k: &Kit, f: Folders) -> El {
     let l = s.lang;
-    let (get, set, locked) = (f.get, f.set, f.locked);
+    let (get, set, remove, locked) = (f.get, f.set, f.remove, f.locked);
     col()
         .key(f.key)
         .w_full()
@@ -707,15 +739,10 @@ fn folders(s: &State, k: &Kit, f: Folders) -> El {
                             "{}: {shown}",
                             l.t("Tirar da lista", "Remove from list")
                         ))
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            let mut v = get(s);
-                            if i < v.len() {
-                                v.remove(i);
-                                set(s, v, tx);
-                            }
-                        })
+                        .on_press(move |s: &mut State, tx: &mut Tx| remove(s, i, tx))
                         .build(k)
                         .key("rm"),
                 )
         }))
+        .children(undo(s, k, f.key, locked))
 }

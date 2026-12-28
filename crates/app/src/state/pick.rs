@@ -333,6 +333,7 @@ impl State {
             return;
         }
         let v: Vec<String> = folders.iter().map(|p| p.display().to_string()).collect();
+        self.removed.remove("protected");
         self.unsaved = !self.save("protegidas", &v);
         self.protected = folders;
         self.partial = true;

@@ -220,9 +220,22 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
         });
     let files = s.show == Show::Files;
     let found = if files {
-        matching(t, &e.find.text)
+        matching(t, &e.find.text, e.only_loose())
     } else {
         vec![]
+    };
+    let filtered = files && !e.find.text.trim().is_empty();
+    let total = if filtered {
+        let bytes = found.iter().map(|&i| t.big[i].physical).sum();
+        let n = match found.len() {
+            1 => l.t("1 arquivo", "1 file").to_owned(),
+            n => format!("{} {}", l.count(n as u64), l.t("arquivos", "files")),
+        };
+        format!("{n} · {}", l.size(bytes))
+    } else if files {
+        l.size(t.folders[0].physical)
+    } else {
+        l.size(here.physical)
     };
     let (loose_at, loose) = loose(t, e.at);
     let count = if files {
@@ -285,7 +298,7 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                                 physical: f.physical,
                                 logical: f.logical,
                                 of: here.physical,
-                                open: Some(id),
+                                open: Some(Tile::Folder(id)),
                                 path: Some(t.path(id)),
                             },
                         )
@@ -307,7 +320,9 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                             physical: loose,
                             logical: loose,
                             of: here.physical,
-                            open: None,
+                            // Só entram na outra lista os maiores do disco: sem nenhum deles aqui, ela viria vazia.
+                            open: (t.big.iter().any(|f| f.folder == s.explore.at))
+                                .then_some(Tile::Loose),
                             path: Some(t.path(s.explore.at)),
                         },
                     ),
@@ -353,24 +368,40 @@ fn tree(s: &State, k: &Kit, t: &std::sync::Arc<Tree>) -> El {
                         .children((!files).then_some(crumbs).into_iter().flatten())
                         .children(files.then(|| {
                             let name = l.t("Filtrar por nome ou pasta", "Filter by name or folder");
-                            TextInput::new(&e.find)
+                            let find = TextInput::new(&e.find)
                                 .placeholder(name)
                                 .label(name)
                                 .width(None)
-                                .on_edit(|s: &mut State| &mut s.explore.find)
-                                .build(k)
-                                .key("find")
-                                .max_w(280.0)
+                                // O campo usaria o Esc só para sair; primeiro ele limpa o filtro, como fora do campo.
+                                .on_key_preview(|s: &mut State, e, tx| {
+                                    let clear = e.key == rune::Key::Escape
+                                        && !s.explore.find.text.is_empty();
+                                    if clear {
+                                        clear_find(s, tx);
+                                    }
+                                    clear
+                                })
+                                .on_edit(|s: &mut State| &mut s.explore.find);
+                            let find = if e.find.text.is_empty() {
+                                find
+                            } else {
+                                find.trailing(
+                                    IconButton::new(k.glyph.close)
+                                        .variant(IconButtonVariant::GhostMuted)
+                                        .label(l.t("Limpar o filtro", "Clear the filter"))
+                                        .on_press(clear_find)
+                                        .build(k)
+                                        .key("clear"),
+                                )
+                            };
+                            find.build(k).key("find").max_w(280.0)
                         })),
                 )
                 .child(
-                    text(l.size(if files {
-                        t.folders[0].physical
-                    } else {
-                        here.physical
-                    }))
-                    .font(theme::num(theme::strong()))
-                    .color(k.c.text_base),
+                    text(total)
+                        .key("total")
+                        .font(theme::num(theme::strong()))
+                        .color(k.c.text_base),
                 ),
         )
         .children(empty)
@@ -746,11 +777,19 @@ fn block(s: &State, k: &Kit, t: &Tree, b: &Block, m: &Map) -> El {
     }
 }
 
-/// Quais dos maiores arquivos têm o texto no nome ou no caminho.
-pub fn matching(t: &Tree, find: &str) -> Vec<usize> {
+fn clear_find(s: &mut State, tx: &mut Tx) {
+    s.explore.find = rune::TextEdit::default();
+    tx.focus("find", tx.focus_visible());
+}
+
+/// Quais dos maiores arquivos têm o texto no nome ou no caminho. `loose` = só os que estão direto nesta pasta.
+pub fn matching(t: &Tree, find: &str, loose: bool) -> Vec<usize> {
     let find = find.trim().to_lowercase();
     let has = |i: &usize| {
         let f = &t.big[*i];
+        if loose {
+            return super::clean::shown(&t.path(f.folder)).to_lowercase() == find;
+        }
         find.is_empty()
             || f.name.to_lowercase().contains(&find)
             || super::clean::shown(&t.path(f.folder))
@@ -769,7 +808,7 @@ struct Line {
     physical: u64,
     logical: u64,
     of: u64,
-    open: Option<u32>,
+    open: Option<Tile>,
     path: Option<PathBuf>,
 }
 
@@ -804,7 +843,7 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
         .radius(8.0)
         .child(
             icon(
-                if x.open.is_some() {
+                if matches!(x.open, Some(Tile::Folder(_))) {
                     &glyphs::FOLDER
                 } else {
                     &glyphs::FILE
@@ -899,14 +938,17 @@ fn line(s: &State, k: &Kit, x: Line) -> El {
             );
     }
     match x.open {
-        Some(id) => r
+        Some(what) => r
             .role("button")
             .focusable(true)
             .label(label)
             .hover(k.c.hover)
             // Para dentro: a lista corta o que passa da borda dela.
             .focus_ring(2.0, -2.0, k.c.bg_accent)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.open_folder(id, tx)),
+            .on_press(move |s: &mut State, tx: &mut Tx| match what {
+                Tile::Folder(id) => s.open_folder(id, tx),
+                _ => s.list_loose(tx),
+            }),
         None => r,
     }
 }

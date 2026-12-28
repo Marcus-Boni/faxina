@@ -16,6 +16,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Back to the list, in the report: returns to what was not cleaned, with nothing selected and without analyzing everything again. It needs a finished analysis and no settings changed since.
 - When there are no project folders to search, Clean up says that idle projects were left out and leads to where you choose a folder.
 - In Settings, each rule of yours shows what it found, as in "2 projects, 1.2 GB".
+- The details of items Faxina only explains show the size of each Rust and Node version, each Android emulator and each system image, largest first.
+- The Faxina button on the taskbar shows when it is working, and flashes when an analysis, a scan, a cleanup or a checkup ends while you are in another window. Stopping one yourself doesn't flash.
+- Undo, in Settings: removing a project folder, a time limit, a rule or a protected folder leaves a line that brings it back as it was, until you change that list or leave Settings.
+- In Explore, Loose files in this folder opens the largest files that are directly in it. With a filter on, Largest files says how many it shows and their total. Ctrl+F goes to the filter and Esc clears it.
 
 ### Changed
 
@@ -24,6 +28,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Giving up on Retry what is left goes back to the whole list, when it is still valid, instead of only to what was left.
 - Same as last time counts two cleanups made from the same analysis as one.
 - Scanning a drive again in Explore opens the folder you were in, instead of the root.
+- Esc clears the search in Clean up and keeps the cursor there, ready to type something else.
 
 ### Fixed
 

@@ -493,6 +493,11 @@ pub fn para(k: &Kit, t: impl Into<String>) -> El {
         .wrap()
 }
 
+/// "Maiores arquivos" está na tela, com o campo de filtro.
+fn filtering(s: &State) -> bool {
+    s.screen == Screen::Explore && s.show == crate::state::Show::Files && s.explore.tree.is_some()
+}
+
 pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
     // Com a busca de ações aberta, os atalhos da tela de trás não valem.
     if s.palette.is_some() {
@@ -532,6 +537,15 @@ pub fn on_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
         }
         rune::Key::Command('f') if s.screen == Screen::Clean && matches!(s.flow, Flow::Pick) => {
             tx.focus("search", true);
+            true
+        }
+        // Só com o filtro na tela: em outra aba, o Esc não pode mexer no que não se vê.
+        rune::Key::Command('f') if filtering(s) => {
+            tx.focus("find", true);
+            true
+        }
+        rune::Key::Escape if filtering(s) && !s.explore.find.text.is_empty() => {
+            s.explore.find = rune::TextEdit::default();
             true
         }
         rune::Key::Escape
