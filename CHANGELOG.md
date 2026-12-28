@@ -4,6 +4,23 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+### Added
+
+- Check again, in the preview: after closing a program, repeat the same preview without going back to the list. Also Ctrl+R.
+- When a space goal falls short, Clean up says how much depends on closing open programs.
+- The details of the Docker virtual disk show how much its file takes.
+
+### Changed
+
+- Clean up names the program to close in the item's own line, as in "Close first: Microsoft Edge", instead of only in the details and by file name. `close_first` in `faxina list --json` carries the same names.
+- The delete button is off when no step in the preview can run.
+- Scanning a drive again in Explore opens the folder you were in, instead of the root.
+
+### Fixed
+
+- Stopping a scan in Explore, refusing the permission or hitting an error no longer throws away the scan that was on screen.
+- Cleaning only Docker no longer offers to "Delete 0 B" or reports 0 B without a word. The preview, the report and the record say that the space stays in Docker's virtual disk, and how much Docker released.
+
 ## [0.8.0] - 2026-12-28
 
 To update, close Faxina and extract the new ZIP. Your settings and cleanup history stay in your Windows profile.
