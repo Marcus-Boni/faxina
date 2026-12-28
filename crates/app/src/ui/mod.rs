@@ -328,7 +328,7 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
         _ => (l.t("A liberar", "To free"), l.t("Livre", "Free")),
     };
     let share = |b: u64| (b as f64 / d.total.max(1) as f64) as f32;
-    let spoken = if done && gain > 0 {
+    let spoken = if done {
         format!(
             "{} {}: {} {}, {} {}, {} {}",
             l.t("Disco", "Drive"),
@@ -338,7 +338,11 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
             l.size(gain),
             l.t("de volta", "back"),
             l.size(d.free),
-            l.t("livres antes", "free before")
+            if gain > 0 {
+                l.t("livres antes", "free before")
+            } else {
+                l.t("livres", "free")
+            }
         )
     } else if l == crate::lang::Lang::Pt {
         format!(

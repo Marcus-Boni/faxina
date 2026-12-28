@@ -11,7 +11,7 @@ O disco do Windows vem primeiro, com a barra inteira. Cada outro disco com algo 
 No mapa e na lista de Explorar, azul é o que a Limpeza oferece. Bloco azul: sai inteiro. Faixa azul no pé: sai uma parte, na proporção. Sempre com a frase "até X dá para limpar", no bloco ou na dica dele. Bloco só com contorno não abre nada.
 
 ## Marca
-Uma vassoura cheia, branca, inclinada a 45° no quadrado azul do botão principal. São dois desenhos: `icon.svg`, com os cortes das cerdas, de 32 px para cima; `icon-small.svg`, sem os cortes e com o cabo mais grosso, abaixo disso e na lateral do app. O `icon.ico` leva cada tamanho com o seu desenho. A vassoura é só da marca: no menu, Limpeza usa uma lista marcada.
+Uma vassoura cheia, branca, inclinada a 45° no quadrado azul do botão principal. São dois desenhos: `icon.svg`, com os cortes das cerdas, de 32 px para cima; `icon-small.svg`, sem os cortes e com o cabo mais grosso, abaixo disso e na lateral do app. O `icon.ico` leva cada tamanho com o seu desenho, e a janela usa ele também. A vassoura é só da marca: no menu, Limpeza usa uma lista marcada.
 
 ## Cor (neutros do shadcn)
 | Papel | Escuro | Claro |

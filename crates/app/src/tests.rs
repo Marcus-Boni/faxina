@@ -3060,7 +3060,7 @@ fn the_report_shows_what_came_back_apart_from_what_was_free() {
         r.disks[0].before = r.disks[0].after + GB;
     };
     let rt = show(none, size, true);
-    assert!(says(&rt, "51,1 GB livres") && !says(&rt, "Livre antes"));
+    assert!(says(&rt, "0 B de volta, 51,1 GB livres") && !says(&rt, "Livre antes"));
 }
 
 /// A estimativa é um teto: o botão e a confirmação não podem prometer o número cheio.

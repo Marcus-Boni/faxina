@@ -68,7 +68,6 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             col()
                 .w_full()
                 .px(28.0)
-                .pb(8.0)
                 .gap(18.0)
                 .child(
                     row()
