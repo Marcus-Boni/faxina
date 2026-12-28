@@ -1151,18 +1151,17 @@ pub fn done(s: &mut State) {
     steps[1].freed = 0;
     let before = s.volumes[0].free;
     s.volumes[0].free += steps.iter().map(|x| x.freed).sum::<u64>();
-    s.flow = Flow::Done(
-        Report {
-            disks: vec![DiskChange {
-                letter: 'C',
-                before,
-                after: s.volumes[0].free,
-            }],
-            steps,
-            cancelled: false,
-        },
-        s.volumes.clone(),
-    );
+    let report = Report {
+        disks: vec![DiskChange {
+            letter: 'C',
+            before,
+            after: s.volumes[0].free,
+        }],
+        steps,
+        cancelled: false,
+    };
+    s.rest = Some(s.left(&report));
+    s.flow = Flow::Done(report, s.volumes.clone());
 }
 /// Um dos temas de contraste que vêm no Windows 11.
 fn night_sky() -> rune::SystemContrast {

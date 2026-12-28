@@ -511,12 +511,20 @@ pub fn done(s: &State, r: &Report, k: &Kit) -> El {
         }))
         .child(spacer())
         .children((!s.unfinished(r).is_empty()).then(|| {
-            Button::new(l.t("Tentar de novo o que faltou", "Retry what is left"))
+            Button::new(l.t("Tentar o que faltou", "Retry what is left"))
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::ExtraLarge)
                 .on_press(|s: &mut State| s.retry())
                 .build(k)
                 .key("retry")
+        }))
+        .children(s.can_return().then(|| {
+            Button::new(l.t("Voltar à lista", "Back to the list"))
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::ExtraLarge)
+                .on_press(|s: &mut State, tx: &mut Tx| s.return_to_list(tx))
+                .build(k)
+                .key("return")
         }))
         .child(
             Button::new(l.t("Analisar de novo", "Analyze again"))

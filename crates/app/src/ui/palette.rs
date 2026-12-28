@@ -110,6 +110,14 @@ pub fn actions(s: &State) -> Vec<Action> {
         let name = l.t("Tentar de novo o que faltou", "Retry what is left");
         add(name.into(), "", Box::new(run));
     }
+    if s.can_return() {
+        let run = |s: &mut State, tx: &mut Tx| {
+            s.enter(Screen::Clean);
+            s.return_to_list(tx);
+        };
+        let name = l.t("Voltar à lista da limpeza", "Back to the cleanup list");
+        add(name.into(), "", Box::new(run));
+    }
     if pick {
         let run = |s: &mut State, tx: &mut Tx| {
             s.enter(Screen::Clean);

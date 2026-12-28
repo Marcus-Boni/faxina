@@ -2124,6 +2124,107 @@ fn folders_left_out_offer_the_scan_that_reads_them() {
     assert!(!seen(fat).1);
 }
 
+/// Confirma a simulação e termina a limpeza como na cena "relatorio": "temp" pela metade, "uv" com erro, o resto inteiro.
+fn cleaned(before: fn(&mut State)) -> Runtime<State> {
+    let mut rt = show(scenes::review, (1080.0, 1700.0), true);
+    rt.update(move |s, tx| {
+        before(s);
+        s.confirm = true;
+        let plan = s.approved().unwrap();
+        s.asked = plan.steps.into_iter().map(|p| p.item).collect();
+        let mut sample = state();
+        scenes::done(&mut sample);
+        let Flow::Done(report, _) = sample.flow else {
+            unreachable!()
+        };
+        s.analyzing = None;
+        s.finish(report, tx);
+    });
+    rt.frame(1.0);
+    rt.settle_all();
+    rt
+}
+fn listed(s: &State) -> Vec<&str> {
+    let mut ids: Vec<&str> = s.items.iter().map(|i| i.id.as_str()).collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn the_list_comes_back_after_a_cleanup_without_what_left() {
+    let mut rt = cleaned(|_| {});
+    assert!(rt.state.items.is_empty() && rt.state.can_return());
+    rt.click("return");
+    rt.frame(1.0);
+    rt.settle_all();
+    let s = &rt.state;
+    assert!(matches!(s.flow, Flow::Pick) && s.checked.is_empty() && !s.outdated());
+    let left = [
+        "avd",
+        "docker",
+        "edge",
+        "lixeira",
+        "p2",
+        "temp",
+        "unused:roaming:editor-antigo",
+        "uv",
+    ];
+    assert_eq!(listed(s), left);
+    // O que ficou pela metade só tem um teto, até a simulação medir de novo.
+    let size = |id: &str| s.items.iter().find(|i| i.id == id).unwrap().size;
+    assert!(!matches!(size("temp"), Size::Exact(_)) && matches!(size("p2"), Size::Exact(_)));
+    // As duas etapas são uma limpeza só em "Igual à última".
+    rt.update(|s, _| {
+        s.toggle("p2");
+        assert!(s.can_simulate());
+        s.flow = Flow::Review(Plan {
+            steps: vec![],
+            estimate: 0,
+        });
+        s.confirm = true;
+        s.approved().unwrap();
+    });
+    let last = &rt.state.memory.last().unwrap().1;
+    assert!(last.contains(&"npm".into()) && last.contains(&"biome".into()));
+}
+
+#[test]
+fn an_unfinished_or_outdated_list_does_not_come_back() {
+    assert!(
+        !cleaned(|s| s.analyzing = Some(Default::default()))
+            .state
+            .can_return()
+    );
+    assert!(!cleaned(|s| s.partial = true).state.can_return());
+    let mut rt = cleaned(|_| {});
+    rt.update(|s, tx| s.set_days(60, tx));
+    assert!(!rt.state.can_return());
+    rt.update(|s, tx| s.return_to_list(tx));
+    assert!(matches!(rt.state.flow, Flow::Done(..)));
+}
+
+#[test]
+fn giving_up_a_retry_leaves_the_whole_list() {
+    let mut rt = cleaned(|_| {});
+    rt.update(|s, _| {
+        let Flow::Done(r, _) = &s.flow else {
+            unreachable!()
+        };
+        let items: Vec<_> = s.unfinished(r).into_iter().cloned().collect();
+        s.list_again(&items);
+    });
+    let s = &rt.state;
+    assert!(s.items.len() == 8 && s.checked.len() == 2 && !s.outdated() && s.again);
+    // Com um ajuste novo a lista não vale mais: fica só o que faltou, como antes.
+    let mut rt = cleaned(|_| {});
+    rt.update(|s, tx| {
+        s.set_days(60, tx);
+        let one = s.asked[..1].to_vec();
+        s.list_again(&one);
+    });
+    assert!(rt.state.items.len() == 1 && rt.state.partial);
+}
+
 #[test]
 fn missing_project_folders_are_told_and_lead_to_settings() {
     let row = |rt: &Runtime<State>| {

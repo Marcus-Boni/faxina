@@ -177,6 +177,12 @@ pub struct State {
     pub close_when_done: bool,
     /// O que a última limpeza ia fazer, para saber o que faltou.
     pub asked: Vec<Item>,
+    /// A lista estava inteira quando a limpeza começou.
+    whole: bool,
+    /// O que sobrou da lista depois da limpeza, para voltar a ela sem analisar tudo de novo.
+    pub rest: Option<Vec<Item>>,
+    /// A lista na tela é a que sobrou de outra limpeza: as duas contam como uma só em "Igual à última".
+    staged: bool,
     /// A simulação aberta tenta de novo o que faltou da última limpeza; não é uma escolha nova.
     pub again: bool,
     /// A lista tem só o que está sendo tentado de novo.
@@ -380,6 +386,9 @@ impl State {
             working: Cancel::default(),
             close_when_done: false,
             asked: vec![],
+            whole: false,
+            rest: None,
+            staged: false,
             again: false,
             partial: false,
             stale: false,
@@ -658,6 +667,7 @@ impl State {
         self.hands_on = false;
         if everything {
             self.again = false;
+            self.staged = false;
             self.partial = true;
             self.items.clear();
             if std::mem::take(&mut self.keep) {
@@ -739,6 +749,7 @@ impl State {
             .collect();
         self.left_out = self.measuring();
         self.rechecked = false;
+        self.again = false; // é uma escolha nova, mesmo depois de desistir de tentar o que faltou
         self.preview(items);
     }
     /// Há passo parado por causa de um programa, e a pessoa pode ter resolvido isso agora.
@@ -852,12 +863,57 @@ impl State {
 
     /// O que a última limpeza não fez por inteiro.
     pub fn unfinished(&self, r: &Report) -> Vec<&Item> {
-        let done = |id: &str| {
-            let mut steps = r.steps.iter().filter(|x| x.id == id);
-            steps.any(|x| x.error.is_none() && x.skipped_total == 0)
-        };
-        let left = self.asked.iter().filter(|i| !done(&i.id));
+        let left = self.asked.iter().filter(|i| !complete(r, &i.id));
         left.filter(|i| !self.hidden.contains(&i.group)).collect()
+    }
+    /// A lista sem o que saiu por inteiro. O que ficou pela metade tem só um teto: a simulação mede de novo.
+    pub fn left(&self, r: &Report) -> Vec<Item> {
+        let mut left = self.items.clone();
+        left.retain(|i| !complete(r, &i.id));
+        for i in &mut left {
+            if let Some(x) = r.steps.iter().find(|x| x.id == i.id) {
+                i.size = match i.size.bytes().saturating_sub(x.freed) {
+                    0 => Size::Unknown,
+                    b => Size::UpTo(b),
+                };
+            }
+        }
+        left
+    }
+    /// Só com a lista que estava inteira e se nenhum ajuste mudou depois.
+    pub fn can_return(&self) -> bool {
+        matches!(self.flow, Flow::Done(..))
+            && !self.outdated()
+            && self.rest.iter().flatten().any(Self::selectable)
+    }
+    /// Do relatório para a lista que sobrou, com nada marcado.
+    pub fn return_to_list(&mut self, tx: &mut Tx) {
+        if !self.can_return() {
+            return;
+        }
+        self.forget(true);
+        self.bring_back();
+        self.flow = Flow::Pick;
+        self.arrange();
+        self.paint();
+        self.refresh_drives();
+        tx.focus("search", tx.focus_visible());
+        tx.announce(
+            self.lang.t(
+                "De volta à lista. Nada está marcado.",
+                "Back to the list. Nothing is selected.",
+            ),
+            LiveRegion::Polite,
+        );
+    }
+    /// Falso = não há lista para trazer de volta.
+    fn bring_back(&mut self) -> bool {
+        let Some(rest) = self.rest.take() else {
+            return false;
+        };
+        self.items = rest;
+        (self.partial, self.staged) = (false, true);
+        true
     }
     /// "1 item falhou, 12 arquivos ficaram", ou nada se deu tudo certo.
     pub fn shortfall(&self, r: &Report) -> Option<String> {
@@ -896,13 +952,19 @@ impl State {
         if items.is_empty() || self.handle.is_none() {
             return;
         }
-        self.checked = items.iter().map(|i| i.id.clone()).collect();
-        self.items = items.clone();
-        self.partial = true;
-        self.again = true;
+        self.list_again(&items);
         self.left_out = 0;
         self.rechecked = false;
         self.preview(items);
+    }
+    /// A lista por trás da nova tentativa: a que sobrou da limpeza ou, sem ela, só o que faltou.
+    pub fn list_again(&mut self, items: &[Item]) {
+        self.checked = items.iter().map(|i| i.id.clone()).collect();
+        self.again = true;
+        if self.outdated() || !self.bring_back() {
+            self.items = items.to_vec();
+            self.partial = true;
+        }
     }
 
     /// O plano, só para quem passou pela simulação e pela confirmação.
@@ -912,10 +974,15 @@ impl State {
         }
         match std::mem::replace(&mut self.flow, Flow::Pick) {
             Flow::Review(plan) => {
+                self.whole = self.analyzing.is_none() && !self.outdated();
                 if !self.again {
                     let ids = plan.steps.iter().map(|p| p.item.id.clone());
+                    let mut ids: BTreeSet<String> = ids.collect();
+                    if let Some((_, before)) = self.memory.last().filter(|_| self.staged) {
+                        ids.extend(before.iter().cloned());
+                    }
                     self.memory.today = record::today();
-                    self.memory.confirmed(ids.collect());
+                    self.memory.confirmed(ids.into_iter().collect());
                 }
                 Some(plan)
             }
@@ -1043,6 +1110,7 @@ impl State {
                 v.free = d.after;
             }
         }
+        self.rest = std::mem::take(&mut self.whole).then(|| self.left(&report));
         self.flow = Flow::Done(report, self.volumes.clone());
         tx.focus("again", tx.focus_visible());
         self.items.clear();
@@ -1592,6 +1660,12 @@ impl Explore {
     pub fn list(&self) -> String {
         format!("at-{}-{}", self.letter, self.at)
     }
+}
+
+/// Este item saiu por inteiro.
+fn complete(r: &Report, id: &str) -> bool {
+    let mut steps = r.steps.iter().filter(|x| x.id == id);
+    steps.any(|x| x.error.is_none() && x.skipped_total == 0)
 }
 
 /// Altura de uma linha em Explorar.
