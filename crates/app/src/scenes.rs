@@ -125,6 +125,11 @@ pub const ALL: &[Scene] = &[
         s.lang = Lang::En;
     }),
     ("checkup-incerto", |s| checkup(s, Some(1), 1_580)),
+    ("checkup-sem-inicio", |s| {
+        checkup(s, Some(0), 1_564);
+        s.lang = Lang::En;
+        s.checkup.as_mut().unwrap().startup.clear();
+    }),
     ("checkup-sem-teste", |s| checkup(s, None, 1_564)),
     ("checkup-limpando", |s| {
         cleaning(s);
@@ -731,6 +736,18 @@ fn limits(s: &mut State) {
 }
 fn checkup(s: &mut State, stuck: Option<usize>, kept: u64) {
     use faxina_core::disk::checkup::{Graphics, Machine};
+    use faxina_core::disk::{memory::Using, startup::Opens};
+    let using = |name: &str, exe: &str, mb: u64, processes, with: &[&str]| Using {
+        name: name.into(),
+        exe: exe.into(),
+        bytes: mb << 20,
+        processes,
+        with: with.iter().map(|&w| w.into()).collect(),
+    };
+    let opens = |name: &str, exe: &str| Opens {
+        name: name.into(),
+        exe: exe.into(),
+    };
     results(s);
     s.screen = Screen::Checkup;
     let card = |name: &str, version: &str, date: &str| Graphics {
@@ -752,6 +769,37 @@ fn checkup(s: &mut State, stuck: Option<usize>, kept: u64) {
                 "2025-08-12",
             ),
             card("Placa dedicada Exemplo 4060", "31.0.15.5222", "2026-04-03"),
+        ],
+        ram: Some((16 * GB, 5 * GB)),
+        using: vec![
+            using("vmmemWSL", "vmmemWSL", 4_300, 1, &[]),
+            using(
+                "Editor Exemplo",
+                "editor",
+                2_150,
+                47,
+                &["node", "git", "terminal", "python"],
+            ),
+            using("", "", 1_480, 163, &["dwm", "explorer"]),
+            using("Navegador Exemplo", "navegador", 1_240, 22, &[]),
+            using("MsMpEng", "MsMpEng", 410, 1, &[]),
+            using(
+                "Conversas Exemplo",
+                "conversas",
+                380,
+                6,
+                &["conversas-chamada"],
+            ),
+            using("Música Exemplo", "musica", 190, 4, &[]),
+        ],
+        startup: vec![
+            opens("Conversas Exemplo", "conversas"),
+            opens("Música Exemplo", "musica"),
+            opens(
+                "Atualizador de um programa com nome bem comprido, de uma empresa também comprida",
+                "atualizador",
+            ),
+            opens("Painel de som Exemplo", "som"),
         ],
     });
 }

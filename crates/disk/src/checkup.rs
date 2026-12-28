@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use windows_sys::Wdk::Foundation::NtQueryObject;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
-use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::*;
 
@@ -241,26 +241,10 @@ pub fn graphics() -> Vec<Graphics> {
 }
 
 fn display_value(i: u32, what: &str) -> Option<String> {
-    let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let key = w(&format!(
+    let key = format!(
         r"SYSTEM\CurrentControlSet\Control\Class\{{4d36e968-e325-11ce-bfc1-08002be10318}}\{i:04}"
-    ));
-    let mut b = [0u16; 256];
-    let mut size = size_of_val(&b) as u32;
-    // SAFETY: os textos terminam em zero e `size` limita a escrita em `b`.
-    let st = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            key.as_ptr(),
-            w(what).as_ptr(),
-            RRF_RT_REG_SZ,
-            null_mut(),
-            b.as_mut_ptr().cast(),
-            &mut size,
-        )
-    };
-    let text = String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0)?]);
-    (st == ERROR_SUCCESS && !text.trim().is_empty()).then(|| text.trim().to_owned())
+    );
+    crate::startup::text(HKEY_LOCAL_MACHINE, &key, what)
 }
 
 /// O registro guarda "mês-dia-ano", sem zeros.

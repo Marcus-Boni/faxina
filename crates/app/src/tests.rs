@@ -2175,8 +2175,7 @@ fn what_cannot_be_done_now_is_not_offered() {
 fn found(rt: &mut Runtime<State>, stuck: Option<usize>) {
     let c = faxina_core::checkup::Checkup {
         stuck,
-        machine: Default::default(),
-        graphics: vec![],
+        ..Default::default()
     };
     rt.update(|s, tx| s.checked_up(c, tx));
     rt.frame(1.0);
@@ -2193,9 +2192,17 @@ fn the_checkup_says_only_what_it_found() {
     };
     assert!(!has(&rt, "result"));
     for (stuck, title, todo) in [
-        (Some(0), "Estão saindo, sim", false),
-        (Some(3), "Ainda não dá para dizer", false),
-        (Some(18), "Não: eles se acumulam", true),
+        (Some(0), "Os programas que fecham saem da memória", false),
+        (
+            Some(3),
+            "Ainda não dá para dizer se os programas saem",
+            false,
+        ),
+        (
+            Some(18),
+            "Programas que já fecharam continuam na memória",
+            true,
+        ),
         (None, "Não deu para testar agora", false),
     ] {
         rt.state.checking = true;
@@ -2204,6 +2211,24 @@ fn the_checkup_says_only_what_it_found() {
         assert!(format!("{:?}", rt.elements()).contains(title), "{title}");
         assert_eq!(has(&rt, "todo"), todo, "{stuck:?}");
     }
+}
+
+/// O nome interno não diz nada a ninguém, e `wsl --shutdown` fecha mais do que parece: a tela avisa.
+#[test]
+fn the_checkup_names_what_uses_memory() {
+    let rt = show(scene("checkup-certo"), (1080.0, 1500.0), true);
+    let all = format!("{:?}", rt.elements());
+    for there in [
+        "WSL, o Linux",
+        "Docker Desktop",
+        "Microsoft Defender",
+        "380 MB agora",
+    ] {
+        assert!(all.contains(there), "{there}");
+    }
+    assert!(!all.contains("vmmemWSL") && !all.contains("MsMpEng"));
+    // Só os primeiros: o sétimo aparece uma vez, no que abre com o Windows.
+    assert!(!all.contains("4 processos"));
 }
 
 /// Durante a limpeza ou outro check-up não começa um novo, nem pelo botão, nem pela busca de ações.

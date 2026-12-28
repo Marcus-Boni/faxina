@@ -1,14 +1,15 @@
-//! Os programas que fecham estão saindo da memória? Só lê e explica: nada aqui encerra programa nem "libera" memória.
+//! Os programas que fecham saem da memória? Quem a usa agora? O que abre com o Windows? Só lê e explica: nada aqui
+//! encerra programa nem "libera" memória.
 use super::history::line;
 use super::{heading, page, para, scroller};
 use crate::icons;
 use crate::lang::Lang;
 use crate::state::{Flow, State};
 use crate::theme;
-use faxina_core::checkup::{Checkup, Verdict};
-use faxina_core::disk::checkup::COUNT;
+use faxina_core::checkup::{Checkup, TOP, Verdict};
+use faxina_core::disk::{checkup::COUNT, memory::Using, startup};
 use rune::{El, Tx, col, icon, row, text};
-use rune_kit::{Button, ControlSize, Kit, Spinner, glyphs};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner, glyphs};
 use std::time::Duration;
 
 pub fn view(s: &State, k: &Kit) -> El {
@@ -56,16 +57,13 @@ pub fn view(s: &State, k: &Kit) -> El {
                     .gap(4.0)
                     .child(heading(
                         k,
-                        l.t(
-                            "Os programas que fecham estão saindo da memória?",
-                            "Are closed programs leaving memory?",
-                        ),
+                        l.t("Check-up do computador", "Computer checkup"),
                     ))
                     .child(para(
                         k,
                         match l {
-                            Lang::Pt => format!("Em alguns computadores, um defeito, muitas vezes de driver, faz o Windows guardar programas que já fecharam, e o Gerenciador de Tarefas não mostra. O Faxina abre {COUNT} processos pequenos dele mesmo, um de cada vez, espera cada um acabar e confere se o Windows os soltou. Nenhum programa seu é fechado."),
-                            Lang::En => format!("On some computers, a defect, often in a driver, makes Windows keep programs that have already closed, and Task Manager does not show it. Faxina opens {COUNT} small processes of its own, one at a time, waits for each to end and checks whether Windows let them go. None of your programs are closed."),
+                            Lang::Pt => format!("O Faxina confere se os programas que fecham saem mesmo da memória, quem a está usando agora e o que abre junto com o Windows. No primeiro teste, abre {COUNT} processos pequenos dele mesmo, um de cada vez, e vê se o Windows os solta. Nenhum programa seu é fechado."),
+                            Lang::En => format!("Faxina checks whether programs that close really leave memory, what is using it now and what opens with Windows. For the first test, it opens {COUNT} small processes of its own, one at a time, and sees whether Windows lets them go. None of your programs are closed."),
                         },
                     )),
             )
@@ -91,21 +89,30 @@ pub fn outcome(l: Lang, c: &Checkup) -> (&'static str, String) {
     let n = c.stuck.unwrap_or(0);
     match c.verdict() {
         Verdict::Fine => (
-            l.t("Estão saindo, sim", "Yes, they are"),
+            l.t(
+                "Os programas que fecham saem da memória",
+                "Closed programs leave memory",
+            ),
             match l {
                 Lang::Pt => format!("Os {COUNT} processos do teste saíram da memória. Este teste não encontrou o problema. Ele não explica outras causas de lentidão."),
                 Lang::En => format!("All {COUNT} test processes left memory. This test did not find the problem. It does not explain other causes of slowness."),
             },
         ),
         Verdict::Stuck => (
-            l.t("Não: eles se acumulam", "No: they pile up"),
+            l.t(
+                "Programas que já fecharam continuam na memória",
+                "Closed programs stay in memory",
+            ),
             match l {
-                Lang::Pt => format!("{n} de {COUNT} processos acabaram e continuam na memória. Isso se acumula até o computador ficar lento."),
-                Lang::En => format!("{n} of {COUNT} processes ended and are still in memory. This piles up until the computer gets slow."),
+                Lang::Pt => format!("{n} de {COUNT} processos acabaram e continuam na memória. É um defeito, muitas vezes de driver, e se acumula até o computador ficar lento."),
+                Lang::En => format!("{n} of {COUNT} processes ended and are still in memory. This is a defect, often in a driver, and it piles up until the computer gets slow."),
             },
         ),
         Verdict::Unclear => (
-            l.t("Ainda não dá para dizer", "Too early to tell"),
+            l.t(
+                "Ainda não dá para dizer se os programas saem da memória",
+                "Too early to tell whether closed programs leave memory",
+            ),
             match l {
                 Lang::Pt => format!("{n} de {COUNT} ainda não {}. Pode ser passageiro, como o antivírus conferindo. Repita em alguns minutos.", if n == 1 { "saiu" } else { "saíram" }),
                 Lang::En => format!("{n} of {COUNT} {} not left yet. It may be temporary, such as the antivirus checking. Repeat in a few minutes.", if n == 1 { "has" } else { "have" }),
@@ -217,7 +224,8 @@ fn result(s: &State, k: &Kit, c: &Checkup) -> El {
                 l.t(
                     "O Faxina não sabe se existe um mais novo.",
                     "Faxina does not know whether there is a newer one.",
-                ),
+                )
+                .into(),
                 c.graphics
                     .iter()
                     .map(|g| {
@@ -228,7 +236,125 @@ fn result(s: &State, k: &Kit, c: &Checkup) -> El {
                     .collect(),
             )
         }))
+        .children((!c.using.is_empty()).then(|| memory(l, k, c)))
+        .child(startup(l, k, c))
         .child(details(s, k, c))
+}
+
+/// Quem usa a memória agora, com o que dá para fazer em cada caso.
+fn memory(l: Lang, k: &Kit, c: &Checkup) -> El {
+    let free = c.ram.map_or(String::new(), |(total, free)| {
+        let (free, total) = (l.size(free), l.size(total));
+        match l {
+            Lang::Pt => format!("{free} livres de {total}. "),
+            Lang::En => format!("{free} free of {total}. "),
+        }
+    });
+    let note = l.t(
+        "É o que cada programa usa neste momento, somado com o que ele abriu. A soma não chega ao total, porque uma parte é dividida entre eles. Para devolver memória, feche o que você não está usando.",
+        "What each program is using right now, added to what it opened. It does not add up to the total, because some of it is shared between them. To give memory back, close what you are not using.",
+    );
+    let rows = c.using.iter().take(TOP).map(|u| {
+        let (name, under) = who(l, u);
+        line(k, &name, under, Some(l.size(u.bytes)))
+    });
+    section(
+        k,
+        "using",
+        l.t("Quem usa a memória agora", "What is using memory now"),
+        free + note,
+        rows.collect(),
+    )
+}
+
+/// O nome que a pessoa reconhece e o que saber sobre ele.
+fn who(l: Lang, u: &Using) -> (String, String) {
+    let processes = match u.processes {
+        1 => l.t("1 processo", "1 process").to_owned(),
+        n => format!("{} {}", l.count(n as u64), l.t("processos", "processes")),
+    };
+    let known = |name: &str, what: &str| (name.to_owned(), what.to_owned());
+    match u.exe.as_str() {
+        "" => known(
+            "Windows",
+            l.t(
+                "O próprio sistema. Cresce e encolhe sozinho.",
+                "The system itself. It grows and shrinks on its own.",
+            ),
+        ),
+        "vmmemWSL" => known(
+            l.t("WSL, o Linux dentro do Windows", "WSL, Linux inside Windows"),
+            l.t(
+                "Para devolver, rode wsl --shutdown no Terminal. Salve seu trabalho antes: isso fecha tudo o que roda no Linux, também o Docker Desktop.",
+                "To give it back, run wsl --shutdown in Terminal. Save your work first: that closes everything running in Linux, including Docker Desktop.",
+            ),
+        ),
+        "vmmem" => known(
+            l.t("Máquina virtual", "Virtual machine"),
+            l.t(
+                "A memória volta quando você a desliga no programa que a criou.",
+                "The memory comes back when you turn it off in the program that created it.",
+            ),
+        ),
+        "MsMpEng" => known(
+            "Microsoft Defender",
+            l.t(
+                "O antivírus do Windows. Usa mais enquanto confere arquivos.",
+                "The Windows antivirus. It uses more while checking files.",
+            ),
+        ),
+        _ if u.with.is_empty() => (u.name.clone(), processes),
+        _ => {
+            let with = u.with[..u.with.len().min(3)].join(", ");
+            (u.name.clone(), format!("{processes}, {} {with}", l.t("com", "with")))
+        }
+    }
+}
+
+fn startup(l: Lang, k: &Kit, c: &Checkup) -> El {
+    let rows: Vec<_> = c
+        .startup
+        .iter()
+        .map(|o| {
+            let now = c
+                .uses(o)
+                .map(|b| format!("{} {}", l.size(b), l.t("agora", "now")));
+            line(k, &o.name, String::new(), now)
+        })
+        .collect();
+    let any = !rows.is_empty();
+    section(
+        k,
+        "startup",
+        l.t("O que abre com o Windows", "What opens with Windows"),
+        if any {
+            l.t(
+                "Abrem sozinhos quando você entra e podem deixar a entrada mais lenta. Desligar um não desinstala: ele continua abrindo quando você quiser. Apps da Microsoft Store, serviços e tarefas agendadas não aparecem aqui.",
+                "They open on their own when you sign in and can make it slower. Turning one off does not uninstall it: it still opens when you want. Microsoft Store apps, services and scheduled tasks are not listed here.",
+            )
+        } else {
+            l.t(
+                "Nenhum programa ligado. Apps da Microsoft Store, serviços e tarefas agendadas não aparecem aqui.",
+                "No programs turned on. Microsoft Store apps, services and scheduled tasks are not listed here.",
+            )
+        }
+        .into(),
+        rows,
+    )
+    .child(
+        row().w_full().pt(6.0).child(
+            Button::new(l.t("Abrir nas Configurações", "Open in Settings"))
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Large)
+                .on_press(|_: &mut State, _: &mut Tx| {
+                    if let Err(e) = startup::open_settings() {
+                        eprintln!("configurações: {e}");
+                    }
+                })
+                .build(k)
+                .key("startup-settings"),
+        ),
+    )
 }
 
 /// Números do computador inteiro, sem cor nem julgamento: não existe um "normal" conhecido.
@@ -289,18 +415,13 @@ fn details(s: &State, k: &Kit, c: &Checkup) -> El {
         l.t(
             "Números do computador inteiro, que mudam sozinhos. Não mudam o resultado do teste.",
             "Numbers for the whole computer, which change on their own. They do not change the test result.",
-        ),
+        )
+        .into(),
         rows,
     )
 }
 
-fn section(
-    k: &Kit,
-    key: &'static str,
-    title: &'static str,
-    note: &'static str,
-    rows: Vec<El>,
-) -> El {
+fn section(k: &Kit, key: &'static str, title: &'static str, note: String, rows: Vec<El>) -> El {
     col()
         .key(key)
         .w_full()
@@ -313,7 +434,7 @@ fn section(
                 .color(k.c.text_base),
         )
         .child(text(note).font(theme::small()).color(k.c.text_muted).wrap())
-        .child(
+        .children((!rows.is_empty()).then(|| {
             col()
                 .key("rows")
                 .role("list")
@@ -323,8 +444,8 @@ fn section(
                     rows.into_iter()
                         .enumerate()
                         .map(|(i, r)| r.key(format!("r-{i}"))),
-                ),
-        )
+                )
+        }))
 }
 
 /// "1 dia e 8 horas": as duas maiores unidades bastam.

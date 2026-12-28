@@ -6,7 +6,7 @@ Desenvolvedores no Windows 11 cujo SSD enche de cache toda semana: Node, Python,
 ## Purpose
 Mostrar em segundos o que ocupa o disco e devolver espaço sem quebrar nada. Sucesso: abrir, entender, limpar e fechar em menos de dois minutos, sabendo exatamente o que foi apagado.
 
-Também verifica, quando a pessoa pede, se os programas fechados estão saindo da memória, um problema que o Gerenciador de Tarefas não mostra.
+Também verifica, quando a pessoa pede, se os programas fechados estão saindo da memória, um problema que o Gerenciador de Tarefas não mostra, quem a está usando agora e o que abre com o Windows. Fechar e desligar continua com a pessoa.
 
 ## Principles
 - **Nada some sem ser mostrado antes.** Sempre: simulação, confirmação, limpeza, relatório. O que a pessoa oculta na lista também fica fora da limpeza.

@@ -1089,12 +1089,7 @@ impl State {
                 h.update(move |s, tx| s.checked_up(found, tx));
             },
             |s, tx| {
-                let nothing = Checkup {
-                    stuck: None,
-                    machine: Default::default(),
-                    graphics: vec![],
-                };
-                s.checked_up(nothing, tx);
+                s.checked_up(Checkup::default(), tx);
             },
         );
     }

@@ -280,12 +280,12 @@ pub fn line(k: &Kit, name: &str, under: String, right: Option<String>) -> El {
                                 .color(k.c.text_base)
                                 .truncate(),
                         )
-                        .child(
+                        .children((!under.is_empty()).then(|| {
                             text(under)
                                 .font(theme::num(theme::small()))
                                 .color(k.c.text_muted)
-                                .wrap(),
-                        ),
+                                .wrap()
+                        })),
                 )
                 .children(right.map(|r| {
                     text(r)

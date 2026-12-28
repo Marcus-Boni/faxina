@@ -139,6 +139,8 @@ Pelo tamanho de uma tela parecida (`history.rs`, 296 linhas), a estimativa é de
 
 ### Fora da primeira versão
 
+> Atualização de 27/12/2026: a memória por origem e os programas da inicialização entraram depois, só para mostrar. Quem fecha ou desliga é a pessoa, na tela do próprio Windows. O resto da lista continua de fora.
+
 Lista de suspeitos, memória por origem, registro no Histórico, linha de comando, encerrar programas, liberar RAM, programas da inicialização, aviso automático.
 
 ## O que foi comprovado
