@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Checkup also shows what is using memory now. Each program is added to everything it opened, so one that started 50 processes shows up as one line with its total. WSL comes with how to give its memory back.
 - Checkup also lists the programs turned on to open with Windows, with how much memory each one is using now, and opens the Windows page where you turn them off.
 - Clean up finds Cypress versions and the packages Electron and electron-builder download. For Ollama, it shows how much the models take and the command that removes one.
+- Faxina notes the free space of each drive at every full analysis. When a drive keeps losing space, Clean up and History say about when it will be full at that pace. It needs at least five days of analysis over two weeks, ignores a sudden drop such as an installed game, and starts over after a cleanup.
 - Worth a look, at the end of Clean up: program folders over 100 MB where nothing has changed for 90 days, even from programs Faxina doesn't know. Faxina never deletes them, because they may hold saved games or projects; it shows the folder and what to check.
 
 ### Changed

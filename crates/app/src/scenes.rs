@@ -29,6 +29,15 @@ pub const ALL: &[Scene] = &[
         s.open = Some("unused:roaming:editor-antigo".into());
     }),
     ("analisando", measuring),
+    ("enchendo", |s| {
+        filling(s);
+        s.screen = Screen::Clean;
+    }),
+    ("historico-enchendo", filling),
+    ("historico-enchendo-en", |s| {
+        filling(s);
+        s.lang = Lang::En;
+    }),
     ("analisando-de-novo", |s| {
         remembered(s);
         s.screen = Screen::Clean;
@@ -807,6 +816,18 @@ fn checkup(s: &mut State, stuck: Option<usize>, kept: u64) {
             opens("Painel de som Exemplo", "som"),
         ],
     });
+}
+fn filling(s: &mut State) {
+    history(s);
+    let (today, now) = (s.memory.today.clone(), s.volumes.clone());
+    for (day, more) in [("11-28", 21), ("12-04", 17), ("12-10", 12), ("12-17", 6)] {
+        s.memory.today = format!("2026-{day}");
+        let mut then = now.clone();
+        then[0].free += more * GB;
+        s.memory.measured(&then);
+    }
+    s.memory.today = today;
+    s.memory.measured(&now);
 }
 pub fn history(s: &mut State) {
     remembered(s);

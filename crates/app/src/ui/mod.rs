@@ -416,6 +416,9 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
                 false,
             )));
     }
+    // Só ao escolher: depois de simular, a conta seria a de um disco que vai mudar.
+    let mut filling = s.memory.filling().into_iter();
+    let filling = filling.find(|f| matches!(s.flow, Flow::Pick) && f.letter.starts_with(d.letter));
     col()
         .key(format!("disk-{}", d.letter))
         .w_full()
@@ -448,7 +451,16 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
                     l.t("Livre", "Free"),
                     d.free,
                     false,
-                )),
+                ))
+                .children(filling.map(|f| {
+                    let when = history::about(l, f.days);
+                    text(format!("{} {when}", l.t("cheio em", "full in")))
+                        .key("filling")
+                        .font(theme::small())
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .min_w(0.0)
+                })),
         )
 }
 

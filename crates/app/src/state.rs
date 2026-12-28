@@ -688,6 +688,7 @@ impl State {
     pub fn measured(&mut self) {
         self.memory.today = record::today();
         if !self.unread_settings {
+            self.memory.measured(&self.volumes);
             self.memory.saw(&self.items);
         }
     }

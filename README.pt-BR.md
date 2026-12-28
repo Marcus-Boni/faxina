@@ -25,7 +25,7 @@ Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde fica
 - **Simulação antes de tudo:** você vê os caminhos e os comandos exatos, na ordem em que vão rodar. Nada é apagado sem passar por ela e por uma confirmação.
 - **Relatório:** compara o espaço livre antes e depois. Arquivo em uso não é apagado, e o relatório mostra qual programa está com ele aberto.
 - **Explorar:** mostra as maiores pastas, em lista ou em mapa, com o que dá para limpar em azul, e os maiores arquivos. Conta uma vez só o arquivo que aparece em várias pastas, por isso o número pode ser menor que o do Explorer.
-- **Histórico:** quanto cada mês devolveu, o que enche de novo e o que mais cresceu. Fica só neste computador.
+- **Histórico:** quanto cada mês devolveu, o que enche de novo, o que mais cresceu e, se um disco vem perdendo espaço, em quanto tempo ele enche. Fica só neste computador.
 - **Check-up:** em alguns computadores, um defeito faz o Windows guardar programas que já fecharam, e a memória some sem o Gerenciador de Tarefas mostrar o motivo. O check-up abre 20 processos pequenos do próprio Faxina, confere se eles saíram da memória e diz o que fazer se não saíram. Também mostra quais programas estão usando a memória agora, cada um somado com o que abriu, e quais abrem com o Windows. Só lê: não fecha programas nem promete acelerar o computador.
 - **Prazo por pasta:** você diz depois de quantos dias um projeto conta como parado, com um número para cada pasta.
 - **Regras suas:** diga o nome de uma pasta gerada que só você conhece, como `obj` ao lado de `*.csproj`. O Faxina só a oferece em projeto parado, só se o git ignora a pasta e enxerga o arquivo ao lado, e nunca marcada.

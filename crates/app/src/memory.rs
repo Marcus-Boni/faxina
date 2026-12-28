@@ -1,6 +1,6 @@
 //! O que o Faxina lembra entre um uso e outro: o tamanho de cada item, o que cada limpeza devolveu e a última escolha.
 //! Fica em `memoria.json`, ao lado das preferências, só neste computador.
-use faxina_core::{Config, Group, Item, Report, Size};
+use faxina_core::{Config, Group, Item, Report, Size, Volume};
 use rune::prefs::Prefs;
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -16,10 +16,14 @@ type Cleaned = BTreeMap<String, (String, String, u64, u32, String)>;
 type Last = Option<(String, Vec<String>)>;
 
 const KEY: &str = "memoria";
+/// À parte: outra forma em `KEY` deixaria ilegível o histórico de quem já usa o Faxina.
+const ROOM: &str = "livre";
 /// Como começam os nomes dos itens de projeto.
 const PROJECTS: [&str; 5] = ["node_modules:", "venv:", "target:", "build-cache:", "rule/"];
 /// Variação menor que isto é o dia a dia de um cache, não notícia.
 const NOTABLE: u64 = 100 << 20;
+/// Um disco que ainda leva mais que isto para encher não é notícia.
+const SOON: u64 = 180;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trouble {
@@ -39,6 +43,8 @@ pub struct Memory {
     months: Months,
     cleaned: Cleaned,
     last: Last,
+    /// Espaço livre de cada disco.
+    room: Sizes,
     pub trouble: Option<Trouble>,
     /// Um arquivo estragado foi posto de lado, com o nome `memoria.json.bad`, e o histórico recomeçou.
     damaged: bool,
@@ -50,6 +56,18 @@ pub struct Change<'a> {
     pub grew: bool,
     pub by: u64,
     pub since: &'a str,
+}
+
+/// Um disco que vem enchendo e, nesse ritmo, acaba logo.
+#[derive(PartialEq, Eq, Debug)]
+pub struct Filling<'a> {
+    pub letter: &'a str,
+    pub since: &'a str,
+    /// Livre naquele dia e na última medida.
+    pub was: u64,
+    pub now: u64,
+    /// Até encher.
+    pub days: u64,
 }
 
 /// Um item que voltou a encher depois de limpo.
@@ -81,7 +99,9 @@ impl Memory {
         let unread = saved.is_none() && there("json");
         let damaged = there("json.bad");
         let (sizes, mark, months, cleaned, last) = saved.unwrap_or_default();
+        let room = store.get(ROOM).unwrap_or_default();
         Self {
+            room,
             store,
             today,
             sizes,
@@ -94,7 +114,7 @@ impl Memory {
         }
     }
 
-    /// Tudo em uma chave só: ou grava inteiro, ou não grava.
+    /// O histórico vai em uma chave só: ou grava inteiro, ou não grava.
     fn save(&mut self) {
         if self.trouble == Some(Trouble::Unread) {
             return;
@@ -107,10 +127,48 @@ impl Memory {
             self.last.clone(),
         );
         let saved = self.store.set(KEY, &all);
+        let saved = saved.and_then(|()| self.store.set(ROOM, &self.room));
         if let Err(e) = &saved {
             eprintln!("histórico: {e}");
         }
         self.trouble = saved.is_err().then_some(Trouble::Unsaved);
+    }
+
+    // ---- quanto falta para encher ----
+
+    /// Anota o espaço livre de hoje. Quem grava é `saw`, logo depois.
+    pub fn measured(&mut self, disks: &[Volume]) {
+        let Some(now) = days(&self.today) else { return };
+        for v in disks {
+            let line = self.room.entry(v.letter.to_string()).or_default();
+            line.retain(|(day, _)| *day < self.today && days(day).is_some_and(|d| now - d <= 60));
+            line.push((self.today.clone(), v.free));
+        }
+    }
+
+    /// Precisa de cinco medidas em duas semanas ou mais. Um jogo instalado enche de uma vez e não é ritmo: o espaço tem de
+    /// ter caído nas duas metades do período.
+    pub fn filling(&self) -> Vec<Filling<'_>> {
+        let all = self.room.iter();
+        all.filter_map(|(letter, line)| {
+            let ((since, was), (last, now)) = (line.first()?, line.last()?);
+            let (from, to) = (days(since)?, days(last)?);
+            let past_half =
+                |(d, _): &&(String, u64)| days(d).is_some_and(|d| (d - from) * 2 >= to - from);
+            let (_, half) = line.iter().find(past_half)?;
+            let gone = was.checked_sub(*now).filter(|g| *g >= NOTABLE)?;
+            let steady = [was.saturating_sub(*half), half.saturating_sub(*now)];
+            let known = line.len() >= 5 && to - from >= 14 && steady.iter().all(|d| *d >= gone / 4);
+            let left = *now as u128 * (to - from) as u128 / gone as u128;
+            Some(Filling {
+                letter,
+                since,
+                was: *was,
+                now: *now,
+                days: u64::try_from(left).ok().filter(|d| known && *d <= SOON)?,
+            })
+        })
+        .collect()
     }
 
     // ---- o que cresceu ----
@@ -194,6 +252,9 @@ impl Memory {
         let Some(month) = self.today.get(..7).map(str::to_owned) else {
             return;
         };
+        // O espaço que voltou não é o ritmo do disco: a conta recomeça.
+        self.room
+            .retain(|c, _| !r.disks.iter().any(|d| c.starts_with(d.letter)));
         // O que foi mexido recomeça na próxima análise. Conta também o que saiu sem devolver espaço: com hard links, um
         // node_modules inteiro pode sair assim.
         let mut touched = r.steps.iter().filter(|x| x.removed > 0 || x.freed > 0);
@@ -351,6 +412,93 @@ mod tests {
         m.saw(&exact(1600));
         assert_eq!(m.sizes["a"].len(), 3); // o que ficou velho demais saiu
         assert_eq!(m.said(1600), Some((true, 300, "2026-12-04")));
+    }
+
+    /// Livre em cada dia de dezembro, em GB.
+    fn free(line: &[(u32, u64)]) -> Memory {
+        let mut m = memory();
+        for (day, gb) in line {
+            m.on(&format!("2026-12-{day:02}"));
+            m.measured(&[Volume {
+                letter: 'C',
+                label: String::new(),
+                total: 500 << 30,
+                free: gb << 30,
+                ntfs: true,
+            }]);
+        }
+        m
+    }
+
+    #[test]
+    fn a_disk_is_filling_only_at_a_steady_pace() {
+        let left =
+            |line: &[(u32, u64)]| free(line).filling().first().map(|f| (f.days, f.was >> 30));
+        assert_eq!(
+            left(&[(1, 60), (5, 55), (9, 51), (15, 45), (21, 40)]),
+            Some((40, 60))
+        );
+        // Poucas medidas, ou poucos dias.
+        assert_eq!(left(&[(1, 60), (9, 51), (15, 45), (21, 40)]), None);
+        assert_eq!(left(&[(1, 60), (3, 55), (5, 51), (7, 45), (9, 40)]), None);
+        // Um jogo instalado de uma vez, antes ou depois do meio.
+        assert_eq!(left(&[(1, 60), (2, 40), (9, 40), (15, 40), (21, 40)]), None);
+        assert_eq!(left(&[(1, 60), (5, 60), (9, 60), (20, 60), (21, 40)]), None);
+        // Esvaziando, parado, ou sobrando espaço por muito tempo.
+        assert_eq!(left(&[(1, 40), (5, 45), (9, 51), (15, 55), (21, 60)]), None);
+        assert_eq!(left(&[(1, 60), (5, 60), (9, 60), (15, 60), (21, 60)]), None);
+        assert_eq!(
+            left(&[(1, 400), (5, 395), (9, 391), (15, 385), (21, 380)]),
+            None
+        );
+        assert_eq!(
+            left(&[(1, 9), (5, 6), (9, 4), (15, 3), (21, 0)]),
+            Some((0, 9))
+        );
+    }
+
+    #[test]
+    fn a_cleanup_restarts_the_pace_of_that_disk() {
+        let mut m = free(&[(1, 60), (5, 55), (9, 51), (15, 45), (21, 40)]);
+        m.room.insert("D".into(), vec![("2026-12-21".into(), 1)]);
+        let mut r = report(&[("a", 0)]);
+        r.disks.push(faxina_core::DiskChange {
+            letter: 'C',
+            before: 40 << 30,
+            after: 50 << 30,
+        });
+        m.cleaned(&exact(5), &r);
+        assert_eq!(
+            (m.filling().len(), m.room.into_keys().collect::<Vec<_>>()),
+            (0, vec!["D".to_owned()])
+        );
+    }
+
+    /// O arquivo da 0.7.0 não tem o espaço livre: o histórico dela continua valendo, e o novo se guarda ao lado.
+    #[test]
+    fn a_history_from_before_is_still_read() {
+        let dir =
+            std::env::temp_dir().join(format!("faxina-memoria-antiga-{}", std::process::id()));
+        _ = std::fs::create_dir_all(&dir);
+        let prefs = Prefs::at(dir.join("ajustes.json"));
+        let mut old = Prefs::at(dir.join("memoria.json"));
+        let sizes = Sizes::from([("a".into(), vec![("2026-12-01".into(), 1000 * MB)])]);
+        let months = Months::from([("2026-12".into(), 5)]);
+        let all = (sizes, String::new(), months, Cleaned::new(), Last::None);
+        old.set(KEY, &all).unwrap();
+        drop(old);
+        let mut m = Memory::open(&prefs, "2026-12-20".into());
+        assert_eq!(
+            (m.trouble, m.months(), m.said(1300)),
+            (None, vec![("2026-12", 5)], Some((true, 300, "2026-12-01")))
+        );
+        m.room = free(&[(1, 9)]).room;
+        m.saw(&[]);
+        drop(m);
+        let m = Memory::open(&prefs, "2026-12-20".into());
+        assert_eq!((m.trouble, m.months().len(), m.room.len()), (None, 1, 1));
+        drop(m);
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
