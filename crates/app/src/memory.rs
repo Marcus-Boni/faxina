@@ -154,6 +154,11 @@ impl Memory {
         self.save();
     }
 
+    /// O tamanho da última análise completa, para a lista já dizer algo enquanto mede de novo.
+    pub fn before(&self, id: &str) -> Option<u64> {
+        self.sizes.get(id)?.last().map(|(_, bytes)| *bytes)
+    }
+
     pub fn change(&self, i: &Item) -> Option<Change<'_>> {
         let (Size::Exact(now), Some(today)) = (i.size, days(&self.today)) else {
             return None;

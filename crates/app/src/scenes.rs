@@ -29,6 +29,11 @@ pub const ALL: &[Scene] = &[
         s.open = Some("unused:roaming:editor-antigo".into());
     }),
     ("analisando", measuring),
+    ("analisando-de-novo", |s| {
+        remembered(s);
+        s.screen = Screen::Clean;
+        still_measuring(s);
+    }),
     ("vazio", |s| {
         disks(s);
     }),
@@ -809,6 +814,9 @@ pub fn history(s: &mut State) {
 }
 fn measuring(s: &mut State) {
     results(s);
+    still_measuring(s);
+}
+fn still_measuring(s: &mut State) {
     for i in s
         .items
         .iter_mut()

@@ -191,6 +191,22 @@ fn rows_stay_put_while_measuring() {
     }
 }
 
+/// A análise leva minutos em um disco cheio: até lá, a lista já diz o que ocupava mais da última vez.
+#[test]
+fn the_last_size_shows_while_measuring() {
+    let mut s = state();
+    assert_eq!(s.memory.before("npm"), None);
+    scenes::remembered(&mut s);
+    let shown = format!("era {}", s.lang.size(s.memory.before("npm").unwrap()));
+    let says = |name| {
+        let rt = show(scene(name), (1080.0, 1600.0), true);
+        format!("{:?}", rt.elements()).contains(&shown)
+    };
+    assert!(says("analisando-de-novo"), "{shown}");
+    // Na primeira análise não há o que lembrar.
+    assert!(!says("analisando") && !says("limpeza"));
+}
+
 #[test]
 fn what_is_measured_can_be_simulated_before_the_rest() {
     let mut s = state();

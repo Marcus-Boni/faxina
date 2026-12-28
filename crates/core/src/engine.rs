@@ -234,10 +234,8 @@ pub(crate) fn analyze_in(
             }
         });
         let ready = ready.into_inner().unwrap();
-        if everything {
-            let listed = ready.iter().flat_map(|e| &e.what);
-            send(Job::Unused(listed.chain(&cfg.protected).cloned().collect()));
-        }
+        let listed = ready.iter().flat_map(|e| &e.what);
+        let taken = listed.chain(&cfg.protected).cloned().collect();
         // Costuma ter um milhão de arquivos: espera os outros caches, e os projetos usam os demais trabalhadores.
         let (slow, quick): (Vec<_>, Vec<_>) =
             ready.into_iter().partition(|e| e.item.id == "uv-all");
@@ -247,6 +245,10 @@ pub(crate) fn analyze_in(
         };
         queue(quick);
         queue(slow);
+        // Demora e é só para olhar: não atrasa o que dá para limpar.
+        if everything {
+            send(Job::Unused(taken));
+        }
         progress();
         for root in distinct(&cfg.project_roots) {
             projects::scan(&root, &limits, cancel, &mut |unit| send(Job::Project(unit)));

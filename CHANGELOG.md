@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ### Changed
 
+- While an item is being measured again, the list shows the size it had in the last analysis.
 - Ctrl+4 now opens Checkup. Settings moved to Ctrl+5.
 
 ## [0.7.0] - 2026-12-27

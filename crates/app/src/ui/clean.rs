@@ -810,7 +810,27 @@ fn size(s: &State, k: &Kit, it: &Item) -> El {
             .color(k.c.text_base)
     };
     match it.size {
-        Size::Measuring => cell.child(Skeleton::new().size(56.0, 12.0).build(k)),
+        Size::Measuring => {
+            let before = s.memory.before(&it.id).filter(|_| !s.compact);
+            cell.child(
+                col()
+                    .gap(4.0)
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_end()
+                            .child(Skeleton::new().size(56.0, 12.0).build(k)),
+                    )
+                    .children(before.map(|b| {
+                        row().w_full().justify_end().child(
+                            text(format!("{} {}", l.t("era", "was"), l.size(b)))
+                                .key("before")
+                                .font(theme::num(theme::small()))
+                                .color(k.c.text_muted),
+                        )
+                    })),
+            )
+        }
         Size::Exact(b) => {
             let grew = s.memory.change(it).filter(|c| c.grew && !s.compact);
             cell.child(
