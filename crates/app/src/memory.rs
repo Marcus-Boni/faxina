@@ -147,11 +147,12 @@ impl Memory {
     }
 
     /// Precisa de cinco medidas em duas semanas ou mais. Um jogo instalado enche de uma vez e não é ritmo: o espaço tem de
-    /// ter caído nas duas metades do período.
+    /// ter caído nas duas metades do período. Sem a medida de hoje não há o que dizer de "agora".
     pub fn filling(&self) -> Vec<Filling<'_>> {
         let all = self.room.iter();
         all.filter_map(|(letter, line)| {
-            let ((since, was), (last, now)) = (line.first()?, line.last()?);
+            let (since, was) = line.first()?;
+            let (last, now) = line.last().filter(|(day, _)| *day == self.today)?;
             let (from, to) = (days(since)?, days(last)?);
             let past_half =
                 |(d, _): &&(String, u64)| days(d).is_some_and(|d| (d - from) * 2 >= to - from);
@@ -460,6 +461,9 @@ mod tests {
     #[test]
     fn a_cleanup_restarts_the_pace_of_that_disk() {
         let mut m = free(&[(1, 60), (5, 55), (9, 51), (15, 45), (21, 40)]);
+        // Sem a medida de hoje, "agora" seria mentira.
+        assert_eq!(m.filling().len(), 1);
+        assert_eq!(m.on("2026-12-22").filling().len(), 0);
         m.room.insert("D".into(), vec![("2026-12-21".into(), 1)]);
         let mut r = report(&[("a", 0)]);
         r.disks.push(faxina_core::DiskChange {
