@@ -48,6 +48,7 @@ fn ollama_models_are_shown_and_never_deleted() {
     let one = all.iter().find(|e| e.item.id == "ollama").unwrap();
     assert!(matches!(one.item.action, Action::Guide(_)) && !one.item.preselect);
     assert_eq!(one.what, [lab.at("home/modelos")]);
+    assert_eq!(one.item.risk, Risk::Rebuild);
     assert!(lab.plan("ollama", Group::Ai).steps.is_empty());
     assert!(model.exists());
 }

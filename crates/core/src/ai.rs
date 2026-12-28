@@ -83,7 +83,7 @@ pub(crate) fn all(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
         out.push(e);
     }
     // Dois modelos dividem arquivos: só o Ollama sabe o que pode sair com cada um.
-    out.extend(guide(
+    let ollama = guide(
         "ollama",
         Text::new("Modelos do Ollama", "Ollama models"),
         Group::Ai,
@@ -96,7 +96,11 @@ pub(crate) fn all(env: &Env, cancel: &AtomicBool) -> Vec<Entry> {
             "See the models with ollama ls and remove one you don't use with ollama rm and its name.",
         ),
         &[env.dir("OLLAMA_MODELS", env.home.join(r".ollama\models"))],
-    ));
+    );
+    out.extend(ollama.map(|mut e| {
+        e.item.risk = Risk::Rebuild;
+        e
+    }));
     out
 }
 
