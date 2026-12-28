@@ -4,7 +4,7 @@ use crate::guard::Guard;
 use crate::measure::{self, DRIVE_FIXED, wide};
 use crate::model::*;
 use crate::projects::Unit;
-use crate::{catalog, clean as cleaning, docker, packages, projects};
+use crate::{catalog, clean as cleaning, docker, packages, projects, unused};
 use faxina_disk::lock::{programs, without_asker};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -129,6 +129,8 @@ enum Job {
     Docker,
     Pnpm,
     Project(Unit),
+    /// Só o que não toca nestes caminhos.
+    Unused(Vec<PathBuf>),
 }
 
 pub(crate) fn analyze_in(
@@ -199,6 +201,7 @@ pub(crate) fn analyze_in(
                         Job::Temp => found(catalog::temp(env, cancel)),
                         Job::Docker => found(docker::prune(env, cancel).into_iter().collect()),
                         Job::Pnpm => found(packages::pnpm(env, cancel)),
+                        Job::Unused(taken) => found(unused::all(env, &taken, cancel)),
                         Job::Project(unit) => found(projects::entries(env, &limits, unit, cancel)),
                     }
                     done.fetch_add(1, Relaxed);
@@ -230,12 +233,14 @@ pub(crate) fn analyze_in(
                 });
             }
         });
+        let ready = ready.into_inner().unwrap();
+        if everything {
+            let listed = ready.iter().flat_map(|e| &e.what);
+            send(Job::Unused(listed.chain(&cfg.protected).cloned().collect()));
+        }
         // Costuma ter um milhão de arquivos: espera os outros caches, e os projetos usam os demais trabalhadores.
-        let (slow, quick): (Vec<_>, Vec<_>) = ready
-            .into_inner()
-            .unwrap()
-            .into_iter()
-            .partition(|e| e.item.id == "uv-all");
+        let (slow, quick): (Vec<_>, Vec<_>) =
+            ready.into_iter().partition(|e| e.item.id == "uv-all");
         let queue = |list: Vec<Entry>| {
             list.into_iter()
                 .for_each(|e| send(Job::Measure(Box::new(e))))

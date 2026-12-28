@@ -39,9 +39,11 @@ pub enum Group {
     Containers,
     Ai,
     Mobile,
+    /// Programas em que nada muda há meses: só aviso.
+    Unused,
 }
 impl Group {
-    pub const ALL: [Group; 8] = [
+    pub const ALL: [Group; 9] = [
         Group::System,
         Group::Packages,
         Group::Projects,
@@ -50,6 +52,7 @@ impl Group {
         Group::Containers,
         Group::Ai,
         Group::Mobile,
+        Group::Unused,
     ];
 }
 

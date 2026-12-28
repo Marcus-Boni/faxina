@@ -22,6 +22,12 @@ pub const ALL: &[Scene] = &[
         });
         s.open = Some("p2".into());
     }),
+    ("vale-olhar", |s| {
+        results(s);
+        s.items
+            .retain(|i| i.group == Group::Unused || i.group == Group::Ai);
+        s.open = Some("unused:roaming:editor-antigo".into());
+    }),
     ("analisando", measuring),
     ("vazio", |s| {
         disks(s);
@@ -586,7 +592,27 @@ pub fn results(s: &mut State) {
                 "Open Android Studio, go to Device Manager and delete the ones you don't use.",
             )),
         ),
+        item(
+            "unused:roaming:editor-antigo",
+            Group::Unused,
+            Risk::Loss,
+            Text::same("Editor Antigo"),
+            Text::new(
+                "Pode guardar jogos salvos, projetos ou ajustes. Confira antes de apagar.",
+                "It may hold saved games, projects or settings. Check before deleting.",
+            ),
+            Size::Exact(gb(1.9)),
+            Action::Guide(Text::new(
+                "Nenhum arquivo daqui muda há muito tempo, mas o programa ainda pode estar em uso. O Faxina não apaga esta pasta, porque não sabe o que há nela. Se você não usa mais o programa, desinstale-o em Configurações > Aplicativos. Se já desinstalou, abra a pasta e veja o que ficou.",
+                "No file here has changed in a long time, but the program may still be in use. Faxina does not delete this folder, because it can't tell what is in it. If you no longer use the program, uninstall it in Settings > Apps. If you already did, open the folder and see what was left.",
+            )),
+        ),
     ];
+    items[12].idle_days = Some(305);
+    items[12].places = vec![place(
+        std::path::Path::new(r"C:\Users\ana\AppData\Roaming\Editor Antigo"),
+        gb(1.9),
+    )];
     items[5].idle_days = Some(35);
     items[6].idle_days = Some(107);
     items[6].logical = gb(1.1);

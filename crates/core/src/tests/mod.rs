@@ -8,6 +8,7 @@ mod runner;
 mod safety;
 mod stale;
 mod temp;
+mod unused;
 mod web;
 
 use crate::entry::{Entry, Meter};

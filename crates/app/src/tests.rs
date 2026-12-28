@@ -1580,13 +1580,13 @@ fn a_preset_never_picks_what_needs_a_decision() {
     ids.push("sumiu".into());
     s.memory.confirmed(ids);
     s.choose(Preset::Last);
-    // Fora: lixeira e claude perdem dados, npm só à mão, docker bloqueado, avd é um guia, biome está oculto.
+    // Fora: lixeira e claude perdem dados, npm só à mão, docker bloqueado, avd e o editor antigo são só aviso, biome está oculto.
     assert_eq!(
         s.checked.iter().collect::<Vec<_>>(),
         ["edge", "p1", "p2", "pnpm", "temp", "uv"]
     );
     let r = s.returned();
-    assert_eq!((r.on, r.by_hand, r.barred, r.gone), (6, 3, 3, 1));
+    assert_eq!((r.on, r.by_hand, r.barred, r.gone), (6, 3, 4, 1));
     s.choose(Preset::Quick);
     assert_eq!(s.checked.iter().collect::<Vec<_>>(), ["pnpm", "temp", "uv"]);
 }

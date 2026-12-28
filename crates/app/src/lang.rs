@@ -106,6 +106,7 @@ impl Lang {
             Group::Containers => self.t("Docker", "Docker"),
             Group::Ai => self.t("Inteligência artificial", "AI tools"),
             Group::Mobile => self.t("Android", "Android"),
+            Group::Unused => self.t("Vale a pena olhar", "Worth a look"),
         }
     }
     pub fn risk(self, r: Risk) -> &'static str {

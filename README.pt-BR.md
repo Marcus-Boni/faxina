@@ -21,6 +21,7 @@ Para remover, apague a pasta extraída e a `%APPDATA%\dev.faxina.app`, onde fica
 ## O que ele faz
 
 - **Limpeza:** procura caches de npm, pnpm, uv, cargo, NuGet, Gradle, navegadores, editores, agentes de código e aplicativos como Notion, Discord e Teams, além de `node_modules`, `target` e ambientes Python de projetos parados. Cada item diz o que acontece depois de apagar. Dá para buscar, ordenar, ocultar grupos, repetir a última escolha ou pedir 10, 20 ou 30 GB e deixar que ele marque a partir do mais seguro.
+- **Vale a pena olhar:** no fim da Limpeza, as pastas grandes de programas em que nada muda há 90 dias, mesmo de programas que o Faxina não conhece. Ele só avisa e mostra onde ficam; quem decide é você.
 - **Simulação antes de tudo:** você vê os caminhos e os comandos exatos, na ordem em que vão rodar. Nada é apagado sem passar por ela e por uma confirmação.
 - **Relatório:** compara o espaço livre antes e depois. Arquivo em uso não é apagado, e o relatório mostra qual programa está com ele aberto.
 - **Explorar:** mostra as maiores pastas, em lista ou em mapa, com o que dá para limpar em azul, e os maiores arquivos. Conta uma vez só o arquivo que aparece em várias pastas, por isso o número pode ser menor que o do Explorer.
