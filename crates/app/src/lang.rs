@@ -89,6 +89,17 @@ impl Lang {
             (_, false) => format!("{m} {d}, {y}"),
         }
     }
+    /// Uma conta por alto não merece dias exatos.
+    pub fn about(self, days: u64) -> String {
+        let (n, unit) = match days {
+            0 => return self.t("menos de um dia", "less than a day").into(),
+            1 => (1, self.t("dia", "day")),
+            2..14 => (days, self.t("dias", "days")),
+            14..60 => (days / 7, self.t("semanas", "weeks")),
+            _ => (days / 30, self.t("meses", "months")),
+        };
+        format!("{} {n} {unit}", self.t("cerca de", "about"))
+    }
     /// "2026-12" vira "dez 2026".
     pub fn month(self, month: &str) -> String {
         let named = month

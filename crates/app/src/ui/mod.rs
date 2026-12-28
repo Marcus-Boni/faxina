@@ -453,7 +453,7 @@ fn disk(s: &State, k: &Kit, d: &Disk) -> El {
                     false,
                 ))
                 .children(filling.map(|f| {
-                    let when = history::about(l, f.days);
+                    let when = l.about(f.days);
                     text(format!("{} {when}", l.t("cheio em", "full in")))
                         .key("filling")
                         .font(theme::small())

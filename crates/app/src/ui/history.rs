@@ -60,11 +60,11 @@ pub fn view(s: &State, k: &Kit) -> El {
             let (was, now, since) = (l.size(f.was), l.size(f.now), l.day(f.since, &m.today));
             let (name, under) = match l {
                 Lang::Pt => (
-                    format!("O disco {}: enche em {}", f.letter, about(l, f.days)),
+                    format!("O disco {}: enche em {}", f.letter, l.about(f.days)),
                     format!("Tinha {was} livres em {since} e agora tem {now}."),
                 ),
                 Lang::En => (
-                    format!("Drive {}: is full in {}", f.letter, about(l, f.days)),
+                    format!("Drive {}: will be full in {}", f.letter, l.about(f.days)),
                     format!("It had {was} free on {since} and now has {now}."),
                 ),
             };
@@ -241,20 +241,6 @@ pub fn view(s: &State, k: &Kit) -> El {
             .child(grown)
             .children(by_month),
     ))
-}
-
-/// Uma conta por alto não merece dias exatos.
-pub fn about(l: Lang, days: u64) -> String {
-    let (n, one, many) = match days {
-        0..14 => (days, l.t("dia", "day"), l.t("dias", "days")),
-        14..60 => (days / 7, "", l.t("semanas", "weeks")),
-        _ => (days / 30, "", l.t("meses", "months")),
-    };
-    match n {
-        0 => l.t("menos de um dia", "less than a day").into(),
-        1 => format!("{} 1 {one}", l.t("cerca de", "about")),
-        _ => format!("{} {n} {many}", l.t("cerca de", "about")),
-    }
 }
 
 /// Uma lista com título; vazia, diz quando vai ter o que mostrar.

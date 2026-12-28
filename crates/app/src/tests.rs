@@ -191,6 +191,21 @@ fn rows_stay_put_while_measuring() {
     }
 }
 
+#[test]
+fn a_rough_time_has_no_exact_days() {
+    let said = |d| Lang::Pt.about(d);
+    assert_eq!(said(0), "menos de um dia");
+    assert_eq!(said(1), "cerca de 1 dia");
+    assert_eq!(
+        [said(13), said(14)],
+        ["cerca de 13 dias", "cerca de 2 semanas"]
+    );
+    assert_eq!(
+        [said(59), said(60)],
+        ["cerca de 8 semanas", "cerca de 2 meses"]
+    );
+}
+
 /// A análise leva minutos em um disco cheio: até lá, a lista já diz o que ocupava mais da última vez.
 #[test]
 fn the_last_size_shows_while_measuring() {
