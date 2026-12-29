@@ -300,15 +300,32 @@ fn version(s: &State) -> String {
             "Could not check at startup. Check your internet connection or click See versions.",
         ),
         Latest::Newer(release) => {
-            // O ZIP cria uma pasta com o número da versão: o atalho antigo continua abrindo a velha.
-            let how = l.t(
-                "Para atualizar, baixe o ZIP, feche o Faxina e abra o faxina.exe da pasta nova. Seus ajustes ficam.",
-                "To update, download the ZIP, close Faxina and open faxina.exe from the new folder. Your settings stay.",
-            );
-            return format!("{}. {how}", release.label(l));
+            return format!("{}. {}", release.label(l), how_to_update(l, installed()));
         }
     };
     said.to_owned()
+}
+
+fn how_to_update(l: Lang, installed: bool) -> &'static str {
+    if installed {
+        return l.t(
+            "Para atualizar, baixe o instalador novo, feche o Faxina e abra o arquivo. Seus ajustes ficam.",
+            "To update, download the new installer, close Faxina and open the file. Your settings stay.",
+        );
+    }
+    // O ZIP cria uma pasta com o número da versão: o atalho antigo continua abrindo a velha.
+    l.t(
+        "Para atualizar, baixe o ZIP, feche o Faxina e abra o faxina.exe da pasta nova. Seus ajustes ficam.",
+        "To update, download the ZIP, close Faxina and open faxina.exe from the new folder. Your settings stay.",
+    )
+}
+
+/// O instalador deixa o desinstalador ao lado do programa. O ZIP, não.
+fn installed() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        std::env::current_exe().is_ok_and(|exe| exe.with_file_name("unins000.exe").exists())
+    })
 }
 
 pub fn open_records(s: &mut State, tx: &mut Tx) {
@@ -745,4 +762,16 @@ fn folders(s: &State, k: &Kit, f: Folders) -> El {
                 )
         }))
         .children(undo(s, k, f.key, locked))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_installed_copy_is_told_to_use_the_installer() {
+        assert!(how_to_update(Lang::Pt, true).contains("instalador"));
+        assert!(!how_to_update(Lang::En, true).contains("ZIP"));
+        assert!(how_to_update(Lang::En, false).contains("ZIP"));
+    }
 }

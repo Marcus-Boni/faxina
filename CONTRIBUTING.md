@@ -34,6 +34,10 @@ To preview the update link with simulated versions, use `cargo run -p faxina -- 
 
 Run `./scripts/test-release-zip.ps1 -Archive ./faxina-vX.Y.Z-windows-x64.zip -Tag vX.Y.Z` in PowerShell with the package version. The script runs the extracted binary with isolated settings. Its internal `check-ui` command builds the cleanup screen with sample data and prints the preview button label. It works in release builds without opening a window or scanning the machine. Use the development build for Rune flags such as `--scene` and `--tree`.
 
+## The installer
+
+`scripts/package.ps1 -Tag vX.Y.Z` builds the ZIP and the installer from the release executable. It needs [Inno Setup 6.7](https://jrsoftware.org/isinfo.php). `scripts/test-setup.ps1` installs, updates and removes Faxina for real, so it runs only in CI.
+
 ## Where things go
 
 - `crates/disk`: reading the disk, deleting safely, finding who holds a file, the checkup test, what uses memory, what opens with Windows.

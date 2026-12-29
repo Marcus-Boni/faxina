@@ -22,4 +22,4 @@ Também verifica, quando a pessoa pede, se os programas fechados estão saindo d
 Nativo (Rust + Rune), sem administrador por padrão, claro e escuro, português e inglês, teclado e leitor de tela.
 
 ## Fora da primeira versão
-Aviso automático de pouco espaço, compactação do disco virtual do Docker, instalador, página de apresentação.
+Aviso automático de pouco espaço, compactação do disco virtual do Docker, página de apresentação.

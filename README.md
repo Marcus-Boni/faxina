@@ -10,13 +10,13 @@ A disk cleaner for developers on Windows. It finds the caches your dev tools lea
 
 ## Download
 
-Get the zip from [Releases](https://github.com/Marcus-Boni/faxina/releases), extract it and open `faxina.exe`. There is no installer. The program is not code-signed, so Windows may show a SmartScreen warning the first time. To check that the file came from this repository:
+Get `faxina-vX.Y.Z-windows-x64-setup.exe` from [Releases](https://github.com/Marcus-Boni/faxina/releases) and open it. It needs no administrator. To use Faxina without installing, get the zip, extract it and open `faxina.exe`. Version 0.10.0 and earlier have only the zip. The program is not code-signed, so Windows may show a SmartScreen warning the first time. To check that the file came from this repository:
 
 ```powershell
 gh attestation verify faxina-v0.10.0-windows-x64.zip --repo Marcus-Boni/faxina
 ```
 
-To remove it, delete the extracted folder and `%APPDATA%\dev.faxina.app`, where the settings, the cleanup records and the history are. The graphics cache in `%LOCALAPPDATA%\rune\pipeline-cache` is small and shared with other apps made with Rune.
+To remove it, uninstall Faxina in Windows Settings, or delete the extracted folder if you used the zip. Then delete `%APPDATA%\dev.faxina.app`, where the settings, the cleanup records and the history are. The graphics cache in `%LOCALAPPDATA%\rune\pipeline-cache` is small and shared with other apps made with Rune.
 
 ![Cleanup screen, light theme](docs/cleanup-light.png)
 

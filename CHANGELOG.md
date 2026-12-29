@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+### Added
+
+- An installer, `faxina-vX.Y.Z-windows-x64-setup.exe`: it needs no administrator, creates the Start menu shortcut and shows Faxina in Windows' list of installed apps. The ZIP is still there. If you used the ZIP, your settings and history carry over; delete the old folder afterwards.
+
 ## [0.10.0] - 2026-12-28
 
 To update, close Faxina and extract the new ZIP. Your settings and cleanup history stay in your Windows profile.
