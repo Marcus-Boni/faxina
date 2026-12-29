@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-28
+
+To update, close Faxina and open the installer. Your settings and cleanup history stay in your Windows profile. If you used the ZIP, delete its old folder afterwards.
+
+### Added
+
+- An installer, `faxina-v0.11.0-windows-x64-setup.exe`: it needs no administrator, creates the Start menu shortcut and shows Faxina in Windows' list of installed apps. The ZIP is still there, for using Faxina without installing.
+
 ## [0.10.0] - 2026-12-28
 
 To update, close Faxina and extract the new ZIP. Your settings and cleanup history stay in your Windows profile.
@@ -214,7 +222,8 @@ First release.
 - The program is not code-signed, so SmartScreen may warn on first run.
 - Compacting the Docker virtual disk is explained step by step, not automated.
 
-[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Marcus-Boni/faxina/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Marcus-Boni/faxina/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Marcus-Boni/faxina/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Marcus-Boni/faxina/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Marcus-Boni/faxina/compare/v0.7.0...v0.8.0

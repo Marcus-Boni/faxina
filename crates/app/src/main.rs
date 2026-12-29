@@ -52,6 +52,17 @@ fn main() {
     if !headless && !rune::single_instance(APP_ID) {
         return;
     }
+    if !headless {
+        // O instalador procura este nome (AppMutex em scripts/setup.iss) e espera a janela fechar.
+        // Fica aberto de propósito: o Windows o solta quando o processo acaba.
+        unsafe {
+            windows_sys::Win32::System::Threading::CreateMutexW(
+                std::ptr::null(),
+                0,
+                windows_sys::w!("dev.faxina.app"),
+            )
+        };
+    }
 
     let prefs = if headless {
         Prefs::memory()
